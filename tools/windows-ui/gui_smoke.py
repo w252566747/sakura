@@ -172,6 +172,7 @@ def main() -> int:
         settings.child_window(control_id=1).click()
         settings.wait_not("visible", timeout=10)
         record("common_settings_enhancement_page_toggle_save_reopen_restore",
+               visible_control_ids=[control.control_id() for control in feature_controls],
                curl_enabled_before=bool(curl_enabled_before),
                curl_enabled_after_reopen=bool(curl_enabled_saved))
 
