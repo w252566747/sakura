@@ -101,7 +101,7 @@ public:
 		return ret;
 	}
 	//! 選択情報データの作成	2005.07.09 genta
-	void PrintSelectionInfoMsg() const;
+	void PrintSelectionInfoMsg(bool includeOccurrenceCount = false) const;
 
 	// -- -- -- -- -- -- -- -- -- -- -- -- -- -- -- -- -- -- -- -- //
 	//                         状態取得                            //

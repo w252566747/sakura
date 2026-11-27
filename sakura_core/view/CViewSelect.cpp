@@ -17,6 +17,9 @@
 #include "env/CShareData.h"
 #include "env/DLLSHAREDATA.h"
 #include "types/CTypeSupport.h"
+#include "agent/CSearchAgent.h"
+#include <string>
+#include <cwchar>
 
 CViewSelect::CViewSelect(CEditView* pcEditView)
 : m_pcEditView(pcEditView)
@@ -632,7 +635,7 @@ void CViewSelect::GetSelectAreaLineFromRange(
 	@date 2006.06.06 ryoji 選択範囲の行が実在しない場合の対策を追加
 	@date 2006.06.28 syat バイト数カウントを追加
 */
-void CViewSelect::PrintSelectionInfoMsg() const
+void CViewSelect::PrintSelectionInfoMsg(bool includeOccurrenceCount) const
 {
 	const CEditView* pView=GetEditView();
 
@@ -827,6 +830,46 @@ void CViewSelect::PrintSelectionInfoMsg() const
 		auto_sprintf( msg, L"%d %s (%d lines) selected.", select_sum, ( bCountByByte ? L"bytes" : L"chars" ), select_line );
 #endif
 	}
+	std::wstring statusMessage(msg);
+	// Count the selected literal only after a selection is stable. During mouse drag,
+	// DrawSelectArea runs for every movement; scanning the whole document there would stall large files.
+	if (includeOccurrenceCount && !IsBoxSelecting() && !IsMouseSelecting()) {
+		CNativeW selectedText;
+		if (const_cast<CEditView*>(pView)->GetSelectedDataSimple(selectedText)) {
+			const int selectedLength = selectedText.GetStringLength();
+			const wchar_t* selectedString = selectedText.GetStringPtr();
+			if (selectedString && selectedLength > 0 && selectedLength <= 256
+				&& wcschr(selectedString, L'\r') == nullptr && wcschr(selectedString, L'\n') == nullptr) {
+				SSearchOption selectedOptions = pView->m_sCurSearchOption;
+				selectedOptions.bRegularExp = false;
+				selectedOptions.bWordOnly = false;
+				CSearchStringPattern selectedPattern;
+				if (selectedPattern.SetPattern(pView->GetHwnd(), selectedString, static_cast<size_t>(selectedLength), selectedOptions, nullptr)) {
+					CLogicPoint selectedStart;
+					pView->m_pcEditDoc->m_cLayoutMgr.LayoutToLogic(m_sSelect.GetFrom(), &selectedStart);
+					CSearchAgent searchAgent(pView->m_pcEditDoc->m_cLayoutMgr.m_pcDocLineMgr);
+					CLogicPoint scanPosition(CLogicInt(0), CLogicInt(0));
+					CLogicRange match;
+					size_t totalMatches = 0;
+					size_t currentMatch = 0;
+					while (searchAgent.SearchWord(scanPosition, SEARCH_FORWARD, &match, selectedPattern)) {
+						++totalMatches;
+						if (match.GetFrom() == selectedStart) currentMatch = totalMatches;
+						const CLogicPoint matchStart = match.GetFrom();
+						scanPosition = match.GetTo();
+						if (matchStart == scanPosition) ++scanPosition.x;
+					}
+					if (totalMatches > 0) {
+						statusMessage.append(L"  (");
+						statusMessage.append(std::to_wstring(currentMatch));
+						statusMessage.append(L" 番目 / 合計 ");
+						statusMessage.append(std::to_wstring(totalMatches));
+						statusMessage.append(L" 件)");
+					}
+				}
+			}
+		}
+	}
 	const_cast<CEditView*>(pView)->GetCaret().m_bClearStatus = false;
-	GetEditWnd().m_cStatusBar.SendStatusMessage2( msg );
+	GetEditWnd().m_cStatusBar.SendStatusMessage2( statusMessage.c_str() );
 }
