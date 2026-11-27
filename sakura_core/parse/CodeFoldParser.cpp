@@ -9,6 +9,7 @@
 
 #include <algorithm>
 #include <cwctype>
+#include <iterator>
 #include <limits>
 #include <utility>
 
@@ -17,6 +18,7 @@ namespace {
 struct OpenBlock {
 	size_t line;
 	size_t depth;
+	wchar_t delimiter;
 	std::wstring kind;
 };
 
@@ -48,17 +50,20 @@ void AddClosedRegion(std::vector<Region>& regions, const OpenBlock& open, size_t
 
 std::wstring BraceKind(std::wstring_view line, Language language)
 {
-	const std::wstring prefix = TrimmedPrefix(line);
+	std::wstring_view trimmed = line;
+	while (!trimmed.empty() && std::iswspace(trimmed.front())) trimmed.remove_prefix(1);
 	if (language == Language::Curl) {
 		static const wchar_t* const words[] = {
 			L"define-class", L"define-proc", L"class-proc", L"method", L"constructor",
 			L"if", L"for", L"while", L"VBox", L"HBox", L"Frame"
 		};
 		for (const wchar_t* word : words) {
-			if (prefix.find(word) != std::wstring::npos) return word;
+			const size_t length = std::wstring_view(word).size();
+			if (trimmed.substr(0, length) == word &&
+				(trimmed.size() == length || (!std::iswalnum(trimmed[length]) && trimmed[length] != L'_' && trimmed[length] != L'-'))) return word;
 		}
 	}
-	return prefix.empty() ? L"{}" : prefix;
+	return trimmed.empty() ? L"{}" : TrimmedPrefix(trimmed);
 }
 
 std::vector<Region> ParseBraces(const std::vector<std::wstring_view>& lines, Language language)
@@ -157,14 +162,23 @@ std::vector<Region> ParseBraces(const std::vector<std::wstring_view>& lines, Lan
 					continue;
 			}
 			}
-			if (ch == L'\'' || ch == L'"' || (language != Language::Curl && ch == L'`')) {
+			if (language == Language::Java && ch == L'"' && line.substr(i, 3) == L"\"\"\"") {
+				rawStringEnd = L"\"\"\"";
+				i += 2;
+				continue;
+			}
+			if (ch == L'\'' || ch == L'"' || (language == Language::JavaScript && ch == L'`')) {
 				quote = ch;
 				escaped = false;
 				continue;
 			}
-			if (ch == L'{' && !(language == Language::Curl && IsCurlBraceEscaped(line, i))) {
-				stack.push_back({ lineNo, stack.size(), BraceKind(line, language) });
-			} else if (ch == L'}' && !stack.empty() && !(language == Language::Curl && IsCurlBraceEscaped(line, i))) {
+			const bool opening = ch == L'{' || (language == Language::Json && ch == L'[');
+			const bool closing = ch == L'}' || (language == Language::Json && ch == L']');
+			if (opening && !(language == Language::Curl && IsCurlBraceEscaped(line, i))) {
+				stack.push_back({ lineNo, stack.size(), ch, BraceKind(line, language) });
+			} else if (closing && !stack.empty() &&
+				((stack.back().delimiter == L'{' && ch == L'}') || (stack.back().delimiter == L'[' && ch == L']')) &&
+				!(language == Language::Curl && IsCurlBraceEscaped(line, i))) {
 				const OpenBlock open = std::move(stack.back());
 				stack.pop_back();
 				AddClosedRegion(regions, open, lineNo);
@@ -240,7 +254,7 @@ std::vector<Region> ParseXml(const std::vector<std::wstring_view>& lines)
 			size_t end = body.size();
 			while (end > 0 && std::iswspace(body[end - 1])) --end;
 			if (end > 0 && body[end - 1] == L'/') continue;
-			stack.push_back({ name, { lineNo, stack.size(), name } });
+			stack.push_back({ name, { lineNo, stack.size(), 0, name } });
 		}
 	}
 	return regions;
@@ -334,11 +348,61 @@ std::vector<Region> ParseSql(const std::vector<std::wstring_view>& lines)
 				}
 				continue;
 			}
-			if (token == L"BEGIN" || token == L"IF" || token == L"LOOP" || token == L"CASE") {
-				stack.push_back({ lineNo, stack.size(), token });
+			// PL/SQL block starters must be statement-leading keywords. Searching
+			// every token mistakes CASE expressions and identifiers in SQL clauses
+			// for foldable procedural blocks.
+			if (i == 0 && (token == L"BEGIN" || token == L"IF" || token == L"LOOP" || token == L"CASE")) {
+				stack.push_back({ lineNo, stack.size(), 0, token });
 			}
 		}
 		if (tokens.capacity() > 1024) std::vector<std::wstring>().swap(tokens);
+	}
+	return regions;
+}
+
+std::vector<Region> ParseMarkerRegions(const std::vector<std::wstring_view>& lines, Language language)
+{
+	std::vector<Region> regions;
+	std::vector<OpenBlock> stack;
+	for (size_t lineNo = 0; lineNo < lines.size(); ++lineNo) {
+		std::wstring_view text = lines[lineNo];
+		while (!text.empty() && std::iswspace(text.front())) text.remove_prefix(1);
+		while (!text.empty() && std::iswspace(text.back())) text.remove_suffix(1);
+		if (text.empty()) continue;
+		if (language == Language::CLike && text.substr(0, 7) == L"#pragma") {
+			text.remove_prefix(7);
+		} else if (language == Language::Xml) {
+			if (text.substr(0, 4) != L"<!--") continue;
+			text.remove_prefix(4);
+			const size_t commentEnd = text.find(L"-->");
+			if (commentEnd == std::wstring_view::npos) continue;
+			text = text.substr(0, commentEnd);
+		} else {
+			const std::wstring_view prefix = language == Language::Curl ? L"||"
+				: language == Language::Sql ? L"--" : L"//";
+			if (text.substr(0, prefix.size()) != prefix) continue;
+			text.remove_prefix(prefix.size());
+		}
+		while (!text.empty() && std::iswspace(text.front())) text.remove_prefix(1);
+		auto startsWith = [text](std::wstring_view prefix) {
+			if (text.size() < prefix.size()) return false;
+			for (size_t i = 0; i < prefix.size(); ++i) {
+				if (static_cast<wchar_t>(std::towupper(text[i])) != prefix[i]) return false;
+			}
+			return true;
+		};
+		const bool begin = startsWith(L"#REGION") || startsWith(L"REGION") || startsWith(L"PRAGMA REGION") ||
+			startsWith(L"<EDITOR-FOLD");
+		const bool end = startsWith(L"#ENDREGION") || startsWith(L"ENDREGION") || startsWith(L"PRAGMA ENDREGION") ||
+			startsWith(L"</EDITOR-FOLD");
+		if (begin) {
+			std::wstring label = TrimmedPrefix(text, 96);
+			stack.push_back({ lineNo, stack.size(), 0, label.empty() ? L"region" : std::move(label) });
+		} else if (end && !stack.empty()) {
+			const OpenBlock open = std::move(stack.back());
+			stack.pop_back();
+			AddClosedRegion(regions, open, lineNo);
+		}
 	}
 	return regions;
 }
@@ -350,6 +414,9 @@ std::vector<Region> Parse(const std::vector<std::wstring_view>& lines, Language 
 	switch (language) {
 	case Language::Curl:
 	case Language::CLike:
+	case Language::Java:
+	case Language::JavaScript:
+	case Language::Json:
 		regions = ParseBraces(lines, language);
 		break;
 	case Language::Xml:
@@ -359,6 +426,8 @@ std::vector<Region> Parse(const std::vector<std::wstring_view>& lines, Language 
 		regions = ParseSql(lines);
 		break;
 	}
+	auto markerRegions = ParseMarkerRegions(lines, language);
+	regions.insert(regions.end(), std::make_move_iterator(markerRegions.begin()), std::make_move_iterator(markerRegions.end()));
 	std::stable_sort(regions.begin(), regions.end(), [](const Region& left, const Region& right) {
 		if (left.firstLine != right.firstLine) return left.firstLine < right.firstLine;
 		if (left.lastLine != right.lastLine) return left.lastLine > right.lastLine;

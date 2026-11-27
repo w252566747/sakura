@@ -11,6 +11,7 @@ ROOT = Path(__file__).resolve().parents[2]
 def check_ui_and_persistence_wiring() -> None:
     toolbar = (ROOT / "sakura_core/window/CMainToolBar.cpp").read_text(encoding="utf-8-sig")
     settings = (ROOT / "sakura_core/env/CShareData_IO.cpp").read_text(encoding="utf-8-sig")
+    view = (ROOT / "sakura_core/view/CEditView.cpp").read_text(encoding="utf-8-sig")
     bracket_view = (ROOT / "sakura_core/view/CEditView_Paint_Bracket.cpp").read_text(encoding="utf-8-sig")
     colors = (ROOT / "sakura_core/view/colors/CColorStrategy.cpp").read_text(encoding="utf-8-sig")
     layout = (ROOT / "sakura_core/doc/layout/CLayoutMgr_DoLayout.cpp").read_text(encoding="utf-8-sig")
@@ -21,6 +22,9 @@ def check_ui_and_persistence_wiring() -> None:
     assert "IsRainbowCurrentLevelHighlightEnabled() ? L\"1\" : L\"0\"" in settings
     assert "SetCurrentRainbowBracketLevel(static_cast<int>(caretMark.level))" in bracket_view
     assert "ShouldHighlightRainbowBracketMark" in colors
+    assert "g_bRainbowUnmatchedHighlightEnabled = false" in view
+    assert "SetRainbowUnmatchedHighlightEnabled(false)" in settings
+    assert "HighlightUnmatched" in settings
     assert "if( bCheckColorEnabled ){" in layout and "color.CheckColorMODE" in layout
     assert "const bool inCommentOrString =" in layout
     assert "if (!inCommentOrString && !IsEscapedCurlBrace(lineText" in layout
@@ -47,6 +51,20 @@ def main() -> None:
 #include <vector>
 
 int main() {
+  CBracketNestingState levels;
+  const unsigned expectedOpenLevels[] = {0, 1, 2, 3, 4, 5, 0};
+  for (unsigned expected : expectedOpenLevels) {
+    unsigned color = 99;
+    bool bad = false;
+    assert(levels.Consume(L'(', &color, &bad) && !bad && color == expected);
+  }
+  const unsigned expectedCloseLevels[] = {0, 5, 4, 3, 2, 1, 0};
+  for (unsigned expected : expectedCloseLevels) {
+    unsigned color = 99;
+    bool bad = false;
+    assert(levels.Consume(L')', &color, &bad) && !bad && color == expected);
+  }
+
   assert(IsEscapedCurlBrace(L"\\{", 1));
   assert(!IsEscapedCurlBrace(L"\\\\{", 2));
   assert(IsEscapedCurlBrace(L"\\\\\\}", 3));
@@ -99,6 +117,12 @@ int main() {
   assert(expression.Consume(L'}', &level, &mismatched) && !mismatched);
   expression.EndCurlTextExpressionIfBalanced();
   assert(!expression.IsInsideCurlTextExpression());
+
+  CBracketNestingState mismatchedCloser;
+  unsigned mismatchColor = 99;
+  assert(mismatchedCloser.Consume(L'(', &level, &mismatched) && !mismatched);
+  assert(mismatchedCloser.Consume(L']', &mismatchColor, &mismatched) && mismatched);
+  assert(mismatchColor == 0); // A type-mismatched closer does not borrow the inner level color.
 
   CBracketNestingState raw;
   raw.BeginCurlVerbatim(L"\"tag|");
@@ -156,6 +180,8 @@ int main() {
   assert(!ShouldHighlightRainbowBracketMark(inner, 0, true, false));
   assert(ShouldHighlightRainbowBracketMark(inner, 1, true, false));
   assert(!ShouldHighlightRainbowBracketMark(inner, -1, true, false));
+  // With unmatched emphasis disabled, malformed brackets retain their
+  // nesting-depth color instead of borrowing the matched-pair highlight color.
   assert(!ShouldHighlightRainbowBracketMark(unmatched, 2, false, false));
   assert(ShouldHighlightRainbowBracketMark(unmatched, -1, false, true));
   std::cout << "rainbow bracket nesting, mismatch and EOF cases passed\n";

@@ -156,12 +156,12 @@ public:
 			if (mismatched) *mismatched = true;
 			return true;
 		}
-		if (colorLevel) *colorLevel = (Depth() - 1) % COLOR_COUNT;
 		const unsigned topType = m_top->type;
 		if (topType != closeType) {
 			if (mismatched) *mismatched = true;
 			return true;
 		}
+		if (colorLevel) *colorLevel = (Depth() - 1) % COLOR_COUNT;
 		m_top = m_top->previous;
 		return true;
 	}

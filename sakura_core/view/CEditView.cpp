@@ -137,7 +137,7 @@ bool CEditView::ResolveExtraCursor(const SExtraCursor& extra, CLayoutPoint* out)
 	CLogicPoint logical = extra.caret;
 	const CDocLine* line = m_pcEditDoc->m_cDocLineMgr.GetLine(logical.y);
 	if (!line) return false;
-	if (m_pcEditDoc->m_cLayoutMgr.IsCodeFoldHiddenLine(logical.y)) return false;
+	if (m_pcEditDoc->m_cLayoutMgr.IsDisplayHiddenLine(logical.y)) return false;
 	const CLogicInt length = line->GetLengthWithoutEOL();
 	int column = std::clamp(static_cast<int>(logical.x), 0, static_cast<int>(length));
 	for (CLogicInt index(0); index < CLogicInt(column);) {
@@ -156,7 +156,9 @@ bool CEditView::ResolveExtraCursor(const SExtraCursor& extra, CLayoutPoint* out)
 
 namespace {
 std::size_t g_nMaxMultiCursors = CEditView::MAX_MULTI_CURSORS;
-bool g_bRainbowUnmatchedHighlightEnabled = true;
+// Keep unmatched delimiters on their nesting-depth color by default. Users can
+// opt into the stronger warning style from the rainbow-bracket toolbar menu.
+bool g_bRainbowUnmatchedHighlightEnabled = false;
 bool g_bRainbowCurrentLevelHighlightEnabled = false;
 }
 

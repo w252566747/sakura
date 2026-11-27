@@ -18,7 +18,7 @@ import win32con
 import win32gui
 from PIL import ImageChops
 from PIL import ImageStat, ImageGrab
-from pywinauto import Application, mouse
+from pywinauto import Application, Desktop, mouse
 
 
 USER32 = ctypes.WinDLL("user32", use_last_error=True)
@@ -128,6 +128,17 @@ def main() -> int:
             if child.class_name() == class_name and child.is_visible()
         ]
 
+    def status_bar_text(parent_hwnd: int) -> str:
+        # Bind by the stable native HWND. Application.top_window() can retain
+        # stale search criteria after property sheets and popup menus close.
+        status = (
+            Desktop(backend="win32")
+            .window(handle=parent_hwnd)
+            .child_window(class_name="msctls_statusbar32")
+            .wrapper_object()
+        )
+        return " | ".join(status.texts())
+
     def toolbar_button(window, command_id: int):
         for child in window.descendants():
             if child.class_name() != "ToolbarWindow32" or not child.is_visible():
@@ -151,9 +162,14 @@ def main() -> int:
     def clipboard_text() -> str:
         win32clipboard.OpenClipboard()
         try:
-            if not win32clipboard.IsClipboardFormatAvailable(win32con.CF_UNICODETEXT):
-                return ""
-            return str(win32clipboard.GetClipboardData(win32con.CF_UNICODETEXT))
+            if win32clipboard.IsClipboardFormatAvailable(win32con.CF_UNICODETEXT):
+                return str(win32clipboard.GetClipboardData(win32con.CF_UNICODETEXT))
+            if win32clipboard.IsClipboardFormatAvailable(win32con.CF_TEXT):
+                value = win32clipboard.GetClipboardData(win32con.CF_TEXT)
+                if isinstance(value, bytes):
+                    return value.decode("mbcs", errors="replace")
+                return str(value)
+            return ""
         finally:
             win32clipboard.CloseClipboard()
 
@@ -302,16 +318,17 @@ def main() -> int:
             )
         click_toolbar_button(filter_toolbar, filter_index)
         filter_deadline = time.time() + 5
-        while not visible_child_by_class(window, "SysListView32") and time.time() < filter_deadline:
+        while not any("一致 1 行" in text for text in visible_child_texts(window, "Static")) and time.time() < filter_deadline:
             time.sleep(0.1)
         filter_state_after = toolbar_state(filter_toolbar, 0x7CF6)
         window.capture_as_image().save(output / "03-filter-toolbar-on.png")
-        if not visible_child_by_class(window, "SysListView32"):
+        if visible_child_by_class(window, "SysListView32") or not visible_child_by_class(window, "SakuraView"):
             raise AssertionError(
-                "real filter toolbar click did not show the results list: "
+                "real filter toolbar click did not keep the original editor surface visible: "
                 f"before=0x{filter_state_before:02x}, after=0x{filter_state_after:02x}, "
                 f"button_rect={filter_toolbar.button(filter_index).rectangle()}"
             )
+        source_view_before_filter = window.capture_as_image()
         window.type_keys("GUI_SMOKE_SELECTABLE_TOKEN", with_spaces=True)
         deadline = time.time() + 10
         stats_texts: list[str] = []
@@ -322,12 +339,14 @@ def main() -> int:
             time.sleep(0.2)
         else:
             raise AssertionError(f"live filter did not report the single matching line: {stats_texts!r}")
-        result_lists = [
-            child for child in window.descendants()
-            if child.class_name() == "SysListView32" and child.is_visible()
-        ]
-        if len(result_lists) != 1 or int(result_lists[0].send_message(0x1004)) != 1:
-            raise AssertionError("live filter did not populate exactly one result row")
+        source_view_after_filter = window.capture_as_image()
+        editor_top = min(source_view_before_filter.height - 1, 210)
+        editor_delta = sum(ImageStat.Stat(ImageChops.difference(
+            source_view_before_filter.convert("RGB").crop((0, editor_top, source_view_before_filter.width, source_view_before_filter.height)),
+            source_view_after_filter.convert("RGB").crop((0, editor_top, source_view_after_filter.width, source_view_after_filter.height)),
+        )).sum)
+        if editor_delta < 5000:
+            raise AssertionError("filter query did not visibly hide the nonmatching source lines")
         filter_inputs = [
             child for child in window.descendants()
             if child.class_name() == "Edit" and child.is_visible()
@@ -359,16 +378,14 @@ def main() -> int:
             raise AssertionError("real-time filter toolbar button disappeared while filtering")
         filter_toolbar, filter_index = filter_control
         click_toolbar_button(filter_toolbar, filter_index)
-        filter_deadline = time.time() + 5
-        while visible_child_by_class(window, "SysListView32") and time.time() < filter_deadline:
-            time.sleep(0.1)
         filter_off = window.capture_as_image()
         filter_off.save(output / "05-filter-toolbar-off.png")
         if visible_child_by_class(window, "SysListView32"):
-            raise AssertionError("Filter toolbar second click did not hide the results list")
+            raise AssertionError("Filter mode exposed the obsolete results list")
         if not window.is_visible():
             raise AssertionError("menu/toolbar input left the main window unavailable")
-        record("file_menu_filter_and_ctrl_s_saves_full_original", expected_bytes=len(filter_saved),
+        record("source_view_filter_and_ctrl_s_saves_full_original", expected_bytes=len(filter_saved),
+               editor_pixel_delta=editor_delta,
                focused_filter_edit=filter_inputs[0].handle)
 
         # Set custom word boundaries explicitly so this scenario is independent
@@ -411,6 +428,27 @@ def main() -> int:
         selection_image.save(output / "07-mouse-selection.png")
         if selected_text != "GUI_SMOKE_BASELINE":
             raise AssertionError(f"mouse drag did not select the intended full word: {selected_text!r}")
+        deadline = time.time() + 3
+        mouse_selection_status = status_bar_text(hwnd)
+        while "合計 23 件" not in mouse_selection_status and time.time() < deadline:
+            time.sleep(0.05)
+            mouse_selection_status = status_bar_text(hwnd)
+        if "合計 23 件" not in mouse_selection_status:
+            raise AssertionError(f"mouse selection did not show the 23 matching occurrences: {mouse_selection_status!r}")
+        window.capture_as_image().save(output / "07-mouse-selection-occurrence-count.png")
+
+        # Select the current line with the keyboard and ensure the count follows
+        # keyboard-created selections too, including subsequent paint refreshes.
+        window.click_input(coords=(200, 260))
+        window.type_keys("{HOME}+{END}")
+        deadline = time.time() + 3
+        keyboard_selection_status = status_bar_text(hwnd)
+        while "合計 1 件" not in keyboard_selection_status and time.time() < deadline:
+            time.sleep(0.05)
+            keyboard_selection_status = status_bar_text(hwnd)
+        if "合計 1 件" not in keyboard_selection_status:
+            raise AssertionError(f"keyboard selection did not show its occurrence count: {keyboard_selection_status!r}")
+        window.capture_as_image().save(output / "07-keyboard-selection-occurrence-count.png")
         marker_crop = selection_image.convert("RGB").crop((32, 90, 210, 108))
         warm_marker_pixels = sum(
             1 for red, green, blue in marker_crop.getdata()
@@ -707,6 +745,27 @@ def main() -> int:
             raise AssertionError("code-fold toolbar button was not found")
         fold_toolbar, fold_index = fold_control
         fold_before = window.capture_as_image()
+        # The native +/− control is drawn in the first gutter cell on a fold header.
+        window.click_input(coords=(5, 92))
+        time.sleep(0.3)
+        gutter_collapsed = window.capture_as_image()
+        gutter_change = sum(ImageStat.Stat(ImageChops.difference(
+            fold_before.convert("RGB").crop((0, 80, 700, 300)),
+            gutter_collapsed.convert("RGB").crop((0, 80, 700, 300)),
+        )).sum)
+        if gutter_change < 1000:
+            raise AssertionError(f"clicking the visible fold gutter did not collapse the block: {gutter_change}")
+        window.click_input(coords=(5, 92))
+        time.sleep(0.3)
+        gutter_expanded = window.capture_as_image()
+        gutter_restore_change = sum(ImageStat.Stat(ImageChops.difference(
+            fold_before.convert("RGB").crop((0, 80, 700, 300)),
+            gutter_expanded.convert("RGB").crop((0, 80, 700, 300)),
+        )).sum)
+        if gutter_restore_change > gutter_change:
+            raise AssertionError("clicking the expanded fold gutter did not restore the block")
+        if fold_sample.read_bytes() != fold_original:
+            raise AssertionError("gutter folding changed the source file")
         click_toolbar_button(fold_toolbar, fold_index)
         time.sleep(0.5)
         fold_collapsed = window.capture_as_image()

@@ -14,6 +14,7 @@ def check_hidden_line_navigation_wiring() -> None:
     bookmarks = (ROOT / "sakura_core/cmd/CViewCommander_Bookmark.cpp").read_text(encoding="utf-8-sig")
     search = (ROOT / "sakura_core/cmd/CViewCommander_Search.cpp").read_text(encoding="utf-8-sig")
     edit_window = (ROOT / "sakura_core/window/CEditWnd.cpp").read_text(encoding="utf-8-sig")
+    mouse = (ROOT / "sakura_core/view/CEditView_Mouse.cpp").read_text(encoding="utf-8-sig")
     assert "bool expandHiddenLine = true" in manager_header
     begin = manager_source.index("void CLayoutMgr::LogicToLayout(")
     end = manager_source.index("void CLayoutMgr::LayoutToLogic(", begin)
@@ -24,6 +25,8 @@ def check_hidden_line_navigation_wiring() -> None:
     assert "rLayoutMgr.LogicToLayout( CLogicPoint(nIdxTo, pcLayout->GetLogicLineNo())" in search
     assert "m_cLayoutMgr.LogicToLayout(CLogicPoint(diagnostic.column - 1, diagnostic.line - 1)" in edit_window
     assert "document->m_cLayoutMgr.LogicToLayout(logic, &layoutPosition)" in edit_window
+    assert "ToggleCodeFoldRecursivelyAtLine(foldLine)" in mouse
+    assert "fwKeys & MK_SHIFT" in mouse
 
 
 def main() -> None:
@@ -32,6 +35,7 @@ def main() -> None:
         temp_path = Path(temp)
         (temp_path / "StdAfx.h").write_text("#pragma once\n", encoding="utf-8")
         (temp_path / "main.cpp").write_text(r'''#include "parse/CodeFoldParser.h"
+#include <algorithm>
 #include <cassert>
 #include <iostream>
 #include <string>
@@ -75,6 +79,23 @@ int main() {
   const auto cpp = ParseText({L"void f() {", L"  /* }", L"     { */", L"  auto s = R\"tag({})tag\";", L"  if (ok) {", L"  }", L"}"}, Language::CLike);
   assert(cpp.size() == 2 && cpp[0].firstLine == 0 && cpp[0].lastLine == 6);
   assert(cpp[1].firstLine == 4 && cpp[1].lastLine == 5);
+  const auto marked = ParseText({L"#pragma region User section", L"int value = 1;", L"#pragma endregion"}, Language::CLike);
+  assert(marked.size() == 1 && marked[0].firstLine == 0 && marked[0].lastLine == 2);
+
+  const auto java = ParseText({L"class A {", L"  void f() {", L"    String text = \"\"\"", L"      } {", L"      \"\"\";", L"    if (ready) {", L"    }", L"  }", L"}"}, Language::Java);
+  assert(java.size() == 3 && java[0].firstLine == 0 && java[0].lastLine == 8);
+  assert(java[1].firstLine == 1 && java[1].lastLine == 7);
+  assert(java[2].firstLine == 5 && java[2].lastLine == 6);
+
+  const auto javascript = ParseText({L"function f() {", L"  const text = `not a block { ${value} }`;", L"  if (ready) {", L"  }", L"}"}, Language::JavaScript);
+  assert(javascript.size() == 2 && javascript[0].firstLine == 0 && javascript[0].lastLine == 4);
+  assert(javascript[1].firstLine == 2 && javascript[1].lastLine == 3);
+  const auto json = ParseText({L"{", L"  \"text\": \"escaped \\\"}\\\" brace\",", L"  \"nested\": {", L"  }", L"}"}, Language::Json);
+  assert(json.size() == 2 && json[0].firstLine == 0 && json[0].lastLine == 4);
+  assert(json[1].firstLine == 2 && json[1].lastLine == 3);
+  const auto jsonArray = ParseText({L"[", L"  {", L"    \"id\": 1", L"  }", L"]"}, Language::Json);
+  assert(jsonArray.size() == 2 && jsonArray[0].firstLine == 0 && jsonArray[0].lastLine == 4);
+  assert(jsonArray[1].firstLine == 1 && jsonArray[1].lastLine == 3);
 
   const auto xml = ParseText({L"<root>", L"  <!-- <bad> -->", L"  <item>", L"  </item>", L"</root>"}, Language::Xml);
   assert(xml.size() == 2 && xml[0].firstLine == 0 && xml[0].lastLine == 4);
@@ -92,6 +113,8 @@ int main() {
   const auto qQuotedSql = ParseText({L"BEGIN", L"  v := q'[END; IF fake THEN]';", L"  v := Q'{ END LOOP; }';", L"  IF ready THEN", L"    NULL;", L"  END IF;", L"END;"}, Language::Sql);
   assert(qQuotedSql.size() == 2 && qQuotedSql[0].firstLine == 0 && qQuotedSql[0].lastLine == 6);
   assert(qQuotedSql[1].firstLine == 3 && qQuotedSql[1].lastLine == 5);
+  const auto sqlCaseExpression = ParseText({L"SELECT CASE WHEN active = 1 THEN 'yes' ELSE 'no' END AS state", L"FROM sample;"}, Language::Sql);
+  assert(sqlCaseExpression.empty());
   const auto multilineQQuote = ParseText({L"BEGIN", L"  v := q'!", L"    END; IF fake THEN", L"  !';", L"END;"}, Language::Sql);
   assert(multilineQQuote.size() == 1 && multilineQQuote[0].firstLine == 0 && multilineQQuote[0].lastLine == 4);
   std::cout << "production code-fold parser Curl/C-like/XML/SQL cases passed\n";

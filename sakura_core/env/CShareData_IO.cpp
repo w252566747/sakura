@@ -104,7 +104,7 @@ bool CShareData_IO::ShareData_IO_2( bool bRead )
 		enhancementtoolbar::SetVisibilityMask(enhancementtoolbar::DEFAULT_VISIBILITY_MASK);
 		enhancementtoolbar::SetEnabledMask(enhancementtoolbar::DEFAULT_ENABLED_MASK);
 		curlsyntax::SetFeatureEnabled(true);
-		CEditView::SetRainbowUnmatchedHighlightEnabled(true);
+		CEditView::SetRainbowUnmatchedHighlightEnabled(false);
 		CEditView::SetRainbowCurrentLevelHighlightEnabled(false);
 		CEditView::SetScrollBarMarkerVisibility(CScrollBarMarkerModel::VISIBILITY_MASK);
 		for (unsigned kind = 0; kind < CScrollBarMarkerModel::KIND_COUNT; ++kind)
