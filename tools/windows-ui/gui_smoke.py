@@ -281,7 +281,11 @@ def main() -> int:
         window.type_keys("GUI_SMOKE_FILTER_SAVE", with_spaces=True)
         window.type_keys("^a")
         window.type_keys("^c")
-        edited_document = clipboard_text()
+        edited_document = ""
+        clipboard_deadline = time.time() + 2
+        while not edited_document and time.time() < clipboard_deadline:
+            time.sleep(0.05)
+            edited_document = clipboard_text()
         expected_edited_document = original_text + "GUI_SMOKE_FILTER_SAVE"
         if edited_document != expected_edited_document:
             raise AssertionError(
