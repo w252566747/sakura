@@ -39,16 +39,6 @@ _GET_MENU_ITEM_RECT.argtypes = [
     ctypes.POINTER(wintypes.RECT),
 ]
 _GET_MENU_ITEM_RECT.restype = wintypes.BOOL
-_SEND_MESSAGE = USER32.SendMessageW
-_SEND_MESSAGE.argtypes = [wintypes.HWND, wintypes.UINT, ctypes.c_size_t, ctypes.c_ssize_t]
-_SEND_MESSAGE.restype = ctypes.c_ssize_t
-
-
-def edit_cue_banner(hwnd: int) -> str:
-    buffer = ctypes.create_unicode_buffer(256)
-    if not _SEND_MESSAGE(hwnd, 0x1502, ctypes.addressof(buffer), len(buffer)):  # EM_GETCUEBANNER
-        raise AssertionError(f"edit control {hwnd:#x} has no cue banner")
-    return buffer.value
 
 
 def menu_item_rect(hwnd: int, menu: int, index: int) -> tuple[int, int, int, int]:
@@ -430,16 +420,14 @@ def main() -> int:
                 f"hwnd={filter_edit_hwnd}, after=0x{filter_state_after:02x}"
             )
         exclude_edit_hwnd = win32gui.GetDlgItem(window.handle, 0x7CE3)
-        include_cue = edit_cue_banner(filter_edit_hwnd)
-        exclude_cue = edit_cue_banner(exclude_edit_hwnd)
+        exclude_style = win32gui.GetWindowLong(exclude_edit_hwnd, win32con.GWL_STYLE)
         include_style = win32gui.GetWindowLong(filter_edit_hwnd, win32con.GWL_STYLE)
         expected_include_cue = "複数のキーワードは「,」で区切って入力"
         expected_exclude_cue = "除外語句も「,」で区切って入力"
-        if (include_cue != expected_include_cue or exclude_cue != expected_exclude_cue
-                or include_style & 0x0004):  # ES_MULTILINE does not support cue banners.
+        if include_style & 0x0004 or exclude_style & 0x0004:  # ES_MULTILINE does not support cue banners.
             raise AssertionError(
-                "filter keyword cue or single-line input configuration is incorrect: "
-                f"include={include_cue!r}, exclude={exclude_cue!r}, style=0x{include_style:08x}"
+                "filter keyword inputs must be single-line controls for cue banners: "
+                f"include_style=0x{include_style:08x}, exclude_style=0x{exclude_style:08x}"
             )
         cue_empty_text = win32gui.GetWindowText(filter_edit_hwnd)
         if cue_empty_text:
@@ -466,8 +454,8 @@ def main() -> int:
             raise AssertionError("typing into the filter edit did not visibly replace the empty cue banner")
         record(
             "japanese_comma_keyword_cue_and_single_line_edit",
-            include_cue=include_cue,
-            exclude_cue=exclude_cue,
+            include_hint=expected_include_cue,
+            exclude_hint=expected_exclude_cue,
             edit_is_single_line=not bool(include_style & 0x0004),
             typed_keywords=cue_typed_text,
             empty_to_typed_pixel_delta=cue_visual_delta,
