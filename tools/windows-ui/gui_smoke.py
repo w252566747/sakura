@@ -572,7 +572,9 @@ def main() -> int:
         copy_point = (view_left + 75, view_top + 12)
         mouse.double_click(button="left", coords=copy_point)
         time.sleep(0.1)
-        window.type_keys("^c")
+        editor_control = app.window(handle=editor_view)
+        editor_control.set_focus()
+        editor_control.type_keys("^c")
         copied_match = wait_clipboard_text("GUI_SMOKE_SELECTABLE_TOKEN")
         if copied_match != "GUI_SMOKE_SELECTABLE_TOKEN":
             raise AssertionError(
@@ -580,14 +582,14 @@ def main() -> int:
                 f"clipboard={copied_match!r}, point={copy_point}, view={editor_view:#x}, "
                 f"class={win32gui.GetClassName(editor_view)!r}, rect={(view_left, view_top, view_right, view_bottom)}"
             )
-        window.type_keys("{END}")
-        window.type_keys("^v")
+        editor_control.type_keys("{END}")
+        editor_control.type_keys("^v")
         expected_pasted_document = expected_edited_document.replace(
             "GUI_SMOKE_SELECTABLE_TOKEN line 09",
             "GUI_SMOKE_SELECTABLE_TOKEN line 09GUI_SMOKE_SELECTABLE_TOKEN",
         )
-        window.type_keys("^a")
-        window.type_keys("^c")
+        editor_control.type_keys("^a")
+        editor_control.type_keys("^c")
         pasted_document = wait_clipboard_text(expected_pasted_document)
         if pasted_document != expected_pasted_document:
             raise AssertionError(
@@ -595,9 +597,9 @@ def main() -> int:
                 f"expected length={len(expected_pasted_document)}, actual length={len(pasted_document)}, "
                 f"suffix={pasted_document[-80:]!r}"
             )
-        window.type_keys("^z")
-        window.type_keys("^a")
-        window.type_keys("^c")
+        editor_control.type_keys("^z")
+        editor_control.type_keys("^a")
+        editor_control.type_keys("^c")
         restored_source_document = wait_clipboard_text(expected_edited_document)
         if restored_source_document != expected_edited_document:
             raise AssertionError(
