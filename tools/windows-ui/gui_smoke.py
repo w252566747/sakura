@@ -39,6 +39,16 @@ _GET_MENU_ITEM_RECT.argtypes = [
     ctypes.POINTER(wintypes.RECT),
 ]
 _GET_MENU_ITEM_RECT.restype = wintypes.BOOL
+_SEND_MESSAGE = USER32.SendMessageW
+_SEND_MESSAGE.argtypes = [wintypes.HWND, wintypes.UINT, ctypes.c_size_t, ctypes.c_ssize_t]
+_SEND_MESSAGE.restype = ctypes.c_ssize_t
+
+
+def edit_cue_banner(hwnd: int) -> str:
+    buffer = ctypes.create_unicode_buffer(256)
+    if not _SEND_MESSAGE(hwnd, 0x1502, ctypes.addressof(buffer), len(buffer)):  # EM_GETCUEBANNER
+        raise AssertionError(f"edit control {hwnd:#x} has no cue banner")
+    return buffer.value
 
 
 def menu_item_rect(hwnd: int, menu: int, index: int) -> tuple[int, int, int, int]:
@@ -419,6 +429,49 @@ def main() -> int:
                 "filter toolbar click did not expose the include-query edit: "
                 f"hwnd={filter_edit_hwnd}, after=0x{filter_state_after:02x}"
             )
+        exclude_edit_hwnd = win32gui.GetDlgItem(window.handle, 0x7CE3)
+        include_cue = edit_cue_banner(filter_edit_hwnd)
+        exclude_cue = edit_cue_banner(exclude_edit_hwnd)
+        include_style = win32gui.GetWindowLong(filter_edit_hwnd, win32con.GWL_STYLE)
+        expected_include_cue = "複数のキーワードは「,」で区切って入力"
+        expected_exclude_cue = "除外語句も「,」で区切って入力"
+        if (include_cue != expected_include_cue or exclude_cue != expected_exclude_cue
+                or include_style & 0x0004):  # ES_MULTILINE does not support cue banners.
+            raise AssertionError(
+                "filter keyword cue or single-line input configuration is incorrect: "
+                f"include={include_cue!r}, exclude={exclude_cue!r}, style=0x{include_style:08x}"
+            )
+        cue_empty_text = win32gui.GetWindowText(filter_edit_hwnd)
+        if cue_empty_text:
+            raise AssertionError(f"empty include edit unexpectedly contains text: {cue_empty_text!r}")
+        cue_empty_image = window.capture_as_image()
+        cue_empty_image.save(output / "03-filter-keyword-cue.png")
+        window_rect = win32gui.GetWindowRect(window.handle)
+        edit_rect = win32gui.GetWindowRect(filter_edit_hwnd)
+        cue_crop_box = (
+            edit_rect[0] - window_rect[0] + 4,
+            edit_rect[1] - window_rect[1] + 4,
+            edit_rect[2] - window_rect[0] - 4,
+            edit_rect[3] - window_rect[1] - 4,
+        )
+        cue_empty_crop = cue_empty_image.convert("RGB").crop(cue_crop_box)
+        window.child_window(handle=filter_edit_hwnd).set_focus()
+        window.type_keys("GUI_SMOKE_SELECTABLE_TOKEN,line", with_spaces=True)
+        cue_typed_text = win32gui.GetWindowText(filter_edit_hwnd)
+        if cue_typed_text != "GUI_SMOKE_SELECTABLE_TOKEN,line":
+            raise AssertionError(f"comma-separated keywords were not entered as expected: {cue_typed_text!r}")
+        cue_typed_crop = window.capture_as_image().convert("RGB").crop(cue_crop_box)
+        cue_visual_delta = sum(ImageStat.Stat(ImageChops.difference(cue_empty_crop, cue_typed_crop)).sum)
+        if cue_visual_delta < 1000:
+            raise AssertionError("typing into the filter edit did not visibly replace the empty cue banner")
+        record(
+            "japanese_comma_keyword_cue_and_single_line_edit",
+            include_cue=include_cue,
+            exclude_cue=exclude_cue,
+            edit_is_single_line=not bool(include_style & 0x0004),
+            typed_keywords=cue_typed_text,
+            empty_to_typed_pixel_delta=cue_visual_delta,
+        )
         if "26 Ln" not in source_status:
             raise AssertionError(
                 "the original 26-line editor was not visible after opening the filter toolbar: "
@@ -426,7 +479,8 @@ def main() -> int:
             )
         source_view_before_filter = window.capture_as_image()
         window.child_window(handle=filter_edit_hwnd).set_focus()
-        window.type_keys("GUI_SMOKE_SELECTABLE_TOKEN", with_spaces=True)
+        # Both comma-separated terms occur in the same source line; with the
+        # default AND mode the expected result is exactly that one line.
         if win32gui.GetWindowText(run_button) != "検索実行" or win32gui.IsWindowVisible(cancel_button):
             raise AssertionError("editing filter conditions started a scan without an explicit click")
         run_rect = win32gui.GetWindowRect(run_button)
@@ -458,7 +512,7 @@ def main() -> int:
         filter_inputs = [
             child for child in window.descendants()
             if child.class_name() == "Edit" and child.is_visible()
-            and child.window_text() == "GUI_SMOKE_SELECTABLE_TOKEN"
+            and child.window_text() == "GUI_SMOKE_SELECTABLE_TOKEN,line"
         ]
         if len(filter_inputs) != 1:
             raise AssertionError(
