@@ -6018,14 +6018,14 @@ LRESULT CEditWnd::OnSize2( WPARAM wParam, LPARAM lParam, bool bUpdateStatus )
 		const int row3 = panelTop + DpiScaleY(88);
 		auto moveControl = [this](int id, int x, int y, int width, int height) {
 			if (HWND control = ::GetDlgItem(GetHwnd(), id)) {
-				::MoveWindow(control, x, y, std::max(0, width), std::max(0, height), TRUE);
+				::MoveWindow(control, x, y, std::max<int>(0, width), std::max<int>(0, height), TRUE);
 			}
 		};
 		const int logicWidth = DpiScaleX(166);
 		const int caseWidth = DpiScaleX(112);
 		const int regexWidth = DpiScaleX(92);
 		const int includeX = margin + labelWidth;
-		const int includeWidth = std::max(DpiScaleX(140), cx - includeX - logicWidth - caseWidth - regexWidth - gap * 4 - margin);
+		const int includeWidth = std::max<int>(DpiScaleX(140), cx - includeX - logicWidth - caseWidth - regexWidth - gap * 4 - margin);
 		moveControl(IDC_REALTIME_FILTER_INCLUDE_LABEL, margin, row1 + DpiScaleY(4), labelWidth - gap, DpiScaleY(20));
 		moveControl(IDC_REALTIME_FILTER_INCLUDE, includeX, row1, includeWidth, rowHeight);
 		int x = includeX + includeWidth + gap;
@@ -6039,7 +6039,7 @@ LRESULT CEditWnd::OnSize2( WPARAM wParam, LPARAM lParam, bool bUpdateStatus )
 		const int contextLabelWidth = DpiScaleX(96);
 		const int contextWidth = DpiScaleX(166);
 		const int autoScrollWidth = DpiScaleX(190);
-		const int excludeWidth = std::max(DpiScaleX(140), cx - excludeX - contextLabelWidth - contextWidth - autoScrollWidth - gap * 4 - margin);
+		const int excludeWidth = std::max<int>(DpiScaleX(140), cx - excludeX - contextLabelWidth - contextWidth - autoScrollWidth - gap * 4 - margin);
 		moveControl(IDC_REALTIME_FILTER_EXCLUDE_LABEL, margin, row2 + DpiScaleY(4), labelWidth - gap, DpiScaleY(20));
 		moveControl(IDC_REALTIME_FILTER_EXCLUDE, excludeX, row2, excludeWidth, rowHeight);
 		x = excludeX + excludeWidth + gap;
@@ -6047,7 +6047,7 @@ LRESULT CEditWnd::OnSize2( WPARAM wParam, LPARAM lParam, bool bUpdateStatus )
 		x += contextLabelWidth + gap;
 		moveControl(IDC_REALTIME_FILTER_CONTEXT, x, row2, contextWidth, rowHeight);
 		x += contextWidth + gap;
-		moveControl(IDC_REALTIME_FILTER_AUTOSCROLL, x, row2, std::min(autoScrollWidth, cx - x - margin), rowHeight);
+		moveControl(IDC_REALTIME_FILTER_AUTOSCROLL, x, row2, std::min<int>(autoScrollWidth, cx - x - margin), rowHeight);
 
 		const int buttonHeight = DpiScaleY(26);
 		const int buttonWidths[] = { DpiScaleX(92), DpiScaleX(112), DpiScaleX(112), DpiScaleX(84), DpiScaleX(84), DpiScaleX(68) };
@@ -6060,7 +6060,7 @@ LRESULT CEditWnd::OnSize2( WPARAM wParam, LPARAM lParam, bool bUpdateStatus )
 			buttonX -= gap;
 		}
 		const int statsRight = buttonX + gap;
-		moveControl(IDC_REALTIME_FILTER_STATS, margin, row3, std::max(DpiScaleX(120), statsRight - margin - gap), buttonHeight);
+		moveControl(IDC_REALTIME_FILTER_STATS, margin, row3, std::max<int>(DpiScaleX(120), statsRight - margin - gap), buttonHeight);
 		nToolBarHeight += filterHeight;
 	}
 	nFuncKeyWndHeight = 0;
