@@ -3724,7 +3724,7 @@ LRESULT CEditWnd::DispatchEvent(
 				const HDC dc = reinterpret_cast<HDC>(wParam);
 				::SetBkMode(dc, TRANSPARENT);
 				::SetTextColor(dc, ::GetSysColor(COLOR_BTNTEXT));
-				return reinterpret_cast<LRESULT>(::GetSysColorBrush(COLOR_3DFACE));
+				return reinterpret_cast<LRESULT>(::GetSysColorBrush(COLOR_3DSHADOW));
 			}
 		}
 		break;
