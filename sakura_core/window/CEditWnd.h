@@ -78,7 +78,6 @@ struct DLLSHAREDATA;
 #define IDT_FIRST_IDLE	458
 #define IDT_CURL_SYNTAX	459
 #define IDT_CSV_SELECTION_STATS 460
-#define IDT_REALTIME_FILTER_DEBOUNCE 461
 #define IDT_REALTIME_FILTER_SCAN 462
 #define IDT_CSV_TABLE_SNAPSHOT 463
 #define IDT_SYSMENU		1357
@@ -308,7 +307,7 @@ public:
 	void NotifyRealtimeFilterDocumentLoading(CEditDoc* document);
 	void NotifyRealtimeFilterDocumentLoadFinished(CEditDoc* document);
 	void AcceptRealtimeFilterResult();
-	void ScheduleRealtimeFilter(bool keepAppendCache = false);
+	void InvalidateRealtimeFilterResults(bool keepAppendCache = false);
 	void StartRealtimeFilterScan();
 	void ContinueRealtimeFilterScan();
 	void UpdateRealtimeFilterLayout();
@@ -577,6 +576,7 @@ private:
 	bool m_bRealtimeFilterHasPendingBatch = false;
 	bool m_bRealtimeFilterPendingBatchFinal = false;
 	bool m_bRealtimeFilterScanComplete = false;
+	bool m_bRealtimeFilterScanActive = false;
 	bool m_bRealtimeFilterAppendCachePending = false;
 	bool m_bRealtimeFilterAppendCacheActive = false;
 	HWND m_hwndRealtimeFilterBar = nullptr;
@@ -588,6 +588,8 @@ private:
 	HWND m_hwndRealtimeFilterContext = nullptr;
 	HWND m_hwndRealtimeFilterStats = nullptr;
 	HWND m_hwndRealtimeFilterAutoScroll = nullptr;
+	HWND m_hwndRealtimeFilterCancel = nullptr;
+	HWND m_hwndRealtimeFilterRun = nullptr;
 	HWND m_hwndRealtimeFilterList = nullptr;
 	bool m_bRealtimeFilterAutoScroll = false;
 	std::wstring m_strRealtimeFilterDisplayText;
