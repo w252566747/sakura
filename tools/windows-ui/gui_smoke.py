@@ -317,10 +317,36 @@ def main() -> int:
                 f"real-time filter toolbar button is disabled: TB_GETSTATE=0x{filter_state_before:02x}"
             )
         click_toolbar_button(filter_toolbar, filter_index)
-        filter_deadline = time.time() + 5
-        while not any("一致 1 行" in text for text in visible_child_texts(window, "Static")) and time.time() < filter_deadline:
-            time.sleep(0.1)
         filter_state_after = toolbar_state(filter_toolbar, 0x7CF6)
+        run_button = win32gui.GetDlgItem(window.handle, 0x7CF1)
+        cancel_button = win32gui.GetDlgItem(window.handle, 0x7CF0)
+        if not run_button or not cancel_button:
+            raise AssertionError("filter run/cancel controls were not created")
+        if win32gui.GetWindowText(run_button) != "検索実行" or not win32gui.IsWindowVisible(run_button):
+            raise AssertionError(
+                "filter did not wait for an explicit Search click: "
+                f"run_text={win32gui.GetWindowText(run_button)!r}, visible={bool(run_button and win32gui.IsWindowVisible(run_button))}"
+            )
+        if win32gui.IsWindowVisible(cancel_button):
+            raise AssertionError("filter cancel control is visible while no scan is running")
+        run_rect = win32gui.GetWindowRect(run_button)
+        mouse.click(button="left", coords=((run_rect[0] + run_rect[2]) // 2, (run_rect[1] + run_rect[3]) // 2))
+        if win32gui.IsWindowVisible(cancel_button):
+            if win32gui.GetWindowText(cancel_button) != "処理を中止" or win32gui.IsWindowVisible(run_button):
+                raise AssertionError("running scan did not show only the cancel control")
+        elif win32gui.GetWindowText(run_button) != "検索実行":
+            raise AssertionError("filter run/cancel state is inconsistent")
+        filter_deadline = time.time() + 10
+        while time.time() < filter_deadline:
+            initial_stats = visible_child_texts(window, "Static")
+            if (any("一致 26 行" in text and "全 26 行" in text for text in initial_stats)
+                    and win32gui.GetWindowText(run_button) == "検索実行"
+                    and win32gui.IsWindowVisible(run_button)
+                    and not win32gui.IsWindowVisible(cancel_button)):
+                break
+            time.sleep(0.1)
+        else:
+            raise AssertionError(f"explicit initial filter search did not complete: {initial_stats!r}")
         filter_image = window.capture_as_image()
         filter_image.save(output / "03-filter-toolbar-on.png")
         # Verify real child-window placement, rather than inferring layout from
@@ -353,7 +379,7 @@ def main() -> int:
         layout_rows = [
             ("include", [0x7CE0, 0x7CE2, 0x7CE4, 0x7CE5, 0x7CE6]),
             ("exclude", [0x7CE1, 0x7CE3, 0x7CEE, 0x7CE7, 0x7CEF]),
-            ("actions", [0x7CE8, 0x7CE9, 0x7CEA, 0x7CEB, 0x7CEC, 0x7CED, 0x7CF0]),
+            ("actions", [0x7CE8, 0x7CE9, 0x7CEA, 0x7CEB, 0x7CEC, 0x7CF1, 0x7CED]),
         ]
         layout_evidence: dict[str, list[list[int]]] = {}
         for row_name, control_ids in layout_rows:
@@ -380,6 +406,7 @@ def main() -> int:
                     )
             layout_evidence[row_name] = [list(rect) for rect in rects]
         record("realtime_filter_layout_geometry", panel=list(panel_rect), panel_background_rgb=list(panel_background), rows=layout_evidence)
+        record("explicit_filter_search_button", idle_text="検索実行", active_text="処理を中止", final_text=win32gui.GetWindowText(run_button), scan_complete_hidden_cancel=not bool(win32gui.IsWindowVisible(cancel_button)))
         filter_edit_hwnd = win32gui.GetDlgItem(window.handle, 0x7CE2)
         source_status = status_bar_text(window.handle)
         if not (filter_state_after & 0x01):
@@ -398,16 +425,28 @@ def main() -> int:
                 f"status={source_status!r}, screenshot={filter_image.size}"
             )
         source_view_before_filter = window.capture_as_image()
+        window.child_window(handle=filter_edit_hwnd).set_focus()
         window.type_keys("GUI_SMOKE_SELECTABLE_TOKEN", with_spaces=True)
+        if win32gui.GetWindowText(run_button) != "検索実行" or win32gui.IsWindowVisible(cancel_button):
+            raise AssertionError("editing filter conditions started a scan without an explicit click")
+        run_rect = win32gui.GetWindowRect(run_button)
+        mouse.click(button="left", coords=((run_rect[0] + run_rect[2]) // 2, (run_rect[1] + run_rect[3]) // 2))
+        if win32gui.IsWindowVisible(cancel_button):
+            if win32gui.GetWindowText(cancel_button) != "処理を中止" or win32gui.IsWindowVisible(run_button):
+                raise AssertionError("running scan did not show only the cancel control")
+        elif win32gui.GetWindowText(run_button) != "検索実行":
+            raise AssertionError("manual Search control state is inconsistent")
         deadline = time.time() + 10
         stats_texts: list[str] = []
         while time.time() < deadline:
             stats_texts = visible_child_texts(window, "Static")
-            if any("一致 1 行" in text and "表示 1 行" in text for text in stats_texts):
+            if (any("一致 1 行" in text and "表示 1 行" in text for text in stats_texts)
+                    and win32gui.GetWindowText(run_button) == "検索実行"
+                    and not win32gui.IsWindowVisible(cancel_button)):
                 break
             time.sleep(0.2)
         else:
-            raise AssertionError(f"live filter did not report the single matching line: {stats_texts!r}")
+            raise AssertionError(f"manual filter execution did not finish with one match: {stats_texts!r}")
         source_view_after_filter = window.capture_as_image()
         editor_top = min(source_view_before_filter.height - 1, 210)
         editor_delta = sum(ImageStat.Stat(ImageChops.difference(
