@@ -429,7 +429,8 @@ def main() -> int:
                 "filter keyword inputs must be single-line controls for cue banners: "
                 f"include_style=0x{include_style:08x}, exclude_style=0x{exclude_style:08x}"
             )
-        cue_empty_text = win32gui.GetWindowText(filter_edit_hwnd)
+        filter_query_edit = window.child_window(handle=filter_edit_hwnd)
+        cue_empty_text = filter_query_edit.window_text()
         if cue_empty_text:
             raise AssertionError(f"empty include edit unexpectedly contains text: {cue_empty_text!r}")
         cue_empty_image = window.capture_as_image()
@@ -443,10 +444,9 @@ def main() -> int:
             edit_rect[3] - window_rect[1] - 4,
         )
         cue_empty_crop = cue_empty_image.convert("RGB").crop(cue_crop_box)
-        filter_query_edit = window.child_window(handle=filter_edit_hwnd)
         filter_query_edit.click_input()
         filter_query_edit.type_keys("GUI_SMOKE_SELECTABLE_TOKEN,line", with_spaces=True)
-        cue_typed_text = win32gui.GetWindowText(filter_edit_hwnd)
+        cue_typed_text = filter_query_edit.window_text()
         if cue_typed_text != "GUI_SMOKE_SELECTABLE_TOKEN,line":
             raise AssertionError(f"comma-separated keywords were not entered as expected: {cue_typed_text!r}")
         cue_typed_crop = window.capture_as_image().convert("RGB").crop(cue_crop_box)
