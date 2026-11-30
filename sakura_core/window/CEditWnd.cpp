@@ -103,6 +103,7 @@ static constexpr int IDC_REALTIME_FILTER_CLOSE = 0x7CED;
 static constexpr int IDC_REALTIME_FILTER_CONTEXT_LABEL = 0x7CEE;
 static constexpr int IDC_REALTIME_FILTER_AUTOSCROLL = 0x7CEF;
 static constexpr int IDC_REALTIME_FILTER_CANCEL = 0x7CF0;
+static constexpr int IDC_REALTIME_FILTER_RUN = 0x7CF1;
 
 static std::size_t GetRealtimeFilterContextRows(HWND combo)
 {
@@ -280,7 +281,6 @@ CEditWnd::~CEditWnd()
 	m_pCSVTableSnapshotScanLine = nullptr;
 	m_nCSVTableSnapshotLineOffset = 0;
 	m_strCSVTableSnapshotText.clear();
-	::KillTimer(m_hWnd, IDT_REALTIME_FILTER_DEBOUNCE);
 	::KillTimer(m_hWnd, IDT_REALTIME_FILTER_SCAN);
 	if (m_pRealtimeFilterService) {
 		m_pRealtimeFilterService->Cancel();
@@ -356,7 +356,7 @@ void CEditWnd::NotifyCurlSyntaxContentChanged(CEditDoc* document)
 	RefreshCurlSyntaxErrorList();
 	if (document != GetDocument()) return;
 	if (m_bCSVTableMode) ScheduleCSVTableParse();
-	if (m_bRealtimeFilterMode && !m_bRealtimeFilterDocumentLoading) ScheduleRealtimeFilter();
+	if (m_bRealtimeFilterMode && !m_bRealtimeFilterDocumentLoading) InvalidateRealtimeFilterResults();
 	HideCurlSyntaxTooltip();
 	::KillTimer(GetHwnd(), IDT_CURL_SYNTAX);
 	if (m_pCurlSyntaxCheckService) m_pCurlSyntaxCheckService->Cancel();
@@ -379,7 +379,7 @@ void CEditWnd::ToggleRealtimeFilter()
 	if (!GetDocument() || !m_cSplitterWnd.GetHwnd()) return;
 	if (!m_hwndRealtimeFilterBar) {
 		auto destroyFilterControls = [this]() {
-			for (int id = IDC_REALTIME_FILTER_INCLUDE_LABEL; id <= IDC_REALTIME_FILTER_CANCEL; ++id) {
+			for (int id = IDC_REALTIME_FILTER_INCLUDE_LABEL; id <= IDC_REALTIME_FILTER_RUN; ++id) {
 				if (HWND control = ::GetDlgItem(GetHwnd(), id)) ::DestroyWindow(control);
 			}
 			if (m_hwndRealtimeFilterBar) ::DestroyWindow(m_hwndRealtimeFilterBar);
@@ -387,6 +387,7 @@ void CEditWnd::ToggleRealtimeFilter()
 			m_hwndRealtimeFilterInclude = m_hwndRealtimeFilterExclude = nullptr;
 			m_hwndRealtimeFilterLogic = m_hwndRealtimeFilterCase = m_hwndRealtimeFilterRegex = nullptr;
 			m_hwndRealtimeFilterContext = m_hwndRealtimeFilterStats = m_hwndRealtimeFilterAutoScroll = nullptr;
+			m_hwndRealtimeFilterCancel = m_hwndRealtimeFilterRun = nullptr;
 		};
 		auto createControl = [this](DWORD exStyle, LPCWSTR className, LPCWSTR title,
 			DWORD style, int id) -> HWND {
@@ -421,11 +422,12 @@ void CEditWnd::ToggleRealtimeFilter()
 			SS_LEFT | SS_CENTERIMAGE, IDC_REALTIME_FILTER_STATS);
 		m_hwndRealtimeFilterAutoScroll = createControl(0, L"BUTTON", L"末尾へ自動スクロール",
 			BS_AUTOCHECKBOX | WS_TABSTOP, IDC_REALTIME_FILTER_AUTOSCROLL);
+		m_hwndRealtimeFilterCancel = createControl(0, L"BUTTON", L"処理を中止", BS_PUSHBUTTON | WS_TABSTOP, IDC_REALTIME_FILTER_CANCEL);
 		createControl(0, L"BUTTON", L"表示行をコピー", BS_PUSHBUTTON | WS_TABSTOP, IDC_REALTIME_FILTER_COPY);
 		createControl(0, L"BUTTON", L"新規文書へ出力", BS_PUSHBUTTON | WS_TABSTOP, IDC_REALTIME_FILTER_NEW);
 		createControl(0, L"BUTTON", L"ファイルへ出力…", BS_PUSHBUTTON | WS_TABSTOP, IDC_REALTIME_FILTER_SAVEAS);
 		createControl(0, L"BUTTON", L"条件をクリア", BS_PUSHBUTTON | WS_TABSTOP, IDC_REALTIME_FILTER_CLEAR);
-		createControl(0, L"BUTTON", L"処理を中止", BS_PUSHBUTTON | WS_TABSTOP, IDC_REALTIME_FILTER_CANCEL);
+		m_hwndRealtimeFilterRun = createControl(0, L"BUTTON", L"検索実行", BS_PUSHBUTTON | WS_TABSTOP, IDC_REALTIME_FILTER_RUN);
 		createControl(0, L"BUTTON", L"閉じる", BS_PUSHBUTTON | WS_TABSTOP, IDC_REALTIME_FILTER_CLOSE);
 		if (!m_hwndRealtimeFilterBar || !m_hwndRealtimeFilterInclude ||
 			!m_hwndRealtimeFilterExclude || !m_hwndRealtimeFilterLogic ||
@@ -436,6 +438,7 @@ void CEditWnd::ToggleRealtimeFilter()
 			!::GetDlgItem(GetHwnd(), IDC_REALTIME_FILTER_SAVEAS) ||
 			!::GetDlgItem(GetHwnd(), IDC_REALTIME_FILTER_CLEAR) ||
 			!::GetDlgItem(GetHwnd(), IDC_REALTIME_FILTER_CANCEL) ||
+			!m_hwndRealtimeFilterRun ||
 			!::GetDlgItem(GetHwnd(), IDC_REALTIME_FILTER_CLOSE)) {
 			destroyFilterControls();
 			SendStatusMessage(L"リアルタイムフィルターの画面を作成できませんでした。");
@@ -460,7 +463,7 @@ void CEditWnd::ToggleRealtimeFilter()
 		}
 		for (const int id : { IDC_REALTIME_FILTER_COPY, IDC_REALTIME_FILTER_NEW,
 			IDC_REALTIME_FILTER_SAVEAS, IDC_REALTIME_FILTER_CLEAR, IDC_REALTIME_FILTER_CLOSE,
-			IDC_REALTIME_FILTER_AUTOSCROLL, IDC_REALTIME_FILTER_CANCEL }) {
+			IDC_REALTIME_FILTER_AUTOSCROLL, IDC_REALTIME_FILTER_CANCEL, IDC_REALTIME_FILTER_RUN }) {
 			if (HWND control = ::GetDlgItem(GetHwnd(), id)) {
 				::SendMessageW(control, WM_SETFONT,
 					reinterpret_cast<WPARAM>(::GetStockObject(DEFAULT_GUI_FONT)), FALSE);
@@ -494,15 +497,16 @@ void CEditWnd::ToggleRealtimeFilter()
 	m_bRealtimeFilterMode = true;
 	::ShowWindow(m_hwndRealtimeFilterBar, SW_SHOW);
 	if (m_hwndRealtimeFilterList) ::ShowWindow(m_hwndRealtimeFilterList, SW_HIDE);
-	for (int id = IDC_REALTIME_FILTER_INCLUDE_LABEL; id <= IDC_REALTIME_FILTER_CANCEL; ++id) {
+	for (int id = IDC_REALTIME_FILTER_INCLUDE_LABEL; id <= IDC_REALTIME_FILTER_RUN; ++id) {
 		if (HWND control = ::GetDlgItem(GetHwnd(), id)) ::ShowWindow(control, SW_SHOW);
 	}
+	if (m_hwndRealtimeFilterCancel) ::ShowWindow(m_hwndRealtimeFilterCancel, SW_HIDE);
 	::ShowWindow(m_cSplitterWnd.GetHwnd(), SW_SHOW);
 	RECT client{};
 	::GetClientRect(GetHwnd(), &client);
 	OnSize(SIZE_RESTORED, MAKELPARAM(client.right, client.bottom));
 	::SetFocus(m_hwndRealtimeFilterInclude);
-	ScheduleRealtimeFilter();
+	InvalidateRealtimeFilterResults();
 	m_cToolbar.UpdateToolbar();
 }
 
@@ -537,7 +541,6 @@ void CEditWnd::NotifyRealtimeFilterDocumentLoading(CEditDoc* document)
 	}
 	if (!m_bRealtimeFilterMode) return;
 	m_bRealtimeFilterDocumentLoading = true;
-	::KillTimer(GetHwnd(), IDT_REALTIME_FILTER_DEBOUNCE);
 	::KillTimer(GetHwnd(), IDT_REALTIME_FILTER_SCAN);
 	if (m_pRealtimeFilterService) m_pRealtimeFilterService->Cancel();
 	++m_uRealtimeFilterToken;
@@ -554,6 +557,12 @@ void CEditWnd::NotifyRealtimeFilterDocumentLoading(CEditDoc* document)
 	m_bRealtimeFilterBatchInFlight = false;
 	m_bRealtimeFilterHasPendingBatch = false;
 	m_bRealtimeFilterScanComplete = false;
+	m_bRealtimeFilterScanActive = false;
+	if (m_hwndRealtimeFilterRun) {
+		::EnableWindow(m_hwndRealtimeFilterRun, FALSE);
+		::ShowWindow(m_hwndRealtimeFilterRun, SW_SHOW);
+	}
+	if (m_hwndRealtimeFilterCancel) ::ShowWindow(m_hwndRealtimeFilterCancel, SW_HIDE);
 	m_bRealtimeFilterAppendCacheActive = false;
 	m_pRealtimeFilterScanLine = nullptr;
 	m_vRealtimeFilterPendingBatch.clear();
@@ -579,7 +588,7 @@ void CEditWnd::NotifyRealtimeFilterDocumentLoadFinished(CEditDoc* document)
 	if (document != GetDocument()) return;
 	if (m_bCSVTableMode) ScheduleCSVTableParse();
 	m_bRealtimeFilterDocumentLoading = false;
-	ScheduleRealtimeFilter(m_bRealtimeFilterAppendCachePending);
+	InvalidateRealtimeFilterResults(m_bRealtimeFilterAppendCachePending);
 }
 
 void CEditWnd::CloseRealtimeFilter(bool refreshLayout)
@@ -587,7 +596,7 @@ void CEditWnd::CloseRealtimeFilter(bool refreshLayout)
 	if (!m_bRealtimeFilterMode) return;
 	m_bRealtimeFilterMode = false;
 	m_bRealtimeFilterDocumentLoading = false;
-	::KillTimer(GetHwnd(), IDT_REALTIME_FILTER_DEBOUNCE);
+	m_bRealtimeFilterScanActive = false;
 	::KillTimer(GetHwnd(), IDT_REALTIME_FILTER_SCAN);
 	if (m_pRealtimeFilterService) m_pRealtimeFilterService->Cancel();
 	++m_uRealtimeFilterToken;
@@ -605,7 +614,7 @@ void CEditWnd::CloseRealtimeFilter(bool refreshLayout)
 	m_bRealtimeFilterAppendCachePending = false;
 	m_bRealtimeFilterAppendCacheActive = false;
 	if (m_hwndRealtimeFilterBar) ::ShowWindow(m_hwndRealtimeFilterBar, SW_HIDE);
-	for (int id = IDC_REALTIME_FILTER_INCLUDE_LABEL; id <= IDC_REALTIME_FILTER_CANCEL; ++id) {
+	for (int id = IDC_REALTIME_FILTER_INCLUDE_LABEL; id <= IDC_REALTIME_FILTER_RUN; ++id) {
 		if (HWND control = ::GetDlgItem(GetHwnd(), id)) ::ShowWindow(control, SW_HIDE);
 	}
 	if (m_hwndRealtimeFilterList) {
@@ -623,7 +632,7 @@ void CEditWnd::CloseRealtimeFilter(bool refreshLayout)
 	m_cToolbar.UpdateToolbar();
 }
 
-void CEditWnd::ScheduleRealtimeFilter(bool keepAppendCache)
+void CEditWnd::InvalidateRealtimeFilterResults(bool keepAppendCache)
 {
 	if (!m_bRealtimeFilterMode) return;
 	if (!keepAppendCache) {
@@ -632,7 +641,6 @@ void CEditWnd::ScheduleRealtimeFilter(bool keepAppendCache)
 		m_bRealtimeFilterAppendCachePending = false;
 		m_bRealtimeFilterAppendCacheActive = false;
 	}
-	::KillTimer(GetHwnd(), IDT_REALTIME_FILTER_DEBOUNCE);
 	::KillTimer(GetHwnd(), IDT_REALTIME_FILTER_SCAN);
 	if (m_pRealtimeFilterService) m_pRealtimeFilterService->Cancel();
 	++m_uRealtimeFilterToken;
@@ -655,21 +663,25 @@ void CEditWnd::ScheduleRealtimeFilter(bool keepAppendCache)
 		ListView_SetItemCountEx(m_hwndRealtimeFilterList, 0, LVSICF_NOINVALIDATEALL | LVSICF_NOSCROLL);
 		::InvalidateRect(m_hwndRealtimeFilterList, nullptr, TRUE);
 	}
-	if (m_hwndRealtimeFilterStats) ::SetWindowTextW(m_hwndRealtimeFilterStats, L"フィルターを準備中…");
-	// A reload can pump window messages while replacing document lines. Keep
-	// condition changes, but never scan a partially loaded document.
-	if (m_bRealtimeFilterDocumentLoading) {
-		if (m_hwndRealtimeFilterStats) ::SetWindowTextW(m_hwndRealtimeFilterStats, L"文書を読み込み中…");
-		return;
+	m_bRealtimeFilterScanActive = false;
+	if (m_hwndRealtimeFilterRun) {
+		::EnableWindow(m_hwndRealtimeFilterRun, !m_bRealtimeFilterDocumentLoading);
+		::ShowWindow(m_hwndRealtimeFilterRun, SW_SHOW);
 	}
-	::SetTimer(GetHwnd(), IDT_REALTIME_FILTER_DEBOUNCE, 300, nullptr);
+	if (m_hwndRealtimeFilterCancel) ::ShowWindow(m_hwndRealtimeFilterCancel, SW_HIDE);
+	if (m_hwndRealtimeFilterStats) {
+		::SetWindowTextW(m_hwndRealtimeFilterStats, m_bRealtimeFilterDocumentLoading
+			? L"文書を読み込み中…" : L"条件を設定して［検索実行］を押してください。");
+	}
+	// Filtering is deliberately manual: edits only invalidate the result and
+	// restore all source rows. The worker starts from the Search button only.
 }
 
 void CEditWnd::ContinueRealtimeFilterScan()
 {
 	if (!m_bRealtimeFilterMode || !GetDocument() || !m_pRealtimeFilterService) return;
 	if (GetDocument()->m_uCurlSyntaxVersion != m_uRealtimeFilterDocumentVersion) {
-		ScheduleRealtimeFilter();
+		InvalidateRealtimeFilterResults();
 		return;
 	}
 	if (m_bRealtimeFilterBatchInFlight) return;
@@ -791,6 +803,9 @@ void CEditWnd::AcceptRealtimeFilterResult()
 	m_bRealtimeFilterBatchInFlight = false;
 	if (result->failed) {
 		m_bRealtimeFilterScanComplete = false;
+		m_bRealtimeFilterScanActive = false;
+		if (m_hwndRealtimeFilterCancel) ::ShowWindow(m_hwndRealtimeFilterCancel, SW_HIDE);
+		if (m_hwndRealtimeFilterRun) ::ShowWindow(m_hwndRealtimeFilterRun, SW_SHOW);
 		::KillTimer(GetHwnd(), IDT_REALTIME_FILTER_SCAN);
 		if (m_hwndRealtimeFilterStats) ::SetWindowTextW(m_hwndRealtimeFilterStats, result->error.c_str());
 		SendStatusMessage(result->error.c_str());
@@ -803,6 +818,9 @@ void CEditWnd::AcceptRealtimeFilterResult()
 			result->matchingLines.begin(), result->matchingLines.end());
 	} catch (...) {
 		m_bRealtimeFilterScanComplete = false;
+		m_bRealtimeFilterScanActive = false;
+		if (m_hwndRealtimeFilterCancel) ::ShowWindow(m_hwndRealtimeFilterCancel, SW_HIDE);
+		if (m_hwndRealtimeFilterRun) ::ShowWindow(m_hwndRealtimeFilterRun, SW_SHOW);
 		::KillTimer(GetHwnd(), IDT_REALTIME_FILTER_SCAN);
 		if (m_pRealtimeFilterService) m_pRealtimeFilterService->Cancel();
 		if (m_hwndRealtimeFilterStats) ::SetWindowTextW(m_hwndRealtimeFilterStats, L"結果を保存できるメモリがありません。");
@@ -810,6 +828,14 @@ void CEditWnd::AcceptRealtimeFilterResult()
 		return;
 	}
 	m_bRealtimeFilterScanComplete = result->finalBatch;
+	m_bRealtimeFilterScanActive = !result->finalBatch;
+	if (m_bRealtimeFilterScanActive) {
+		if (m_hwndRealtimeFilterRun) ::ShowWindow(m_hwndRealtimeFilterRun, SW_HIDE);
+		if (m_hwndRealtimeFilterCancel) ::ShowWindow(m_hwndRealtimeFilterCancel, SW_SHOW);
+	} else {
+		if (m_hwndRealtimeFilterCancel) ::ShowWindow(m_hwndRealtimeFilterCancel, SW_HIDE);
+		if (m_hwndRealtimeFilterRun) ::ShowWindow(m_hwndRealtimeFilterRun, SW_SHOW);
+	}
 	try {
 		const std::size_t contextRows = GetRealtimeFilterContextRows(m_hwndRealtimeFilterContext);
 		m_vRealtimeFilterVisibleRanges = textfilter::BuildVisibleRanges(m_vRealtimeFilterMatches,
@@ -817,6 +843,9 @@ void CEditWnd::AcceptRealtimeFilterResult()
 	} catch (...) {
 		m_vRealtimeFilterVisibleRanges.clear();
 		m_bRealtimeFilterScanComplete = false;
+		m_bRealtimeFilterScanActive = false;
+		if (m_hwndRealtimeFilterCancel) ::ShowWindow(m_hwndRealtimeFilterCancel, SW_HIDE);
+		if (m_hwndRealtimeFilterRun) ::ShowWindow(m_hwndRealtimeFilterRun, SW_SHOW);
 		::KillTimer(GetHwnd(), IDT_REALTIME_FILTER_SCAN);
 		if (m_pRealtimeFilterService) m_pRealtimeFilterService->Cancel();
 		ListView_SetItemCountEx(m_hwndRealtimeFilterList, 0, LVSICF_NOINVALIDATEALL | LVSICF_NOSCROLL);
@@ -977,7 +1006,11 @@ void CEditWnd::ExportRealtimeFilter(bool toNewDocument, bool showSaveAs)
 
 void CEditWnd::StartRealtimeFilterScan()
 {
-	if (!m_bRealtimeFilterMode || m_bRealtimeFilterDocumentLoading || !GetDocument()) return;
+	if (!m_bRealtimeFilterMode || m_bRealtimeFilterDocumentLoading || !GetDocument() || m_bRealtimeFilterScanActive) return;
+	m_bRealtimeFilterScanActive = true;
+	if (m_hwndRealtimeFilterRun) ::ShowWindow(m_hwndRealtimeFilterRun, SW_HIDE);
+	if (m_hwndRealtimeFilterCancel) ::ShowWindow(m_hwndRealtimeFilterCancel, SW_SHOW);
+	if (m_hwndRealtimeFilterStats) ::SetWindowTextW(m_hwndRealtimeFilterStats, L"検索中…");
 	try {
 		if (!m_pRealtimeFilterService) m_pRealtimeFilterService = std::make_unique<textfilter::Service>();
 		textfilter::Options options;
@@ -1032,6 +1065,9 @@ void CEditWnd::StartRealtimeFilterScan()
 			});
 		::SetTimer(GetHwnd(), IDT_REALTIME_FILTER_SCAN, 1, nullptr);
 	} catch (...) {
+		m_bRealtimeFilterScanActive = false;
+		if (m_hwndRealtimeFilterCancel) ::ShowWindow(m_hwndRealtimeFilterCancel, SW_HIDE);
+		if (m_hwndRealtimeFilterRun) ::ShowWindow(m_hwndRealtimeFilterRun, SW_SHOW);
 		if (m_hwndRealtimeFilterStats) ::SetWindowTextW(m_hwndRealtimeFilterStats, L"フィルターを開始できませんでした。");
 		SendStatusMessage(L"フィルターを開始できませんでした。");
 	}
@@ -4281,8 +4317,7 @@ LRESULT CEditWnd::DispatchEvent(
 		return 0L;
 	case WM_DESTROY:
 		::KillTimer(GetHwnd(), IDT_CURL_SYNTAX);
-		::KillTimer(GetHwnd(), IDT_REALTIME_FILTER_DEBOUNCE);
-		::KillTimer(GetHwnd(), IDT_REALTIME_FILTER_SCAN);
+			::KillTimer(GetHwnd(), IDT_REALTIME_FILTER_SCAN);
 		if (m_pRealtimeFilterService) m_pRealtimeFilterService->Cancel();
 		if (m_pCurlSyntaxCheckService) m_pCurlSyntaxCheckService->Cancel();
 		if (m_pCSVTableParseService) m_pCSVTableParseService->Cancel();
@@ -4958,15 +4993,15 @@ void CEditWnd::OnCommand( WORD wNotifyCode, WORD wID , HWND hwndCtl )
 		}
 	}
 	if (hwndCtl && (wID == IDC_REALTIME_FILTER_INCLUDE || wID == IDC_REALTIME_FILTER_EXCLUDE)) {
-		if (wNotifyCode == EN_CHANGE) ScheduleRealtimeFilter();
+		if (wNotifyCode == EN_CHANGE) InvalidateRealtimeFilterResults();
 		return;
 	}
 	if (hwndCtl && (wID == IDC_REALTIME_FILTER_LOGIC || wID == IDC_REALTIME_FILTER_CONTEXT)) {
-		if (wNotifyCode == CBN_SELCHANGE || wNotifyCode == CBN_EDITCHANGE) ScheduleRealtimeFilter();
+		if (wNotifyCode == CBN_SELCHANGE || wNotifyCode == CBN_EDITCHANGE) InvalidateRealtimeFilterResults();
 		return;
 	}
 	if (hwndCtl && (wID == IDC_REALTIME_FILTER_CASE || wID == IDC_REALTIME_FILTER_REGEX) && wNotifyCode == BN_CLICKED) {
-		ScheduleRealtimeFilter();
+		InvalidateRealtimeFilterResults();
 		return;
 	}
 	if (hwndCtl && wNotifyCode == BN_CLICKED) {
@@ -4981,14 +5016,20 @@ void CEditWnd::OnCommand( WORD wNotifyCode, WORD wID , HWND hwndCtl )
 			::SendMessageW(m_hwndRealtimeFilterCase, BM_SETCHECK, BST_UNCHECKED, 0);
 			::SendMessageW(m_hwndRealtimeFilterRegex, BM_SETCHECK, BST_UNCHECKED, 0);
 			::SetWindowTextW(m_hwndRealtimeFilterContext, L"0");
-			ScheduleRealtimeFilter();
+			InvalidateRealtimeFilterResults();
 			return;
 		case IDC_REALTIME_FILTER_CLOSE: CloseRealtimeFilter(); return;
+		case IDC_REALTIME_FILTER_RUN:
+			StartRealtimeFilterScan();
+			return;
 		case IDC_REALTIME_FILTER_CANCEL:
-			::KillTimer(GetHwnd(), IDT_REALTIME_FILTER_DEBOUNCE);
-			::KillTimer(GetHwnd(), IDT_REALTIME_FILTER_SCAN);
+			if (!m_bRealtimeFilterScanActive) return;
+					::KillTimer(GetHwnd(), IDT_REALTIME_FILTER_SCAN);
 			++m_uRealtimeFilterToken;
 			if (m_pRealtimeFilterService) m_pRealtimeFilterService->Cancel();
+			m_bRealtimeFilterScanActive = false;
+			if (m_hwndRealtimeFilterCancel) ::ShowWindow(m_hwndRealtimeFilterCancel, SW_HIDE);
+			if (m_hwndRealtimeFilterRun) ::ShowWindow(m_hwndRealtimeFilterRun, SW_SHOW);
 			m_bRealtimeFilterBatchInFlight = false;
 			m_bRealtimeFilterHasPendingBatch = false;
 			m_bRealtimeFilterScanComplete = false;
@@ -5763,10 +5804,6 @@ LRESULT CEditWnd::OnTimer( WPARAM wParam, [[maybe_unused]] LPARAM lParam )
 	case IDT_CSV_TABLE_SNAPSHOT:
 		ContinueCSVTableSnapshot();
 		break;
-	case IDT_REALTIME_FILTER_DEBOUNCE:
-		::KillTimer(GetHwnd(), IDT_REALTIME_FILTER_DEBOUNCE);
-		StartRealtimeFilterScan();
-		break;
 	case IDT_REALTIME_FILTER_SCAN:
 		ContinueRealtimeFilterScan();
 		break;
@@ -6050,15 +6087,20 @@ LRESULT CEditWnd::OnSize2( WPARAM wParam, LPARAM lParam, bool bUpdateStatus )
 		moveControl(IDC_REALTIME_FILTER_AUTOSCROLL, x, row2, std::min<int>(autoScrollWidth, cx - x - margin), rowHeight);
 
 		const int buttonHeight = DpiScaleY(26);
-		const int buttonWidths[] = { DpiScaleX(92), DpiScaleX(112), DpiScaleX(112), DpiScaleX(84), DpiScaleX(84), DpiScaleX(68) };
+		const int buttonWidths[] = { DpiScaleX(92), DpiScaleX(112), DpiScaleX(112), DpiScaleX(84), DpiScaleX(112), DpiScaleX(68) };
 		const int buttonIds[] = { IDC_REALTIME_FILTER_COPY, IDC_REALTIME_FILTER_NEW,
-			IDC_REALTIME_FILTER_SAVEAS, IDC_REALTIME_FILTER_CLEAR, IDC_REALTIME_FILTER_CANCEL, IDC_REALTIME_FILTER_CLOSE };
+			IDC_REALTIME_FILTER_SAVEAS, IDC_REALTIME_FILTER_CLEAR, IDC_REALTIME_FILTER_RUN, IDC_REALTIME_FILTER_CLOSE };
 		int buttonX = cx - margin;
+		int runButtonX = 0;
 		for (int index = static_cast<int>(std::size(buttonIds)) - 1; index >= 0; --index) {
 			buttonX -= buttonWidths[index];
 			moveControl(buttonIds[index], buttonX, row3, buttonWidths[index], buttonHeight);
+			if (buttonIds[index] == IDC_REALTIME_FILTER_RUN) runButtonX = buttonX;
 			buttonX -= gap;
 		}
+		// The cancel control occupies the same slot as Search and is shown only
+		// while the worker is active, so the action row never shifts.
+		moveControl(IDC_REALTIME_FILTER_CANCEL, runButtonX, row3, DpiScaleX(112), buttonHeight);
 		const int statsRight = buttonX + gap;
 		moveControl(IDC_REALTIME_FILTER_STATS, margin, row3, std::max<int>(DpiScaleX(120), statsRight - margin - gap), buttonHeight);
 		nToolBarHeight += filterHeight;
