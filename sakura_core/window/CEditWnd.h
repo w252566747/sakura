@@ -312,7 +312,6 @@ public:
 	void ContinueRealtimeFilterScan();
 	void UpdateRealtimeFilterLayout();
 	void CloseRealtimeFilter(bool refreshLayout = true);
-	void ExportRealtimeFilter(bool toNewDocument, bool showSaveAs = false);
 	void RunCSVCheck();
 	void SetCSVDelimiter(wchar_t delimiter, bool autoDetect);
 	void ToggleCSVHeader();
