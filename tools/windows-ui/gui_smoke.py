@@ -552,7 +552,9 @@ def main() -> int:
             win32clipboard.EmptyClipboard()
         finally:
             win32clipboard.CloseClipboard()
-        filter_row_y = client_origin[1] + panel_rect[3] + 22
+        # The editor ruler occupies the strip immediately below the filter
+        # panel. Click within the first text row, below the ruler.
+        filter_row_y = client_origin[1] + panel_rect[3] + 50
         mouse.double_click(button="left", coords=(client_origin[0] + 58, filter_row_y))
         time.sleep(0.1)
         window.type_keys("^c")
