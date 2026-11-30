@@ -552,17 +552,33 @@ def main() -> int:
             win32clipboard.EmptyClipboard()
         finally:
             win32clipboard.CloseClipboard()
-        # The editor ruler occupies the strip immediately below the filter
-        # panel. Click within the first text row, below the ruler.
-        filter_row_y = client_origin[1] + panel_rect[3] + 50
-        mouse.double_click(button="left", coords=(client_origin[0] + 58, filter_row_y))
+        editor_views: list[int] = []
+        win32gui.EnumChildWindows(
+            window.handle,
+            lambda hwnd, _context: (editor_views.append(hwnd) or True)
+            if win32gui.GetClassName(hwnd) == "SakuraView" and win32gui.IsWindowVisible(hwnd)
+            else True,
+            None,
+        )
+        if not editor_views:
+            raise AssertionError("visible SakuraView editor control was not found")
+        editor_view = max(
+            editor_views,
+            key=lambda hwnd: (win32gui.GetWindowRect(hwnd)[2] - win32gui.GetWindowRect(hwnd)[0])
+            * (win32gui.GetWindowRect(hwnd)[3] - win32gui.GetWindowRect(hwnd)[1]),
+        )
+        view_left, view_top, view_right, view_bottom = win32gui.GetWindowRect(editor_view)
+        # The view HWND begins below the ruler; target the first rendered text row.
+        copy_point = (view_left + 75, view_top + 12)
+        mouse.double_click(button="left", coords=copy_point)
         time.sleep(0.1)
         window.type_keys("^c")
         copied_match = wait_clipboard_text("GUI_SMOKE_SELECTABLE_TOKEN")
         if copied_match != "GUI_SMOKE_SELECTABLE_TOKEN":
             raise AssertionError(
                 "could not select and copy source text while the filter was open: "
-                f"clipboard={copied_match!r}, focus={win32gui.GetFocus():#x}, point={(client_origin[0] + 58, filter_row_y)}"
+                f"clipboard={copied_match!r}, point={copy_point}, view={editor_view:#x}, "
+                f"class={win32gui.GetClassName(editor_view)!r}, rect={(view_left, view_top, view_right, view_bottom)}"
             )
         window.type_keys("{END}")
         window.type_keys("^v")
