@@ -395,7 +395,7 @@ void CEditWnd::ToggleRealtimeFilter()
 				CEditApp::getInstance()->GetAppInstance(), nullptr);
 		};
 		m_hwndRealtimeFilterBar = createControl(WS_EX_CLIENTEDGE, L"STATIC", L"",
-			SS_ETCHEDFRAME, 0x7CDF);
+			SS_GRAYRECT, 0x7CDF);
 		::CreateWindowExW(0, L"STATIC", L"含む語句", WS_CHILD | SS_LEFT,
 			0, 0, 0, 0, GetHwnd(), reinterpret_cast<HMENU>(IDC_REALTIME_FILTER_INCLUDE_LABEL),
 			CEditApp::getInstance()->GetAppInstance(), nullptr);
