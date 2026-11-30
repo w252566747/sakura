@@ -443,8 +443,9 @@ def main() -> int:
             edit_rect[3] - window_rect[1] - 4,
         )
         cue_empty_crop = cue_empty_image.convert("RGB").crop(cue_crop_box)
-        window.child_window(handle=filter_edit_hwnd).set_focus()
-        window.type_keys("GUI_SMOKE_SELECTABLE_TOKEN,line", with_spaces=True)
+        filter_query_edit = window.child_window(handle=filter_edit_hwnd)
+        filter_query_edit.click_input()
+        filter_query_edit.type_keys("GUI_SMOKE_SELECTABLE_TOKEN,line", with_spaces=True)
         cue_typed_text = win32gui.GetWindowText(filter_edit_hwnd)
         if cue_typed_text != "GUI_SMOKE_SELECTABLE_TOKEN,line":
             raise AssertionError(f"comma-separated keywords were not entered as expected: {cue_typed_text!r}")
@@ -466,7 +467,7 @@ def main() -> int:
                 f"status={source_status!r}, screenshot={filter_image.size}"
             )
         source_view_before_filter = window.capture_as_image()
-        window.child_window(handle=filter_edit_hwnd).set_focus()
+        filter_query_edit.click_input()
         # Both comma-separated terms occur in the same source line; with the
         # default AND mode the expected result is exactly that one line.
         if win32gui.GetWindowText(run_button) != "検索実行" or win32gui.IsWindowVisible(cancel_button):
