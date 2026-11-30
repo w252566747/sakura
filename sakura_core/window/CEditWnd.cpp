@@ -25,6 +25,7 @@
 
 #include "StdAfx.h"
 #include <ShlObj.h>
+#include <uxtheme.h>
 #include <algorithm>
 #include <chrono>
 #include <cwctype>
@@ -493,6 +494,10 @@ void CEditWnd::ToggleRealtimeFilter()
 		// controls that existed when the main window was created.
 		DarkMode::setChildCtrlsTheme(GetHwnd());
 		DarkMode::setChildCtrlsSubclassAndTheme(GetHwnd());
+		for (const int id : { IDC_REALTIME_FILTER_CASE, IDC_REALTIME_FILTER_REGEX,
+			IDC_REALTIME_FILTER_AUTOSCROLL }) {
+			if (HWND control = ::GetDlgItem(GetHwnd(), id)) ::SetWindowTheme(control, L"", L"");
+		}
 	}
 	m_bRealtimeFilterMode = true;
 	::ShowWindow(m_hwndRealtimeFilterBar, SW_SHOW);
@@ -3814,6 +3819,21 @@ LRESULT CEditWnd::DispatchEvent(
 		}
 		return 0;
 
+	case WM_CTLCOLORBTN:
+		if (m_bRealtimeFilterMode && m_hwndRealtimeFilterBar &&
+			::IsWindowVisible(m_hwndRealtimeFilterBar)) {
+			const HWND control = reinterpret_cast<HWND>(lParam);
+			const int controlId = ::GetDlgCtrlID(control);
+			if (controlId == IDC_REALTIME_FILTER_CASE || controlId == IDC_REALTIME_FILTER_REGEX ||
+				controlId == IDC_REALTIME_FILTER_AUTOSCROLL) {
+				const HDC dc = reinterpret_cast<HDC>(wParam);
+				::SetBkMode(dc, TRANSPARENT);
+				::SetTextColor(dc, ::GetSysColor(COLOR_BTNTEXT));
+				return reinterpret_cast<LRESULT>(::GetSysColorBrush(COLOR_3DFACE));
+			}
+		}
+		break;
+
 	case WM_DRAWITEM:
 		idCtl = (UINT) wParam;				/* コントロールのID */
 		lpdis = (DRAWITEMSTRUCT*) lParam;	/* 項目描画情報 */
@@ -3988,8 +4008,11 @@ LRESULT CEditWnd::DispatchEvent(
 
 		// ビューにフォーカスを移動する	// 2007.10.16 ryoji
 		if( !m_pPrintPreview ){
-			::SetFocus(m_bRealtimeFilterMode && m_hwndRealtimeFilterList ? m_hwndRealtimeFilterList :
-				m_bCSVTableMode && m_hwndCSVTable ? m_hwndCSVTable : GetActiveView().GetHwnd());
+			const bool focusFilterResults = m_bRealtimeFilterMode && m_hwndRealtimeFilterList &&
+				::IsWindowVisible(m_hwndRealtimeFilterList);
+			const bool focusCSVTable = m_bCSVTableMode && m_hwndCSVTable && ::IsWindowVisible(m_hwndCSVTable);
+			::SetFocus(focusFilterResults ? m_hwndRealtimeFilterList :
+				focusCSVTable ? m_hwndCSVTable : GetActiveView().GetHwnd());
 		}
 		lRes = 0;
 
@@ -4434,6 +4457,10 @@ LRESULT CEditWnd::DispatchEvent(
 
 					// 子コントロールのテーマを更新する
 					DarkMode::setChildCtrlsTheme(GetHwnd());
+					for (const int id : { IDC_REALTIME_FILTER_CASE, IDC_REALTIME_FILTER_REGEX,
+						IDC_REALTIME_FILTER_AUTOSCROLL }) {
+						if (HWND control = ::GetDlgItem(GetHwnd(), id)) ::SetWindowTheme(control, L"", L"");
+					}
 
 					// タブバーのテーマを更新する（ツールチップ等）
 					if( m_cTabWnd.GetHwnd() ){
