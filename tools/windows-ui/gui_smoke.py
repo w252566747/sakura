@@ -323,6 +323,50 @@ def main() -> int:
         filter_state_after = toolbar_state(filter_toolbar, 0x7CF6)
         filter_image = window.capture_as_image()
         filter_image.save(output / "03-filter-toolbar-on.png")
+        # Verify real child-window placement, rather than inferring layout from
+        # HWND visibility. Every control must remain inside the filter panel,
+        # and controls on the same row must not overlap.
+        panel = win32gui.GetDlgItem(window.handle, 0x7CDF)
+        if not panel:
+            raise AssertionError("real-time filter panel HWND was not created")
+
+        def client_rect(hwnd: int) -> tuple[int, int, int, int]:
+            left, top, right, bottom = win32gui.GetWindowRect(hwnd)
+            left, top = win32gui.ScreenToClient(window.handle, (left, top))
+            right, bottom = win32gui.ScreenToClient(window.handle, (right, bottom))
+            return left, top, right, bottom
+
+        panel_rect = client_rect(panel)
+        layout_rows = [
+            ("include", [0x7CE0, 0x7CE2, 0x7CE4, 0x7CE5, 0x7CE6]),
+            ("exclude", [0x7CE1, 0x7CE3, 0x7CEE, 0x7CE7, 0x7CEF]),
+            ("actions", [0x7CE8, 0x7CE9, 0x7CEA, 0x7CEB, 0x7CEC, 0x7CED, 0x7CF0]),
+        ]
+        layout_evidence: dict[str, list[list[int]]] = {}
+        for row_name, control_ids in layout_rows:
+            rects: list[tuple[int, int, int, int]] = []
+            for control_id in control_ids:
+                control = win32gui.GetDlgItem(window.handle, control_id)
+                if not control or not win32gui.IsWindowVisible(control):
+                    raise AssertionError(f"filter control {control_id:#x} is missing or hidden")
+                rect = client_rect(control)
+                if (rect[0] < panel_rect[0] or rect[1] < panel_rect[1]
+                        or rect[2] > panel_rect[2] or rect[3] > panel_rect[3]):
+                    raise AssertionError(
+                        f"filter control {control_id:#x} extends outside its panel: "
+                        f"control={rect}, panel={panel_rect}"
+                    )
+                if rect[2] <= rect[0] or rect[3] <= rect[1]:
+                    raise AssertionError(f"filter control {control_id:#x} has empty geometry: {rect}")
+                rects.append(rect)
+            ordered = sorted(rects, key=lambda rect: rect[0])
+            for left_rect, right_rect in zip(ordered, ordered[1:]):
+                if left_rect[2] > right_rect[0]:
+                    raise AssertionError(
+                        f"filter {row_name} controls overlap: {left_rect} vs {right_rect}"
+                    )
+            layout_evidence[row_name] = [list(rect) for rect in rects]
+        record("realtime_filter_layout_geometry", panel=list(panel_rect), rows=layout_evidence)
         filter_edit_hwnd = win32gui.GetDlgItem(window.handle, 0x7CE2)
         source_status = status_bar_text(window.handle)
         if not (filter_state_after & 0x01):

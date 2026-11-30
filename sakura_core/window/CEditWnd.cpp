@@ -485,6 +485,11 @@ void CEditWnd::ToggleRealtimeFilter()
 		ListView_InsertColumn(m_hwndRealtimeFilterList, 0, &column);
 		::SendMessageW(m_hwndRealtimeFilterList, WM_SETFONT,
 			reinterpret_cast<WPARAM>(::GetStockObject(DEFAULT_GUI_FONT)), FALSE);
+		// These controls are created after the main window's initial theme pass.
+		// Apply the same native/dark-mode colors and subclasses used by the
+		// controls that existed when the main window was created.
+		DarkMode::setChildCtrlsTheme(GetHwnd());
+		DarkMode::setChildCtrlsSubclassAndTheme(GetHwnd());
 	}
 	m_bRealtimeFilterMode = true;
 	::ShowWindow(m_hwndRealtimeFilterBar, SW_SHOW);
@@ -6001,58 +6006,61 @@ LRESULT CEditWnd::OnSize2( WPARAM wParam, LPARAM lParam, bool bUpdateStatus )
 		nToolBarHeight = rc.bottom - rc.top;
 	}
 	if (m_bRealtimeFilterMode && m_hwndRealtimeFilterBar) {
-		const int filterHeight = DpiScaleY(164);
+		const int filterHeight = DpiScaleY(132);
 		const int panelTop = nToolBarHeight;
 		::MoveWindow(m_hwndRealtimeFilterBar, 0, panelTop, cx, filterHeight, TRUE);
-		const int margin = DpiScaleX(8);
-		const int labelWidth = DpiScaleX(92);
-		const int smallGap = DpiScaleX(8);
-		const int rowHeight = DpiScaleY(30);
-		const int row1 = panelTop + DpiScaleY(5);
+		const int margin = DpiScaleX(10);
+		const int labelWidth = DpiScaleX(86);
+		const int gap = DpiScaleX(8);
+		const int rowHeight = DpiScaleY(28);
+		const int row1 = panelTop + DpiScaleY(8);
 		const int row2 = panelTop + DpiScaleY(46);
-		const int row3 = panelTop + DpiScaleY(91);
-		const int row4 = panelTop + DpiScaleY(126);
+		const int row3 = panelTop + DpiScaleY(88);
 		auto moveControl = [this](int id, int x, int y, int width, int height) {
-			if (HWND control = ::GetDlgItem(GetHwnd(), id)) ::MoveWindow(control, x, y, width, height, TRUE);
+			if (HWND control = ::GetDlgItem(GetHwnd(), id)) {
+				::MoveWindow(control, x, y, std::max(0, width), std::max(0, height), TRUE);
+			}
 		};
-		const int logicWidth = static_cast<int>(std::clamp<LONG>(static_cast<LONG>(cx * 22 / 100), DpiScaleX(128), DpiScaleX(184)));
-		const int caseWidth = static_cast<int>(std::clamp<LONG>(static_cast<LONG>(cx * 14 / 100), DpiScaleX(88), DpiScaleX(112)));
-		const int regexWidth = static_cast<int>(std::clamp<LONG>(static_cast<LONG>(cx * 12 / 100), DpiScaleX(76), DpiScaleX(100)));
-		const int includeMaximum = std::max<int>(DpiScaleX(140), cx - margin * 2 - labelWidth - logicWidth - caseWidth - regexWidth - smallGap * 5);
-		const int includeWidth = includeMaximum;
+		const int logicWidth = DpiScaleX(166);
+		const int caseWidth = DpiScaleX(112);
+		const int regexWidth = DpiScaleX(92);
 		const int includeX = margin + labelWidth;
-		moveControl(IDC_REALTIME_FILTER_INCLUDE_LABEL, margin, row1 + DpiScaleY(5), labelWidth - smallGap, DpiScaleY(20));
+		const int includeWidth = std::max(DpiScaleX(140), cx - includeX - logicWidth - caseWidth - regexWidth - gap * 4 - margin);
+		moveControl(IDC_REALTIME_FILTER_INCLUDE_LABEL, margin, row1 + DpiScaleY(4), labelWidth - gap, DpiScaleY(20));
 		moveControl(IDC_REALTIME_FILTER_INCLUDE, includeX, row1, includeWidth, rowHeight);
-		int x = includeX + includeWidth + smallGap;
+		int x = includeX + includeWidth + gap;
 		moveControl(IDC_REALTIME_FILTER_LOGIC, x, row1, logicWidth, rowHeight);
-		x += logicWidth + smallGap;
+		x += logicWidth + gap;
 		moveControl(IDC_REALTIME_FILTER_CASE, x, row1, caseWidth, rowHeight);
-		x += caseWidth + DpiScaleX(4);
+		x += caseWidth + gap;
 		moveControl(IDC_REALTIME_FILTER_REGEX, x, row1, regexWidth, rowHeight);
-		const int excludeMaximum = std::max<int>(DpiScaleX(140), cx - margin * 2 - labelWidth - DpiScaleX(106 + 134 + 142) - smallGap * 4 - DpiScaleX(120));
-		const int excludeWidth = std::min(excludeMaximum,
-			static_cast<int>(std::clamp<LONG>(static_cast<LONG>(cx * 32 / 100), DpiScaleX(140), DpiScaleX(420))));
+
 		const int excludeX = margin + labelWidth;
-		moveControl(IDC_REALTIME_FILTER_EXCLUDE_LABEL, margin, row2 + DpiScaleY(5), labelWidth - smallGap, DpiScaleY(20));
+		const int contextLabelWidth = DpiScaleX(96);
+		const int contextWidth = DpiScaleX(166);
+		const int autoScrollWidth = DpiScaleX(190);
+		const int excludeWidth = std::max(DpiScaleX(140), cx - excludeX - contextLabelWidth - contextWidth - autoScrollWidth - gap * 4 - margin);
+		moveControl(IDC_REALTIME_FILTER_EXCLUDE_LABEL, margin, row2 + DpiScaleY(4), labelWidth - gap, DpiScaleY(20));
 		moveControl(IDC_REALTIME_FILTER_EXCLUDE, excludeX, row2, excludeWidth, rowHeight);
-		x = excludeX + excludeWidth + smallGap;
-		moveControl(IDC_REALTIME_FILTER_CONTEXT_LABEL, x, row2 + DpiScaleY(5), DpiScaleX(106), DpiScaleY(20));
-		x += DpiScaleX(108);
-		moveControl(IDC_REALTIME_FILTER_CONTEXT, x, row2, DpiScaleX(134), rowHeight);
-		x += DpiScaleX(142);
-		moveControl(IDC_REALTIME_FILTER_AUTOSCROLL, x, row2 + DpiScaleY(2), static_cast<int>(std::max<LONG>(DpiScaleX(100), static_cast<LONG>(cx - x - margin))), DpiScaleY(26));
-		const int buttonHeight = DpiScaleY(24);
+		x = excludeX + excludeWidth + gap;
+		moveControl(IDC_REALTIME_FILTER_CONTEXT_LABEL, x, row2 + DpiScaleY(4), contextLabelWidth, DpiScaleY(20));
+		x += contextLabelWidth + gap;
+		moveControl(IDC_REALTIME_FILTER_CONTEXT, x, row2, contextWidth, rowHeight);
+		x += contextWidth + gap;
+		moveControl(IDC_REALTIME_FILTER_AUTOSCROLL, x, row2, std::min(autoScrollWidth, cx - x - margin), rowHeight);
+
+		const int buttonHeight = DpiScaleY(26);
 		const int buttonWidths[] = { DpiScaleX(92), DpiScaleX(112), DpiScaleX(112), DpiScaleX(84), DpiScaleX(84), DpiScaleX(68) };
 		const int buttonIds[] = { IDC_REALTIME_FILTER_COPY, IDC_REALTIME_FILTER_NEW,
 			IDC_REALTIME_FILTER_SAVEAS, IDC_REALTIME_FILTER_CLEAR, IDC_REALTIME_FILTER_CANCEL, IDC_REALTIME_FILTER_CLOSE };
-		moveControl(IDC_REALTIME_FILTER_STATS, margin, row3 + DpiScaleY(2),
-			std::max<int>(DpiScaleX(80), cx - margin * 2), DpiScaleY(24));
 		int buttonX = cx - margin;
 		for (int index = static_cast<int>(std::size(buttonIds)) - 1; index >= 0; --index) {
 			buttonX -= buttonWidths[index];
-			moveControl(buttonIds[index], buttonX, row4, buttonWidths[index], buttonHeight);
-			buttonX -= smallGap;
+			moveControl(buttonIds[index], buttonX, row3, buttonWidths[index], buttonHeight);
+			buttonX -= gap;
 		}
+		const int statsRight = buttonX + gap;
+		moveControl(IDC_REALTIME_FILTER_STATS, margin, row3, std::max(DpiScaleX(120), statsRight - margin - gap), buttonHeight);
 		nToolBarHeight += filterHeight;
 	}
 	nFuncKeyWndHeight = 0;
