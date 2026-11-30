@@ -556,7 +556,7 @@ def main() -> int:
         win32gui.EnumChildWindows(
             window.handle,
             lambda hwnd, _context: (editor_views.append(hwnd) or True)
-            if win32gui.GetClassName(hwnd) == "SakuraView" and win32gui.IsWindowVisible(hwnd)
+            if win32gui.GetClassName(hwnd).startswith("SakuraView") and win32gui.IsWindowVisible(hwnd)
             else True,
             None,
         )
