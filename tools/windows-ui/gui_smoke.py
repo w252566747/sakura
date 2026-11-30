@@ -337,6 +337,19 @@ def main() -> int:
             return left, top, right, bottom
 
         panel_rect = client_rect(panel)
+        window_rect = win32gui.GetWindowRect(window.handle)
+        client_origin = win32gui.ClientToScreen(window.handle, (0, 0))
+        image_origin = (client_origin[0] - window_rect[0], client_origin[1] - window_rect[1])
+        panel_background_point = (
+            image_origin[0] + (panel_rect[0] + panel_rect[2]) // 2,
+            image_origin[1] + panel_rect[3] - 4,
+        )
+        panel_background = filter_image.getpixel(panel_background_point)[:3]
+        if max(panel_background) - min(panel_background) > 15:
+            raise AssertionError(
+                "filter panel background is not an opaque neutral system surface; "
+                f"sample={panel_background}, point={panel_background_point}"
+            )
         layout_rows = [
             ("include", [0x7CE0, 0x7CE2, 0x7CE4, 0x7CE5, 0x7CE6]),
             ("exclude", [0x7CE1, 0x7CE3, 0x7CEE, 0x7CE7, 0x7CEF]),
@@ -366,7 +379,7 @@ def main() -> int:
                         f"filter {row_name} controls overlap: {left_rect} vs {right_rect}"
                     )
             layout_evidence[row_name] = [list(rect) for rect in rects]
-        record("realtime_filter_layout_geometry", panel=list(panel_rect), rows=layout_evidence)
+        record("realtime_filter_layout_geometry", panel=list(panel_rect), panel_background_rgb=list(panel_background), rows=layout_evidence)
         filter_edit_hwnd = win32gui.GetDlgItem(window.handle, 0x7CE2)
         source_status = status_bar_text(window.handle)
         if not (filter_state_after & 0x01):
