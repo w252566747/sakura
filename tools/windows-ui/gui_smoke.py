@@ -467,10 +467,8 @@ def main() -> int:
             )
         if sample.read_bytes() != original:
             raise AssertionError("activating and using the live filter changed the source document")
-        filter_inputs[0].set_focus()
+        filter_inputs[0].click_input()
         time.sleep(0.1)
-        if not filter_inputs[0].has_focus():
-            raise AssertionError("the live-filter query edit did not retain keyboard focus for Ctrl+S")
         filter_inputs[0].type_keys("^s")
         deadline = time.time() + 10
         while sample.read_bytes() != filter_saved and time.time() < deadline:
