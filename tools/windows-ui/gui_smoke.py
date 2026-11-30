@@ -409,9 +409,15 @@ def main() -> int:
                     f"checkbox={color}, panel={panel_background}, point={point}"
                 )
         removed_filter_actions = (0x7CE9, 0x7CEA, 0x7CEB)
+        child_control_ids: set[int] = set()
+        win32gui.EnumChildWindows(
+            window.handle,
+            lambda hwnd, _context: child_control_ids.add(win32gui.GetDlgCtrlID(hwnd)) or True,
+            None,
+        )
         remaining_removed_controls = [
             control_id for control_id in removed_filter_actions
-            if win32gui.GetDlgItem(window.handle, control_id)
+            if control_id in child_control_ids
         ]
         if remaining_removed_controls:
             raise AssertionError(f"removed filter export buttons are still present: {remaining_removed_controls!r}")
