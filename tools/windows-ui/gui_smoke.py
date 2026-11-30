@@ -408,10 +408,17 @@ def main() -> int:
                     f"filter checkbox {name} has a mismatched background block: "
                     f"checkbox={color}, panel={panel_background}, point={point}"
                 )
+        removed_filter_actions = (0x7CE9, 0x7CEA, 0x7CEB)
+        remaining_removed_controls = [
+            control_id for control_id in removed_filter_actions
+            if win32gui.GetDlgItem(window.handle, control_id)
+        ]
+        if remaining_removed_controls:
+            raise AssertionError(f"removed filter export buttons are still present: {remaining_removed_controls!r}")
         layout_rows = [
             ("include", [0x7CE0, 0x7CE2, 0x7CE4, 0x7CE5, 0x7CE6]),
             ("exclude", [0x7CE1, 0x7CE3, 0x7CEE, 0x7CE7, 0x7CEF]),
-            ("actions", [0x7CE8, 0x7CE9, 0x7CEA, 0x7CEB, 0x7CEC, 0x7CF1, 0x7CED]),
+            ("actions", [0x7CE8, 0x7CEC, 0x7CF1, 0x7CED]),
         ]
         layout_evidence: dict[str, list[list[int]]] = {}
         for row_name, control_ids in layout_rows:
@@ -439,6 +446,7 @@ def main() -> int:
             layout_evidence[row_name] = [list(rect) for rect in rects]
         record("realtime_filter_layout_geometry", panel=list(panel_rect), panel_background_rgb=list(panel_background),
                checkbox_backgrounds=checkbox_backgrounds, rows=layout_evidence)
+        record("filter_export_buttons_removed", remaining_controls=remaining_removed_controls)
         record("explicit_filter_search_button", idle_text="検索実行", active_text="処理を中止", final_text=win32gui.GetWindowText(run_button), scan_complete_hidden_cancel=not bool(win32gui.IsWindowVisible(cancel_button)))
         filter_edit_hwnd = win32gui.GetDlgItem(window.handle, 0x7CE2)
         source_status = status_bar_text(window.handle)
