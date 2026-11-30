@@ -173,6 +173,19 @@ def main() -> int:
         finally:
             win32clipboard.CloseClipboard()
 
+    def wait_clipboard_text(expected: str, timeout: float = 3.0) -> str:
+        deadline = time.time() + timeout
+        value = ""
+        while time.time() < deadline:
+            try:
+                value = clipboard_text()
+            except Exception:
+                value = ""
+            if value == expected:
+                return value
+            time.sleep(0.05)
+        return value
+
     app: Application | None = None
     try:
         app = Application(backend="win32").start(
@@ -380,6 +393,21 @@ def main() -> int:
                 "filter panel background is not an opaque neutral system surface; "
                 f"sample={panel_background}, point={panel_background_point}"
             )
+        checkbox_backgrounds: dict[str, list[int]] = {}
+        for name, control_id in (("case", 0x7CE5), ("regex", 0x7CE6), ("autoscroll", 0x7CEF)):
+            checkbox = win32gui.GetDlgItem(window.handle, control_id)
+            left, top, right, bottom = client_rect(checkbox)
+            point = (
+                image_origin[0] + right - 5,
+                image_origin[1] + (top + bottom) // 2,
+            )
+            color = filter_image.getpixel(point)[:3]
+            checkbox_backgrounds[name] = list(color)
+            if max(abs(color[channel] - panel_background[channel]) for channel in range(3)) > 24:
+                raise AssertionError(
+                    f"filter checkbox {name} has a mismatched background block: "
+                    f"checkbox={color}, panel={panel_background}, point={point}"
+                )
         layout_rows = [
             ("include", [0x7CE0, 0x7CE2, 0x7CE4, 0x7CE5, 0x7CE6]),
             ("exclude", [0x7CE1, 0x7CE3, 0x7CEE, 0x7CE7, 0x7CEF]),
@@ -409,7 +437,8 @@ def main() -> int:
                         f"filter {row_name} controls overlap: {left_rect} vs {right_rect}"
                     )
             layout_evidence[row_name] = [list(rect) for rect in rects]
-        record("realtime_filter_layout_geometry", panel=list(panel_rect), panel_background_rgb=list(panel_background), rows=layout_evidence)
+        record("realtime_filter_layout_geometry", panel=list(panel_rect), panel_background_rgb=list(panel_background),
+               checkbox_backgrounds=checkbox_backgrounds, rows=layout_evidence)
         record("explicit_filter_search_button", idle_text="検索実行", active_text="処理を中止", final_text=win32gui.GetWindowText(run_button), scan_complete_hidden_cancel=not bool(win32gui.IsWindowVisible(cancel_button)))
         filter_edit_hwnd = win32gui.GetDlgItem(window.handle, 0x7CE2)
         source_status = status_bar_text(window.handle)
@@ -502,6 +531,63 @@ def main() -> int:
         )).sum)
         if editor_delta < 5000:
             raise AssertionError("filter query did not visibly hide the nonmatching source lines")
+        # The source editor must keep normal mouse selection, copy, paste, and
+        # undo behavior while the filter panel and filtered view are active.
+        win32clipboard.OpenClipboard()
+        try:
+            win32clipboard.EmptyClipboard()
+        finally:
+            win32clipboard.CloseClipboard()
+        filter_row_y = client_origin[1] + panel_rect[3] + 22
+        mouse.double_click(button="left", coords=(client_origin[0] + 58, filter_row_y))
+        time.sleep(0.1)
+        window.type_keys("^c")
+        copied_match = wait_clipboard_text("GUI_SMOKE_SELECTABLE_TOKEN")
+        if copied_match != "GUI_SMOKE_SELECTABLE_TOKEN":
+            raise AssertionError(
+                "could not select and copy source text while the filter was open: "
+                f"clipboard={copied_match!r}, focus={win32gui.GetFocus():#x}, point={(client_origin[0] + 58, filter_row_y)}"
+            )
+        window.type_keys("{END}")
+        window.type_keys("^v")
+        expected_pasted_document = expected_edited_document.replace(
+            "GUI_SMOKE_SELECTABLE_TOKEN line 09",
+            "GUI_SMOKE_SELECTABLE_TOKEN line 09GUI_SMOKE_SELECTABLE_TOKEN",
+        )
+        window.type_keys("^a")
+        window.type_keys("^c")
+        pasted_document = wait_clipboard_text(expected_pasted_document)
+        if pasted_document != expected_pasted_document:
+            raise AssertionError(
+                "pasting into the source editor while the filter was open failed: "
+                f"expected length={len(expected_pasted_document)}, actual length={len(pasted_document)}, "
+                f"suffix={pasted_document[-80:]!r}"
+            )
+        window.type_keys("^z")
+        window.type_keys("^a")
+        window.type_keys("^c")
+        restored_source_document = wait_clipboard_text(expected_edited_document)
+        if restored_source_document != expected_edited_document:
+            raise AssertionError(
+                "undo did not restore the original text after testing filtered source paste: "
+                f"expected length={len(expected_edited_document)}, actual length={len(restored_source_document)}"
+            )
+        run_rect = win32gui.GetWindowRect(run_button)
+        mouse.click(button="left", coords=((run_rect[0] + run_rect[2]) // 2, (run_rect[1] + run_rect[3]) // 2))
+        deadline = time.time() + 10
+        refilter_stats: list[str] = []
+        while time.time() < deadline:
+            refilter_stats = visible_child_texts(window, "Static")
+            if (any("一致 1 行" in text and "表示 1 行" in text for text in refilter_stats)
+                    and win32gui.GetWindowText(run_button) == "検索実行"
+                    and not win32gui.IsWindowVisible(cancel_button)):
+                break
+            time.sleep(0.2)
+        else:
+            raise AssertionError(f"filter did not recover after source paste/undo: {refilter_stats!r}")
+        record("filtered_source_mouse_select_copy_paste_undo",
+               selected_and_copied=copied_match, pasted_document_bytes=len(pasted_document),
+               undo_restored_source=restored_source_document == expected_edited_document)
         filter_inputs = [
             child for child in window.descendants()
             if child.class_name() == "Edit" and child.is_visible()
