@@ -62,40 +62,6 @@ void RefreshCodeFoldViews(CEditWnd* editWnd, CLayoutMgr& layoutMgr)
 	editWnd->Views_RedrawAll();
 }
 
-bool IsRealtimeFilterSafeCommand(EFunctionCode command)
-{
-	switch (command) {
-	case F_FILENEW:
-	case F_FILENEW_NEWWINDOW:
-	case F_FILEOPEN:
-	case F_FILEOPEN2:
-	case F_FILEOPEN_DROPDOWN:
-	case F_FILESAVE:
-	case F_FILESAVEAS_DIALOG:
-	case F_FILESAVEAS:
-	case F_FILESAVEALL:
-	case F_FILESAVE_QUIET:
-	case F_FILESAVECLOSE:
-	case F_FILECLOSE:
-	case F_FILECLOSE_OPEN:
-	case F_FILE_REOPEN:
-	case F_FILE_REOPEN_SJIS:
-	case F_FILE_REOPEN_JIS:
-	case F_FILE_REOPEN_EUC:
-	case F_FILE_REOPEN_LATIN1:
-	case F_FILE_REOPEN_UNICODE:
-	case F_FILE_REOPEN_UNICODEBE:
-	case F_FILE_REOPEN_UTF8:
-	case F_FILE_REOPEN_UTF7:
-	case F_FILE_REOPEN_CESU8:
-	case F_WINCLOSE:
-	case F_EXITALL:
-	case F_EXITALLEDITORS:
-		return true;
-	default:
-		return false;
-	}
-}
 }
 
 CViewCommander::CViewCommander(CEditView* pEditView) : m_pCommanderView(pEditView)
@@ -130,11 +96,6 @@ BOOL CViewCommander::HandleCommand(
 	//	Jul.  7, 2007 genta 定数と比較するためにシフトしないで使う
 	int nCommandFrom = nCommand & ~0xffff;
 	nCommand = (EFunctionCode)LOWORD( nCommand );
-	if (GetEditWindow()->IsRealtimeFilterEnabled() && !IsRealtimeFilterSafeCommand(nCommand)) {
-		GetEditWindow()->SendStatusMessage(L"フィルター表示中は編集できません。編集するにはフィルターを閉じてください。");
-		return TRUE;
-	}
-
 	if( m_pCommanderView->m_nAutoScrollMode && F_AUTOSCROLL != nCommand ){
 		m_pCommanderView->AutoScrollExit();
 	}

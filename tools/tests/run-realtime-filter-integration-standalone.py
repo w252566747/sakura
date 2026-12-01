@@ -1,54 +1,68 @@
-﻿#!/usr/bin/env python3
+#!/usr/bin/env python3
 """Static integration checks for the Win32 realtime-filter UI wiring."""
 from pathlib import Path
 
 
 ROOT = Path(__file__).resolve().parents[2]
 source = (ROOT / "sakura_core/window/CEditWnd.cpp").read_text(encoding="utf-8-sig")
+commander = (ROOT / "sakura_core/cmd/CViewCommander.cpp").read_text(encoding="utf-8-sig")
+matcher = (ROOT / "sakura_core/parse/RealtimeTextFilter.cpp").read_text(encoding="utf-8-sig")
+layout = (ROOT / "sakura_core/doc/layout/CLayoutMgr.cpp").read_text(encoding="utf-8-sig")
+layout_header = (ROOT / "sakura_core/doc/layout/CLayoutMgr.h").read_text(encoding="utf-8-sig")
 
 
-def require(fragment: str, description: str) -> None:
-    if fragment not in source:
+def require(text: str, fragment: str, description: str) -> None:
+    if fragment not in text:
         raise SystemExit(f"missing realtime-filter integration: {description}")
 
 
-# Filtering hides unmatched logical lines in the original editor layout.
-layout = (ROOT / "sakura_core/doc/layout/CLayoutMgr.cpp").read_text(encoding="utf-8-sig")
-layout_header = (ROOT / "sakura_core/doc/layout/CLayoutMgr.h").read_text(encoding="utf-8-sig")
-require("SetRealtimeFilterVisibleRanges(displayRanges, true)", "apply matching ranges to the source editor")
-require("SetRealtimeFilterVisibleRanges({}, false)", "restore all source lines when clearing or closing")
-require("::ShowWindow(m_cSplitterWnd.GetHwnd(), SW_SHOW)", "keep the original editor visible during filtering")
-require("if (m_hwndRealtimeFilterList) ::ShowWindow(m_hwndRealtimeFilterList, SW_HIDE)", "do not replace the editor with a separate results list")
-require("含む語句", "Japanese include label")
-require("除外語句", "Japanese exclude label")
-require("すべての語句に一致", "explain AND behavior in the control itself")
-require("いずれかの語句に一致", "explain OR behavior in the control itself")
-require('const std::wstring stats = L"一致 "', "Japanese match count status")
-if "bool CLayoutMgr::IsDisplayHiddenLine(CLogicInt logicLine) const" not in layout:
-    raise SystemExit("missing realtime-filter visibility mapping")
-if "bool IsDisplayHiddenLine(CLogicInt logicLine) const" not in layout_header:
-    raise SystemExit("missing source-view visibility API")
-require("case F_FILESAVE:", "allow original document Save while filtered")
-require("result->documentVersion != GetDocument()->m_uCurlSyntaxVersion", "reject stale document results")
-require("result->requestToken != m_uRealtimeFilterToken", "reject stale request results")
+# Filtering hides unmatched logical lines without replacing the editor.
+require(source, "SetRealtimeFilterVisibleRanges(displayRanges, true)", "apply matching ranges to the source editor")
+require(source, "SetRealtimeFilterVisibleRanges({}, false)", "restore all source lines when clearing or closing")
+require(source, "含む語句", "Japanese include label")
+require(source, "除外語句", "Japanese exclude label")
+require(source, "すべての語句に一致", "explain AND behavior in the control itself")
+require(source, "いずれかの語句に一致", "explain OR behavior in the control itself")
+require(source, 'const std::wstring stats = L"一致 "', "Japanese match count status")
+require(source, "int dialogWidth = DpiScaleX(500)", "search-dialog-sized fallback")
+require(source, "m_cDlgFind.GetHwnd()", "match the existing search dialog size when available")
+require(source, "const int runX = clearX - gap - 116", "search action positioned left of clear action")
+require(source, "move(IDC_REALTIME_FILTER_RUN, runX", "place the search button at its calculated position")
+require(source, "move(IDC_REALTIME_FILTER_CLEAR, clearX", "place the clear button after search")
+require(source, "MAKEWPARAM(BN_CLICKED, IDC_REALTIME_FILTER_CLOSE)", "restore editor focus when closing the filter window")
+if "DpiScaleX(760)" in source or "DpiScaleY(190)" in source:
+    raise SystemExit("filter dialog still uses the oversized fixed dimensions")
+require(layout, "bool CLayoutMgr::IsDisplayHiddenLine(CLogicInt logicLine) const", "filter visibility mapping")
+require(layout_header, "bool IsDisplayHiddenLine(CLogicInt logicLine) const", "source-view visibility API")
 
-# Explicit cancellation invalidates queued messages and asks the worker to stop.
-require("IDC_REALTIME_FILTER_CANCEL", "cancel control")
-require("case IDC_REALTIME_FILTER_CANCEL:", "cancel action")
-require("id <= IDC_REALTIME_FILTER_CANCEL", "cancel control lifecycle")
-require("++m_uRealtimeFilterToken;", "cancel generation invalidation")
-require("if (m_pRealtimeFilterService) m_pRealtimeFilterService->Cancel();", "worker cancellation")
-require("処理を中止しました。原文全行を表示しています", "cancel restores the original full view")
+# Editing and clipboard commands remain available while the filter is active.
+if "IsRealtimeFilterSafeCommand" in commander or "フィルター表示中は編集できません" in commander + source:
+    raise SystemExit("filter edit restriction is still present")
+require(source, "m_bRealtimeFilterScanComplete && wID == F_COPY", "only intercept copy after a complete filter scan")
+require(source, "if (focus == m_hwndRealtimeFilterInclude || focus == m_hwndRealtimeFilterExclude)", "route clipboard commands to a focused filter edit")
+require(matcher, "std::vector<std::wstring> ParseTerms(std::wstring_view delimitedTerms)", "shared multi-term parser")
+require(source, "textfilter::ParseTerms(value)", "use the tested parser for UI conditions")
+require(source, "m_bRealtimeFilterScanActive = false;", "clear scan-active state on error paths")
+
+# A stale Ctrl-down state must be reconciled when Sakura receives activation.
+activate_app = source.split("case WM_ACTIVATEAPP:", 1)[1].split("case WM_ENABLE:", 1)[0]
+require(activate_app, "GetKeyboardState(keyboardState)", "read the thread keyboard state on activation")
+require(activate_app, "GetAsyncKeyState(key)", "compare against the physical keyboard state")
+require(activate_app, "SetKeyboardState(keyboardState)", "clear stale modifier state")
+require(activate_app, "if (m_bIsActiveApp)", "leave keyboard state unchanged when deactivating")
+
+# Results are version-tagged and cancellation invalidates queued messages.
+require(source, "result->documentVersion != GetDocument()->m_uCurlSyntaxVersion", "reject stale document results")
+require(source, "result->requestToken != m_uRealtimeFilterToken", "reject stale request results")
+require(source, "case IDC_REALTIME_FILTER_CANCEL:", "cancel action")
+require(source, "++m_uRealtimeFilterToken;", "cancel generation invalidation")
+require(source, "if (m_pRealtimeFilterService) m_pRealtimeFilterService->Cancel();", "worker cancellation")
+require(source, "処理を中止しました。原文全行を表示しています", "cancel restores the original full view")
 
 # The incremental append cache validates old line content and line-ending state.
-require("m_bRealtimeFilterAppendCachePending = m_bRealtimeFilterScanComplete", "append cache gate")
-require("textfilter::FingerprintLine(lineText, line->GetEol().IsValid())", "line fingerprint check")
-require("m_vRealtimeFilterAppendCacheFingerprints[lineNumber]", "detect changed old prefix")
-require("m_bRealtimeFilterDocumentLoading", "wait for external reload completion")
+require(source, "m_bRealtimeFilterAppendCachePending = m_bRealtimeFilterScanComplete", "append cache gate")
+require(source, "textfilter::FingerprintLine(lineText, line->GetEol().IsValid())", "line fingerprint check")
+require(source, "m_vRealtimeFilterAppendCacheFingerprints[lineNumber]", "detect changed old prefix")
+require(source, "m_bRealtimeFilterDocumentLoading", "wait for external reload completion")
 
-# Export is read-only from the source model and uses only visible source ranges.
-require("for (const auto& range : m_vRealtimeFilterVisibleRanges)", "visible-range export")
-require("::SendMessageCmd(newWindow, WM_COMMAND, MAKEWPARAM(F_PASTE, 0), 0)", "export into identified new window")
-require("if (!newWindow || newWindow == GetHwnd())", "avoid pasting into source window")
-
-print("realtime-filter source-view integration static checks passed (not a GUI test)")
+print("realtime-filter layout, editing/clipboard routing and source-view integration checks passed (not a GUI test)")

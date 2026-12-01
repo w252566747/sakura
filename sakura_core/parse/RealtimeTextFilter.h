@@ -55,6 +55,8 @@ namespace textfilter {
 		size_t firstVisibleIndex = 0;
 	};
 
+	std::vector<std::wstring> ParseTerms(std::wstring_view delimitedTerms);
+
 	struct BatchResult {
 		uint64_t requestToken = 0;
 		uint64_t documentVersion = 0;

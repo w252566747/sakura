@@ -202,6 +202,12 @@ def main() -> int:
         window.set_focus()
         if not window.is_visible() or not window.is_enabled():
             raise AssertionError("main Sakura window is not visible and enabled")
+        control_thread_down = bool(win32api.GetKeyState(win32con.VK_CONTROL) & 0x8000)
+        control_physical_down = bool(win32api.GetAsyncKeyState(win32con.VK_CONTROL) & 0x8000)
+        if control_thread_down and not control_physical_down:
+            raise AssertionError("Sakura retained a stale Ctrl-down state immediately after startup")
+        record("startup_control_key_state", thread_down=control_thread_down,
+               physical_down=control_physical_down)
         hwnd = window.handle
         evidence["window_title"] = window.window_text()
         evidence["window_handle"] = hwnd
@@ -292,8 +298,8 @@ def main() -> int:
         window.click_input(coords=(100, 447))
         window.type_keys("^{END}")
         window.type_keys("GUI_SMOKE_FILTER_SAVE", with_spaces=True)
-        window.type_keys("^a")
-        window.type_keys("^c")
+        editor_control.type_keys("^a")
+        editor_control.type_keys("^c")
         edited_document = ""
         clipboard_deadline = time.time() + 2
         while not edited_document and time.time() < clipboard_deadline:
@@ -338,6 +344,16 @@ def main() -> int:
         filter_hwnd = win32gui.FindWindow("SakuraRealtimeFilterDialog", "フィルター")
         if not filter_hwnd or not win32gui.IsWindowVisible(filter_hwnd):
             raise AssertionError("toolbar did not open the modeless フィルター dialog")
+        search_hwnd = win32gui.FindWindow("#32770", "検索")
+        filter_rect = win32gui.GetWindowRect(filter_hwnd)
+        filter_size = (filter_rect[2] - filter_rect[0], filter_rect[3] - filter_rect[1])
+        if filter_size[0] > 620 or filter_size[1] > 230:
+            raise AssertionError(f"filter dialog is still much larger than the search dialog: {filter_size!r}")
+        if search_hwnd and win32gui.IsWindowVisible(search_hwnd):
+            search_rect = win32gui.GetWindowRect(search_hwnd)
+            search_size = (search_rect[2] - search_rect[0], search_rect[3] - search_rect[1])
+            if abs(filter_size[0] - search_size[0]) > 12 or abs(filter_size[1] - search_size[1]) > 12:
+                raise AssertionError(f"filter dialog {filter_size!r} does not match search dialog {search_size!r}")
         filter_dialog = app.window(handle=filter_hwnd)
         run_button = win32gui.GetDlgItem(filter_hwnd, 0x7CF1)
         cancel_button = win32gui.GetDlgItem(filter_hwnd, 0x7CF0)
@@ -376,8 +392,9 @@ def main() -> int:
         if max(panel_background) - min(panel_background) > 18:
             raise AssertionError(f"filter dialog has a non-neutral background: {panel_background}")
         layout_rows = {
-            "include": [0x7CE0, 0x7CE2, 0x7CE4, 0x7CE5, 0x7CE6],
-            "exclude": [0x7CE1, 0x7CE3, 0x7CEE, 0x7CE7, 0x7CEF],
+            "include": [0x7CE0, 0x7CE2, 0x7CE4],
+            "exclude": [0x7CE1, 0x7CE3, 0x7CEE, 0x7CE7],
+            "options": [0x7CE5, 0x7CE6, 0x7CEF],
             "actions": [0x7CE8, 0x7CEC, 0x7CF1, 0x7CED],
         }
         layout_evidence = {}
@@ -396,6 +413,11 @@ def main() -> int:
                 rects.append(rect)
             layout_evidence[row_name] = [list(rect) for rect in rects]
         record("realtime_filter_dialog_layout", client=list(filter_client), background_rgb=list(panel_background), rows=layout_evidence)
+        action_rects = layout_evidence["actions"]
+        if not (action_rects[2][0] < action_rects[1][0] < action_rects[3][0]):
+            raise AssertionError("filter search button must be left of clear conditions")
+        record("realtime_filter_dialog_matches_search_size", filter_size=list(filter_size),
+               search_size=list(search_size) if search_hwnd and win32gui.IsWindowVisible(search_hwnd) else None)
         record("filter_export_buttons_removed", remaining_controls=[])
         record("explicit_filter_search_button", idle_text="検索実行", active_text="処理を中止",
                final_text=win32gui.GetWindowText(run_button), scan_complete_hidden_cancel=not bool(win32gui.IsWindowVisible(cancel_button)))
@@ -408,7 +430,7 @@ def main() -> int:
             raise AssertionError("filter dialog did not expose the include-query edit")
         include_style = win32gui.GetWindowLong(filter_edit_hwnd, win32con.GWL_STYLE)
         exclude_style = win32gui.GetWindowLong(exclude_edit_hwnd, win32con.GWL_STYLE)
-        expected_include_cue = "複数のキーワードは「,」で区切って入力"
+        expected_include_cue = "複数語句は , 区切りで入力"
         expected_exclude_cue = "除外語句も「,」で区切って入力"
         if include_style & 0x0004 or exclude_style & 0x0004:
             raise AssertionError("filter keyword inputs must be single-line controls for cue banners")
@@ -428,11 +450,19 @@ def main() -> int:
         cue_typed_text = filter_query_edit.window_text()
         if cue_typed_text != "GUI_SMOKE_SELECTABLE_TOKEN,line":
             raise AssertionError(f"comma-separated keywords were not entered as expected: {cue_typed_text!r}")
+        filter_query_edit.type_keys("^a")
+        filter_query_edit.type_keys("^c")
+        copied_filter_query = wait_clipboard_text("GUI_SMOKE_SELECTABLE_TOKEN,line")
+        filter_query_edit.type_keys("^a")
+        filter_query_edit.type_keys("^v")
+        if filter_query_edit.window_text() != "GUI_SMOKE_SELECTABLE_TOKEN,line":
+            raise AssertionError("copy/paste did not work in the filter query before searching")
         cue_typed_crop = filter_dialog.capture_as_image().convert("RGB").crop(cue_crop_box)
         cue_visual_delta = sum(ImageStat.Stat(ImageChops.difference(cue_empty_crop, cue_typed_crop)).sum)
         if cue_visual_delta < 1000:
             raise AssertionError("typing into the filter edit did not visibly replace the empty cue banner")
-        record("japanese_comma_keyword_cue_and_single_line_edit", include_hint=expected_include_cue,
+        record("filter_query_copy_paste_before_search", copied=copied_filter_query,
+               cue_hint=expected_include_cue,
                exclude_hint=expected_exclude_cue, edit_is_single_line=True, typed_keywords=cue_typed_text,
                empty_to_typed_pixel_delta=cue_visual_delta)
         if "26 Ln" not in source_status:
@@ -472,6 +502,41 @@ def main() -> int:
         )).sum)
         if editor_delta < 5000:
             raise AssertionError("filter query did not visibly hide the nonmatching source lines")
+
+        logic_hwnd = win32gui.GetDlgItem(filter_hwnd, 0x7CE4)
+
+        def rerun_filter_and_wait(expected_count: int) -> list[str]:
+            current_run = win32gui.GetWindowRect(run_button)
+            mouse.click(button="left", coords=((current_run[0] + current_run[2]) // 2,
+                                                 (current_run[1] + current_run[3]) // 2))
+            deadline = time.time() + 10
+            texts: list[str] = []
+            while time.time() < deadline:
+                texts = visible_child_texts(filter_dialog, "Static")
+                if (any(f"一致 {expected_count} 行" in text and f"表示 {expected_count} 行" in text for text in texts)
+                        and win32gui.GetWindowText(run_button) == "検索実行"
+                        and not win32gui.IsWindowVisible(cancel_button)):
+                    return texts
+                time.sleep(0.1)
+            raise AssertionError(f"filter search did not finish with {expected_count} matches: {texts!r}")
+
+        # Verify OR matching, exclude-term precedence, then restore the AND
+        # query used by the editing and clipboard checks below.
+        win32gui.SetWindowText(filter_edit_hwnd, "GUI_SMOKE_SELECTABLE_TOKEN,GUI_SMOKE_BASELINE")
+        win32gui.SendMessage(logic_hwnd, win32con.CB_SETCURSEL, 1, 0)
+        win32gui.SendMessage(filter_hwnd, win32con.WM_COMMAND,
+                             (win32con.CBN_SELCHANGE << 16) | 0x7CE4, logic_hwnd)
+        or_stats = rerun_filter_and_wait(24)
+        win32gui.SetWindowText(exclude_edit_hwnd, "GUI_SMOKE_BASELINE")
+        excluded_stats = rerun_filter_and_wait(1)
+        win32gui.SetWindowText(exclude_edit_hwnd, "")
+        win32gui.SetWindowText(filter_edit_hwnd, "GUI_SMOKE_SELECTABLE_TOKEN,line")
+        win32gui.SendMessage(logic_hwnd, win32con.CB_SETCURSEL, 0, 0)
+        win32gui.SendMessage(filter_hwnd, win32con.WM_COMMAND,
+                             (win32con.CBN_SELCHANGE << 16) | 0x7CE4, logic_hwnd)
+        and_stats = rerun_filter_and_wait(1)
+        record("filter_and_or_exclusion_logic", or_stats=or_stats,
+               exclude_stats=excluded_stats, and_stats=and_stats)
         # Closing the modeless criteria dialog leaves the filtered source view
         # active and gives the editor the full window for normal text work.
         close_dialog = win32gui.GetDlgItem(filter_hwnd, 0x7CED)
@@ -481,7 +546,7 @@ def main() -> int:
             time.sleep(0.05)
         if win32gui.IsWindowVisible(filter_hwnd):
             raise AssertionError("closing filter criteria did not return focus to the filtered editor")
-        # Verify mouse selection, copy, paste, and undo against the real source.
+        # Verify selection and copy against the filtered source view.
         win32clipboard.OpenClipboard()
         try:
             win32clipboard.EmptyClipboard()
@@ -530,7 +595,33 @@ def main() -> int:
                 f"view={editor_view:#x}, class={win32gui.GetClassName(editor_view)!r}, "
                 f"rect={(view_left, view_top, view_right, view_bottom)}"
             )
-        # Keep the filtered source read-only, while allowing a matching line to be copied elsewhere.
+        # Editing and pasting into the filtered source is allowed. The stale
+        # filter result is cleared, exposing all rows before the source changes.
+        editor_control.type_keys("^{HOME}")
+        editor_control.type_keys("{END}")
+        editor_control.type_keys("{ENTER}")
+        editor_control.type_keys("^v")
+        pasted_source_text = edited_document.replace(
+            "GUI_SMOKE_SELECTABLE_TOKEN line 09\r\n",
+            "GUI_SMOKE_SELECTABLE_TOKEN line 09\r\nGUI_SMOKE_SELECTABLE_TOKEN line 09\r\n",
+            1,
+        )
+        editor_control.type_keys("^a")
+        editor_control.type_keys("^c")
+        copied_source_text = wait_clipboard_text(pasted_source_text)
+        if copied_source_text != pasted_source_text:
+            raise AssertionError("paste into the filtered source did not preserve the full edited document")
+        filter_saved = pasted_source_text.encode("ascii")
+        # Select and copy one row again for the separate-document paste check.
+        editor_control.type_keys("^{HOME}")
+        editor_control.type_keys("{DOWN 8}")
+        editor_control.type_keys("{HOME}+{END}")
+        editor_control.type_keys("^c")
+        copied_match = wait_clipboard_text("GUI_SMOKE_SELECTABLE_TOKEN line 09")
+        if copied_match != "GUI_SMOKE_SELECTABLE_TOKEN line 09":
+            raise AssertionError(f"copy after editing in filter mode failed: {copied_match!r}")
+        # Paste the copied row into a separate document and ensure the source
+        # file remains untouched until Ctrl+S is explicitly invoked.
         window.set_focus()
         window.type_keys("^n")
         deadline = time.time() + 10
@@ -564,15 +655,16 @@ def main() -> int:
         refilter_stats: list[str] = []
         while time.time() < deadline:
             refilter_stats = visible_child_texts(filter_dialog, "Static")
-            if (any("一致 1 行" in text and "表示 1 行" in text for text in refilter_stats)
+            if (any("一致 2 行" in text and "表示 2 行" in text for text in refilter_stats)
                     and win32gui.GetWindowText(run_button) == "検索実行"
                     and not win32gui.IsWindowVisible(cancel_button)):
                 break
             time.sleep(0.2)
         else:
             raise AssertionError(f"filter rerun after copy/paste failed: {refilter_stats!r}")
-        record("filtered_source_copy_pasted_into_new_document", selected_and_copied=copied_match,
-               pasted_text=pasted_text, original_file_unchanged=sample.read_bytes() == original)
+        record("filtered_source_edit_copy_paste_and_rerun", selected_and_copied=copied_match,
+               pasted_text=pasted_text, copy_paste_into_source=True,
+               rerun_matches_after_edit=2, original_file_unchanged=sample.read_bytes() == original)
         filter_inputs = [
             child for child in filter_dialog.descendants()
             if child.class_name() == "Edit" and child.is_visible()
@@ -612,17 +704,33 @@ def main() -> int:
                 f"state=0x{filter_state_off:02x}, include_edit_visible={filter_edit_visible_off}"
             )
         window.click_input(coords=(100, 260))
+        window.type_keys("^{HOME}")
+        window.type_keys("+{END}")
+        window.type_keys("^c")
+        first_line = wait_clipboard_text("GUI_SMOKE_BASELINE line 01")
+        window.type_keys("^{END}")
+        window.type_keys("^v")
         window.type_keys("^a")
         window.type_keys("^c")
         restored_document = clipboard_text()
-        if restored_document != filter_saved.decode("ascii"):
+        expected_after_closed_filter = filter_saved.decode("ascii") + first_line
+        if restored_document != expected_after_closed_filter:
             raise AssertionError(
-                "closing the live filter did not restore the complete source document: "
-                f"expected {len(filter_saved)} characters, copied {len(restored_document)}"
+                "copy/paste after closing the filter changed unexpected source text: "
+                f"expected {len(expected_after_closed_filter)} characters, copied {len(restored_document)}"
             )
+        if first_line != "GUI_SMOKE_BASELINE line 01":
+            raise AssertionError(f"copy after closing filter returned unexpected text: {first_line!r}")
+        filter_saved = expected_after_closed_filter.encode("ascii")
+        window.type_keys("^s")
+        deadline = time.time() + 10
+        while sample.read_bytes() != filter_saved and time.time() < deadline:
+            time.sleep(0.1)
+        if sample.read_bytes() != filter_saved:
+            raise AssertionError("post-filter paste was not saved as part of the complete document")
         if not window.is_visible():
             raise AssertionError("menu/toolbar input left the main window unavailable")
-        record("source_view_filter_and_ctrl_s_saves_full_original", expected_bytes=len(filter_saved),
+        record("source_view_filter_copy_paste_and_ctrl_s_save_full_document", expected_bytes=len(filter_saved),
                editor_pixel_delta=editor_delta,
                focused_filter_edit=filter_inputs[0].handle)
 

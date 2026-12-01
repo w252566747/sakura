@@ -24,6 +24,23 @@ std::wstring FoldCase(const std::wstring& value)
 
 }
 
+std::vector<std::wstring> ParseTerms(std::wstring_view delimitedTerms)
+{
+	std::vector<std::wstring> terms;
+	std::size_t begin = 0;
+	while (begin <= delimitedTerms.size()) {
+		const std::size_t end = delimitedTerms.find_first_of(L",\r\n", begin);
+		std::size_t termBegin = begin;
+		std::size_t termEnd = end == std::wstring_view::npos ? delimitedTerms.size() : end;
+		while (termBegin < termEnd && std::iswspace(delimitedTerms[termBegin])) ++termBegin;
+		while (termEnd > termBegin && std::iswspace(delimitedTerms[termEnd - 1])) --termEnd;
+		if (termBegin < termEnd) terms.emplace_back(delimitedTerms.substr(termBegin, termEnd - termBegin));
+		if (end == std::wstring_view::npos) break;
+		begin = end + 1;
+	}
+	return terms;
+}
+
 struct Matcher::Term {
 	std::wstring literal;
 	std::unique_ptr<CBregexp> regex;

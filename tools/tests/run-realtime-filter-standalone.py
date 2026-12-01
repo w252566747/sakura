@@ -62,6 +62,12 @@ private:
 
 int main() {
   using namespace textfilter;
+  assert((ParseTerms(L"  error , disk,,\r\n warning \n") ==
+      std::vector<std::wstring>{L"error", L"disk", L"warning"}));
+  assert(ParseTerms(L", , \r\n").empty());
+  Matcher noConditions(Options{});
+  assert(noConditions.Matches(L"every source line remains visible"));
+
   Options options;
   options.includeTerms = {L"error", L"disk"};
   options.excludeTerms = {L"ignore"};
@@ -69,6 +75,11 @@ int main() {
   assert(matcher.Matches(L"DISK ERROR"));
   assert(!matcher.Matches(L"disk only"));
   assert(!matcher.Matches(L"disk error ignore"));
+  options.includeTerms.clear();
+  Matcher exclusionOnly(options);
+  assert(exclusionOnly.Matches(L"ordinary line"));
+  assert(!exclusionOnly.Matches(L"ignore this line"));
+  options.includeTerms = {L"error", L"disk"};
   options.logic = Logic::Or;
   Matcher orMatcher(options);
   assert(orMatcher.Matches(L"disk only"));
@@ -84,6 +95,11 @@ int main() {
   Matcher regexMatcher(options);
   assert(regexMatcher.Matches(L"WARN 42"));
   assert(!regexMatcher.Matches(L"INFO 42"));
+  options.excludeTerms = {L"IGNORE"};
+  options.caseSensitive = false;
+  Matcher regexExcludeMatcher(options);
+  assert(!regexExcludeMatcher.Matches(L"WARN 42 ignore"));
+  options.excludeTerms.clear();
   options.includeTerms = {L"["};
   bool invalidPatternRejected = false;
   try { Matcher invalid(options); } catch (const FilterError&) { invalidPatternRejected = true; }
@@ -94,6 +110,8 @@ int main() {
   assert(CountVisibleLines(ranges) == 8);
   assert(SourceLineForVisibleIndex(ranges, 6) == 8);
   assert(!SourceLineForVisibleIndex(ranges, 8));
+  const auto exactMatchesOnly = BuildVisibleRanges({0, 9}, 10, 0);
+  assert(exactMatchesOnly.size() == 2 && CountVisibleLines(exactMatchesOnly) == 2);
   assert(FingerprintLine(L"tail", false) != FingerprintLine(L"tail", true));
 
   std::mutex mutex;
