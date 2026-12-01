@@ -5049,7 +5049,7 @@ void CEditWnd::OnCommand( WORD wNotifyCode, WORD wID , HWND hwndCtl )
 				if (lineIndex >= m_vRealtimeFilterLineIndex.size()) continue;
 				const CDocLine* line = m_vRealtimeFilterLineIndex[lineIndex];
 				if (!line) continue;
-				if (!filteredText.empty()) filteredText.append(L"\\r\\n");
+				if (!filteredText.empty()) filteredText.append(L"\r\n");
 				filteredText.append(line->GetPtr(), static_cast<std::size_t>(line->GetLengthWithoutEOL()));
 			}
 			if (!filteredText.empty()) view.MySetClipboardData(filteredText.data(), filteredText.size(), false);
