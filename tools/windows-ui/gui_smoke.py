@@ -310,12 +310,12 @@ def main() -> int:
         editor_control = app.window(handle=initial_editor_view)
 
         # Leave an unsaved edit in the original document before opening the filter.
-        # Ctrl+End is unreliable in Sakura's custom editor control under the
-        # hosted GUI runner, so replace the full selection through its normal
-        # clipboard paste path and then verify the document through Ctrl+C.
+        # Ctrl+End and Ctrl+A are unreliable in Sakura's custom editor control
+        # under the hosted GUI runner. Use Sakura's native Select All command,
+        # then verify the replacement via a fresh clipboard copy.
         expected_edited_document = original_text + "GUI_SMOKE_FILTER_SAVE"
         editor_control.set_focus()
-        editor_control.type_keys("^a")
+        win32gui.SendMessage(window.handle, win32con.WM_COMMAND, 30401, 0)  # F_SELECTALL
         win32clipboard.OpenClipboard()
         try:
             win32clipboard.EmptyClipboard()
@@ -323,7 +323,12 @@ def main() -> int:
         finally:
             win32clipboard.CloseClipboard()
         editor_control.type_keys("^v")
-        editor_control.type_keys("^a")
+        win32gui.SendMessage(window.handle, win32con.WM_COMMAND, 30401, 0)  # F_SELECTALL
+        win32clipboard.OpenClipboard()
+        try:
+            win32clipboard.EmptyClipboard()
+        finally:
+            win32clipboard.CloseClipboard()
         editor_control.type_keys("^c")
         edited_document = ""
         clipboard_deadline = time.time() + 2
