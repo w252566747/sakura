@@ -564,7 +564,7 @@ def main() -> int:
             # Exercise the same focused edit path a user uses after a search.
             edit = app.window(handle=control)
             edit.click_input()
-            edit.type_keys("^a")
+            win32gui.SendMessage(control, win32con.EM_SETSEL, 0, -1)
             if text:
                 edit.type_keys(text, with_spaces=True)
             actual = win32gui.GetWindowText(control)
