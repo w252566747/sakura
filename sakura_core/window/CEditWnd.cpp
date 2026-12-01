@@ -102,6 +102,65 @@ static constexpr int IDC_REALTIME_FILTER_AUTOSCROLL = 0x7CEF;
 static constexpr int IDC_REALTIME_FILTER_CANCEL = 0x7CF0;
 static constexpr int IDC_REALTIME_FILTER_RUN = 0x7CF1;
 
+static LRESULT CALLBACK RealtimeFilterDialogProc(HWND hwnd, UINT message, WPARAM wParam, LPARAM lParam)
+{
+	HWND owner = reinterpret_cast<HWND>(::GetWindowLongPtrW(hwnd, GWLP_USERDATA));
+	if (message == WM_NCCREATE) {
+		auto create = reinterpret_cast<CREATESTRUCTW*>(lParam);
+		owner = static_cast<HWND>(create->lpCreateParams);
+		::SetWindowLongPtrW(hwnd, GWLP_USERDATA, reinterpret_cast<LONG_PTR>(owner));
+	}
+	if (message == WM_COMMAND && owner) return ::SendMessageW(owner, message, wParam, lParam);
+	if (message == WM_SIZE) {
+		HDC dc = ::GetDC(hwnd);
+		const int dpi = dc ? ::GetDeviceCaps(dc, LOGPIXELSX) : 96;
+		if (dc) ::ReleaseDC(hwnd, dc);
+		const int width = LOWORD(lParam) * 96 / std::max(96, dpi);
+		auto move = [hwnd, dpi](int id, int x, int y, int w, int h) {
+			if (HWND control = ::GetDlgItem(hwnd, id))
+				::MoveWindow(control, x * dpi / 96, y * dpi / 96, std::max(0, w * dpi / 96), h * dpi / 96, TRUE);
+		};
+		const int margin = 12, label = 82, row = 26;
+		move(IDC_REALTIME_FILTER_INCLUDE_LABEL, margin, 13, label, 20);
+		move(IDC_REALTIME_FILTER_INCLUDE, margin + label, 10, width / 2 - label - margin, row);
+		move(IDC_REALTIME_FILTER_LOGIC, width / 2 + 4, 10, 140, row);
+		move(IDC_REALTIME_FILTER_CASE, width / 2 + 152, 10, 116, row);
+		move(IDC_REALTIME_FILTER_REGEX, width / 2 + 272, 10, 92, row);
+		move(IDC_REALTIME_FILTER_EXCLUDE_LABEL, margin, 51, label, 20);
+		move(IDC_REALTIME_FILTER_EXCLUDE, margin + label, 48, width / 2 - label - margin, row);
+		move(IDC_REALTIME_FILTER_CONTEXT_LABEL, width / 2 + 4, 51, 92, 20);
+		move(IDC_REALTIME_FILTER_CONTEXT, width / 2 + 102, 48, 150, row);
+		move(IDC_REALTIME_FILTER_AUTOSCROLL, width / 2 + 260, 48, width / 2 - 272, row);
+		move(IDC_REALTIME_FILTER_STATS, margin, 88, width - 340, row);
+		const int buttonY = 124;
+		move(IDC_REALTIME_FILTER_CLEAR, width - 326, buttonY, 88, 27);
+		move(IDC_REALTIME_FILTER_RUN, width - 228, buttonY, 116, 27);
+		move(IDC_REALTIME_FILTER_CANCEL, width - 228, buttonY, 116, 27);
+		move(IDC_REALTIME_FILTER_CLOSE, width - 102, buttonY, 90, 27);
+		return 0;
+	}
+	if (message == WM_CLOSE) {
+		::ShowWindow(hwnd, SW_HIDE);
+		if (owner) ::SetFocus(owner);
+		return 0;
+	}
+	return ::DefWindowProcW(hwnd, message, wParam, lParam);
+}
+
+static bool RegisterRealtimeFilterDialogClass(HINSTANCE instance)
+{
+	static ATOM registered = 0;
+	if (registered) return true;
+	WNDCLASSEXW cls{ sizeof(cls) };
+	cls.lpfnWndProc = RealtimeFilterDialogProc;
+	cls.hInstance = instance;
+	cls.hCursor = ::LoadCursorW(nullptr, IDC_ARROW);
+	cls.hbrBackground = reinterpret_cast<HBRUSH>(COLOR_BTNFACE + 1);
+	cls.lpszClassName = L"SakuraRealtimeFilterDialog";
+	registered = ::RegisterClassExW(&cls);
+	return registered != 0 || ::GetLastError() == ERROR_CLASS_ALREADY_EXISTS;
+}
+
 static std::size_t GetRealtimeFilterContextRows(HWND combo)
 {
 	wchar_t text[32]{};
@@ -365,7 +424,13 @@ void CEditWnd::NotifyCurlSyntaxContentChanged(CEditDoc* document)
 void CEditWnd::ToggleRealtimeFilter()
 {
 	if (m_bRealtimeFilterMode) {
-		CloseRealtimeFilter();
+		if (m_hwndRealtimeFilterBar && !::IsWindowVisible(m_hwndRealtimeFilterBar)) {
+			::ShowWindow(m_hwndRealtimeFilterBar, SW_SHOW);
+			::SetForegroundWindow(m_hwndRealtimeFilterBar);
+			::SetFocus(m_hwndRealtimeFilterInclude);
+		} else {
+			CloseRealtimeFilter();
+		}
 		return;
 	}
 	if (m_bCSVTableMode) {
@@ -377,7 +442,7 @@ void CEditWnd::ToggleRealtimeFilter()
 	if (!m_hwndRealtimeFilterBar) {
 		auto destroyFilterControls = [this]() {
 			for (int id = IDC_REALTIME_FILTER_INCLUDE_LABEL; id <= IDC_REALTIME_FILTER_RUN; ++id) {
-				if (HWND control = ::GetDlgItem(GetHwnd(), id)) ::DestroyWindow(control);
+				if (HWND control = ::GetDlgItem(m_hwndRealtimeFilterBar, id)) ::DestroyWindow(control);
 			}
 			if (m_hwndRealtimeFilterBar) ::DestroyWindow(m_hwndRealtimeFilterBar);
 			m_hwndRealtimeFilterBar = nullptr;
@@ -389,16 +454,22 @@ void CEditWnd::ToggleRealtimeFilter()
 		auto createControl = [this](DWORD exStyle, LPCWSTR className, LPCWSTR title,
 			DWORD style, int id) -> HWND {
 			return ::CreateWindowExW(exStyle, className, title, WS_CHILD | style,
-				0, 0, 0, 0, GetHwnd(), reinterpret_cast<HMENU>(static_cast<INT_PTR>(id)),
+				0, 0, 0, 0, m_hwndRealtimeFilterBar, reinterpret_cast<HMENU>(static_cast<INT_PTR>(id)),
 				CEditApp::getInstance()->GetAppInstance(), nullptr);
 		};
-		m_hwndRealtimeFilterBar = createControl(WS_EX_CLIENTEDGE, L"STATIC", L"",
-			SS_GRAYRECT, 0x7CDF);
+		HINSTANCE instance = CEditApp::getInstance()->GetAppInstance();
+		if (!RegisterRealtimeFilterDialogClass(instance)) {
+			SendStatusMessage(L"フィルター画面を作成できませんでした。");
+			return;
+		}
+		m_hwndRealtimeFilterBar = ::CreateWindowExW(WS_EX_TOOLWINDOW, L"SakuraRealtimeFilterDialog", L"フィルター",
+			WS_POPUP | WS_CAPTION | WS_SYSMENU | WS_CLIPCHILDREN,
+			CW_USEDEFAULT, CW_USEDEFAULT, DpiScaleX(760), DpiScaleY(190), GetHwnd(), nullptr, instance, GetHwnd());
 		::CreateWindowExW(0, L"STATIC", L"含む語句", WS_CHILD | SS_LEFT,
-			0, 0, 0, 0, GetHwnd(), reinterpret_cast<HMENU>(IDC_REALTIME_FILTER_INCLUDE_LABEL),
+			0, 0, 0, 0, m_hwndRealtimeFilterBar, reinterpret_cast<HMENU>(IDC_REALTIME_FILTER_INCLUDE_LABEL),
 			CEditApp::getInstance()->GetAppInstance(), nullptr);
 		::CreateWindowExW(0, L"STATIC", L"除外語句", WS_CHILD | SS_LEFT,
-			0, 0, 0, 0, GetHwnd(), reinterpret_cast<HMENU>(IDC_REALTIME_FILTER_EXCLUDE_LABEL),
+			0, 0, 0, 0, m_hwndRealtimeFilterBar, reinterpret_cast<HMENU>(IDC_REALTIME_FILTER_EXCLUDE_LABEL),
 			CEditApp::getInstance()->GetAppInstance(), nullptr);
 		m_hwndRealtimeFilterInclude = createControl(WS_EX_CLIENTEDGE, L"EDIT", L"",
 			ES_AUTOHSCROLL | WS_TABSTOP, IDC_REALTIME_FILTER_INCLUDE);
@@ -411,7 +482,7 @@ void CEditWnd::ToggleRealtimeFilter()
 		m_hwndRealtimeFilterRegex = createControl(0, L"BUTTON", L"正規表現",
 			BS_AUTOCHECKBOX | WS_TABSTOP, IDC_REALTIME_FILTER_REGEX);
 		::CreateWindowExW(0, L"STATIC", L"前後の行数", WS_CHILD | SS_LEFT,
-			0, 0, 0, 0, GetHwnd(), reinterpret_cast<HMENU>(IDC_REALTIME_FILTER_CONTEXT_LABEL),
+			0, 0, 0, 0, m_hwndRealtimeFilterBar, reinterpret_cast<HMENU>(IDC_REALTIME_FILTER_CONTEXT_LABEL),
 			CEditApp::getInstance()->GetAppInstance(), nullptr);
 		m_hwndRealtimeFilterContext = createControl(WS_EX_CLIENTEDGE, L"COMBOBOX", L"0",
 			CBS_DROPDOWN | CBS_AUTOHSCROLL | WS_VSCROLL | WS_TABSTOP, IDC_REALTIME_FILTER_CONTEXT);
@@ -427,10 +498,10 @@ void CEditWnd::ToggleRealtimeFilter()
 			!m_hwndRealtimeFilterExclude || !m_hwndRealtimeFilterLogic ||
 			!m_hwndRealtimeFilterContext || !m_hwndRealtimeFilterStats ||
 			!m_hwndRealtimeFilterAutoScroll || !m_hwndRealtimeFilterCase || !m_hwndRealtimeFilterRegex ||
-			!::GetDlgItem(GetHwnd(), IDC_REALTIME_FILTER_CLEAR) ||
-			!::GetDlgItem(GetHwnd(), IDC_REALTIME_FILTER_CANCEL) ||
+			!::GetDlgItem(m_hwndRealtimeFilterBar, IDC_REALTIME_FILTER_CLEAR) ||
+			!::GetDlgItem(m_hwndRealtimeFilterBar, IDC_REALTIME_FILTER_CANCEL) ||
 			!m_hwndRealtimeFilterRun ||
-			!::GetDlgItem(GetHwnd(), IDC_REALTIME_FILTER_CLOSE)) {
+			!::GetDlgItem(m_hwndRealtimeFilterBar, IDC_REALTIME_FILTER_CLOSE)) {
 			destroyFilterControls();
 			SendStatusMessage(L"リアルタイムフィルターの画面を作成できませんでした。");
 			return;
@@ -447,14 +518,14 @@ void CEditWnd::ToggleRealtimeFilter()
 		}
 		::SendMessageW(m_hwndRealtimeFilterContext, CB_SETCURSEL, 0, 0);
 		for (int id = IDC_REALTIME_FILTER_INCLUDE_LABEL; id <= IDC_REALTIME_FILTER_CONTEXT_LABEL; ++id) {
-			if (HWND control = ::GetDlgItem(GetHwnd(), id)) {
+			if (HWND control = ::GetDlgItem(m_hwndRealtimeFilterBar, id)) {
 				::SendMessageW(control, WM_SETFONT,
 					reinterpret_cast<WPARAM>(::GetStockObject(DEFAULT_GUI_FONT)), FALSE);
 			}
 		}
 		for (const int id : { IDC_REALTIME_FILTER_CLEAR, IDC_REALTIME_FILTER_CLOSE,
 			IDC_REALTIME_FILTER_AUTOSCROLL, IDC_REALTIME_FILTER_CANCEL, IDC_REALTIME_FILTER_RUN }) {
-			if (HWND control = ::GetDlgItem(GetHwnd(), id)) {
+			if (HWND control = ::GetDlgItem(m_hwndRealtimeFilterBar, id)) {
 				::SendMessageW(control, WM_SETFONT,
 					reinterpret_cast<WPARAM>(::GetStockObject(DEFAULT_GUI_FONT)), FALSE);
 			}
@@ -481,20 +552,27 @@ void CEditWnd::ToggleRealtimeFilter()
 		// These controls are created after the main window's initial theme pass.
 		// Apply the same native/dark-mode colors and subclasses used by the
 		// controls that existed when the main window was created.
-		DarkMode::setChildCtrlsTheme(GetHwnd());
-		DarkMode::setChildCtrlsSubclassAndTheme(GetHwnd());
+		DarkMode::setChildCtrlsTheme(m_hwndRealtimeFilterBar);
+		DarkMode::setChildCtrlsSubclassAndTheme(m_hwndRealtimeFilterBar);
 	}
 	m_bRealtimeFilterMode = true;
 	::ShowWindow(m_hwndRealtimeFilterBar, SW_SHOW);
 	if (m_hwndRealtimeFilterList) ::ShowWindow(m_hwndRealtimeFilterList, SW_HIDE);
 	for (int id = IDC_REALTIME_FILTER_INCLUDE_LABEL; id <= IDC_REALTIME_FILTER_RUN; ++id) {
-		if (HWND control = ::GetDlgItem(GetHwnd(), id)) ::ShowWindow(control, SW_SHOW);
+		if (HWND control = ::GetDlgItem(m_hwndRealtimeFilterBar, id)) ::ShowWindow(control, SW_SHOW);
 	}
 	if (m_hwndRealtimeFilterCancel) ::ShowWindow(m_hwndRealtimeFilterCancel, SW_HIDE);
-	::ShowWindow(m_cSplitterWnd.GetHwnd(), SW_SHOW);
-	RECT client{};
-	::GetClientRect(GetHwnd(), &client);
-	OnSize(SIZE_RESTORED, MAKELPARAM(client.right, client.bottom));
+	RECT ownerRect{};
+	::GetWindowRect(GetHwnd(), &ownerRect);
+	const int dialogWidth = DpiScaleX(760);
+	const int dialogHeight = DpiScaleY(190);
+	const int x = std::max(ownerRect.left, std::min(ownerRect.right - dialogWidth, ownerRect.left + DpiScaleX(80)));
+	const int y = std::max(ownerRect.top, std::min(ownerRect.bottom - dialogHeight, ownerRect.top + DpiScaleY(80)));
+	::SetWindowPos(m_hwndRealtimeFilterBar, HWND_TOP, x, y, dialogWidth, dialogHeight, SWP_SHOWWINDOW);
+	RECT dialogClient{};
+	::GetClientRect(m_hwndRealtimeFilterBar, &dialogClient);
+	::SendMessageW(m_hwndRealtimeFilterBar, WM_SIZE, SIZE_RESTORED,
+		MAKELPARAM(dialogClient.right, dialogClient.bottom));
 	::SetFocus(m_hwndRealtimeFilterInclude);
 	InvalidateRealtimeFilterResults();
 	m_cToolbar.UpdateToolbar();
@@ -3579,6 +3657,7 @@ void CEditWnd::MessageLoop( void )
 		//ダイアログメッセージ
 		     if( MyIsDialogMessage( CPrintPreview::GetPrintPreviewBarHANDLE_Safe(m_pPrintPreview.get()),	&msg ) ){}	//!< 印刷プレビュー 操作バー
 		else if( MyIsDialogMessage( m_cDlgFind.GetHwnd(),								&msg ) ){}	//!<「検索」ダイアログ
+		else if( MyIsDialogMessage( m_hwndRealtimeFilterBar,								&msg ) ){}	//!<「フィルター」ダイアログ
 		else if( MyIsDialogMessage( m_cDlgFuncList.GetHwnd(),							&msg ) ){}	//!<「アウトライン」ダイアログ
 		else if( MyIsDialogMessage( m_cDlgReplace.GetHwnd(),							&msg ) ){}	//!<「置換」ダイアログ
 		else if( MyIsDialogMessage( m_cDlgGrep.GetHwnd(),								&msg ) ){}	//!<「Grep」ダイアログ
@@ -4913,7 +4992,10 @@ void CEditWnd::OnCommand( WORD wNotifyCode, WORD wID , HWND hwndCtl )
 			::SetWindowTextW(m_hwndRealtimeFilterContext, L"0");
 			InvalidateRealtimeFilterResults();
 			return;
-		case IDC_REALTIME_FILTER_CLOSE: CloseRealtimeFilter(); return;
+		case IDC_REALTIME_FILTER_CLOSE:
+			if (m_hwndRealtimeFilterBar) ::ShowWindow(m_hwndRealtimeFilterBar, SW_HIDE);
+			GetActiveView().SetFocus();
+			return;
 		case IDC_REALTIME_FILTER_RUN:
 			StartRealtimeFilterScan();
 			return;
@@ -5936,68 +6018,6 @@ LRESULT CEditWnd::OnSize2( WPARAM wParam, LPARAM lParam, bool bUpdateStatus )
 		::SendMessage( hwndToolBar, WM_SIZE, wParam, lParam );
 		::GetWindowRect( hwndToolBar, &rc );
 		nToolBarHeight = rc.bottom - rc.top;
-	}
-	if (m_bRealtimeFilterMode && m_hwndRealtimeFilterBar) {
-		const int filterHeight = DpiScaleY(132);
-		const int panelTop = nToolBarHeight;
-		::MoveWindow(m_hwndRealtimeFilterBar, 0, panelTop, cx, filterHeight, TRUE);
-		const int margin = DpiScaleX(10);
-		const int labelWidth = DpiScaleX(86);
-		const int gap = DpiScaleX(8);
-		const int rowHeight = DpiScaleY(28);
-		const int row1 = panelTop + DpiScaleY(8);
-		const int row2 = panelTop + DpiScaleY(46);
-		const int row3 = panelTop + DpiScaleY(88);
-		auto moveControl = [this](int id, int x, int y, int width, int height) {
-			if (HWND control = ::GetDlgItem(GetHwnd(), id)) {
-				::MoveWindow(control, x, y, std::max<int>(0, width), std::max<int>(0, height), TRUE);
-			}
-		};
-		const int logicWidth = DpiScaleX(166);
-		const int caseWidth = DpiScaleX(112);
-		const int regexWidth = DpiScaleX(92);
-		const int includeX = margin + labelWidth;
-		const int includeWidth = std::max<int>(DpiScaleX(140), cx - includeX - logicWidth - caseWidth - regexWidth - gap * 4 - margin);
-		moveControl(IDC_REALTIME_FILTER_INCLUDE_LABEL, margin, row1 + DpiScaleY(4), labelWidth - gap, DpiScaleY(20));
-		moveControl(IDC_REALTIME_FILTER_INCLUDE, includeX, row1, includeWidth, rowHeight);
-		int x = includeX + includeWidth + gap;
-		moveControl(IDC_REALTIME_FILTER_LOGIC, x, row1, logicWidth, rowHeight);
-		x += logicWidth + gap;
-		moveControl(IDC_REALTIME_FILTER_CASE, x, row1, caseWidth, rowHeight);
-		x += caseWidth + gap;
-		moveControl(IDC_REALTIME_FILTER_REGEX, x, row1, regexWidth, rowHeight);
-
-		const int excludeX = margin + labelWidth;
-		const int contextLabelWidth = DpiScaleX(96);
-		const int contextWidth = DpiScaleX(166);
-		const int autoScrollWidth = DpiScaleX(190);
-		const int excludeWidth = std::max<int>(DpiScaleX(140), cx - excludeX - contextLabelWidth - contextWidth - autoScrollWidth - gap * 4 - margin);
-		moveControl(IDC_REALTIME_FILTER_EXCLUDE_LABEL, margin, row2 + DpiScaleY(4), labelWidth - gap, DpiScaleY(20));
-		moveControl(IDC_REALTIME_FILTER_EXCLUDE, excludeX, row2, excludeWidth, rowHeight);
-		x = excludeX + excludeWidth + gap;
-		moveControl(IDC_REALTIME_FILTER_CONTEXT_LABEL, x, row2 + DpiScaleY(4), contextLabelWidth, DpiScaleY(20));
-		x += contextLabelWidth + gap;
-		moveControl(IDC_REALTIME_FILTER_CONTEXT, x, row2, contextWidth, rowHeight);
-		x += contextWidth + gap;
-		moveControl(IDC_REALTIME_FILTER_AUTOSCROLL, x, row2, std::min<int>(autoScrollWidth, cx - x - margin), rowHeight);
-
-		const int buttonHeight = DpiScaleY(26);
-		const int buttonWidths[] = { DpiScaleX(84), DpiScaleX(112), DpiScaleX(68) };
-		const int buttonIds[] = { IDC_REALTIME_FILTER_CLEAR, IDC_REALTIME_FILTER_RUN, IDC_REALTIME_FILTER_CLOSE };
-		int buttonX = cx - margin;
-		int runButtonX = 0;
-		for (int index = static_cast<int>(std::size(buttonIds)) - 1; index >= 0; --index) {
-			buttonX -= buttonWidths[index];
-			moveControl(buttonIds[index], buttonX, row3, buttonWidths[index], buttonHeight);
-			if (buttonIds[index] == IDC_REALTIME_FILTER_RUN) runButtonX = buttonX;
-			buttonX -= gap;
-		}
-		// The cancel control occupies the same slot as Search and is shown only
-		// while the worker is active, so the action row never shifts.
-		moveControl(IDC_REALTIME_FILTER_CANCEL, runButtonX, row3, DpiScaleX(112), buttonHeight);
-		const int statsRight = buttonX + gap;
-		moveControl(IDC_REALTIME_FILTER_STATS, margin, row3, std::max<int>(DpiScaleX(120), statsRight - margin - gap), buttonHeight);
-		nToolBarHeight += filterHeight;
 	}
 	nFuncKeyWndHeight = 0;
 	if( nullptr != m_cFuncKeyWnd.GetHwnd() ){
