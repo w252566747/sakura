@@ -757,8 +757,7 @@ def main() -> int:
         paste_window.wait("visible enabled", timeout=10)
         paste_window.set_focus()
         paste_window.type_keys("^v")
-        paste_view = paste_window.child_window(class_name_re="SakuraView.*").wrapper_object()
-        copy_entire_document(paste_window.handle, paste_view)
+        copy_entire_document(paste_window.handle, paste_window)
         pasted_text = wait_clipboard_text(copied_match)
         if pasted_text != copied_match:
             raise AssertionError(f"pasting the filtered result into a new document failed: {pasted_text!r}")
