@@ -186,6 +186,17 @@ def main() -> int:
             time.sleep(0.05)
         return value
 
+    def copy_entire_document(owner_hwnd: int, control) -> None:
+        # Ctrl+A is unreliable in the hosted editor, and an uncleared clipboard
+        # can make a stale copy look like a passing assertion.
+        win32gui.SendMessage(owner_hwnd, win32con.WM_COMMAND, 30401, 0)  # F_SELECTALL
+        win32clipboard.OpenClipboard()
+        try:
+            win32clipboard.EmptyClipboard()
+        finally:
+            win32clipboard.CloseClipboard()
+        control.type_keys("^c")
+
     app: Application | None = None
     try:
         app = Application(backend="win32").start(
@@ -709,8 +720,7 @@ def main() -> int:
             "GUI_SMOKE_SELECTABLE_TOKEN line 09\r\nGUI_SMOKE_SELECTABLE_TOKEN line 09\r\n",
             1,
         )
-        editor_control.type_keys("^a")
-        editor_control.type_keys("^c")
+        copy_entire_document(window.handle, editor_control)
         copied_source_text = wait_clipboard_text(pasted_source_text)
         if copied_source_text != pasted_source_text:
             raise AssertionError("paste into the filtered source did not preserve the full edited document")
@@ -737,8 +747,8 @@ def main() -> int:
         paste_window.wait("visible enabled", timeout=10)
         paste_window.set_focus()
         paste_window.type_keys("^v")
-        paste_window.type_keys("^a")
-        paste_window.type_keys("^c")
+        paste_view = paste_window.child_window(class_name_re="SakuraView.*").wrapper_object()
+        copy_entire_document(paste_window.handle, paste_view)
         pasted_text = wait_clipboard_text(copied_match)
         if pasted_text != copied_match:
             raise AssertionError(f"pasting the filtered result into a new document failed: {pasted_text!r}")
@@ -821,8 +831,7 @@ def main() -> int:
         first_line = wait_clipboard_text("GUI_SMOKE_BASELINE line 01")
         window.type_keys("^{END}")
         window.type_keys("^v")
-        window.type_keys("^a")
-        window.type_keys("^c")
+        copy_entire_document(window.handle, editor_control)
         restored_document = clipboard_text()
         expected_after_closed_filter = filter_saved.decode("ascii") + first_line
         if restored_document != expected_after_closed_filter:
