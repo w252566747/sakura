@@ -48,6 +48,7 @@ require(source, "CreateDialogParamW(instance, MAKEINTRESOURCEW(IDD_REALTIME_FILT
 if "RegisterRealtimeFilterDialogClass" in source or "SakuraRealtimeFilterDialog" in source:
     raise SystemExit("filter dialog still uses the separately drawn custom window class")
 require(source, "message == WM_CLOSE || (message == WM_SYSCOMMAND", "handle the filter dialog title-bar close action")
+require(source, "::ShowWindow(hwnd, SW_HIDE);", "hide the modeless filter dialog immediately on title-bar close")
 require(source, "MAKEWPARAM(0, IDC_REALTIME_FILTER_CLOSE)", "route the title-bar close action through the editor")
 require(source, "wID == IDC_REALTIME_FILTER_CLOSE && (wNotifyCode == BN_CLICKED || wNotifyCode == 0)",
         "hide the criteria window while preserving the active filter")

@@ -100,12 +100,11 @@ static INT_PTR CALLBACK RealtimeFilterDialogProc(HWND hwnd, UINT message, WPARAM
 		return TRUE;
 	}
 	if (message == WM_CLOSE || (message == WM_SYSCOMMAND && (wParam & 0xFFF0) == SC_CLOSE)) {
-		// Reuse the editor's close action so focus returns to the active view while
-		// the filtered result stays applied.
+		// Hide this modeless window immediately, then return focus to the active
+		// editor view while keeping the filtered result applied.
+		::ShowWindow(hwnd, SW_HIDE);
 		if (owner && ::IsWindow(owner))
 			::SendMessageW(owner, WM_COMMAND, MAKEWPARAM(0, IDC_REALTIME_FILTER_CLOSE), 0);
-		else
-			::ShowWindow(hwnd, SW_HIDE);
 		return TRUE;
 	}
 	return FALSE;
