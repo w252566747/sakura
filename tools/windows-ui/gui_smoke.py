@@ -239,7 +239,7 @@ def main() -> int:
         settings.wait("visible enabled", timeout=15)
         curl_feature = select_settings_control(settings, 1756, "Button")
         settings.capture_as_image().save(output / "02-settings-extension.png")
-        settings_control_ids = [1749, 1750, 1751, 1752, 1754, 1755, *range(1756, 1763)]
+        settings_control_ids = [1749, 1750, 1751, 1752, 1754, *range(1756, 1763)]
         feature_controls = [
             settings.child_window(control_id=control_id, class_name="Button").wrapper_object()
             for control_id in settings_control_ids
