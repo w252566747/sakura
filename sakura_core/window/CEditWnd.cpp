@@ -115,7 +115,9 @@ static LRESULT CALLBACK RealtimeFilterDialogProc(HWND hwnd, UINT message, WPARAM
 		HDC dc = ::GetDC(hwnd);
 		const int dpi = dc ? ::GetDeviceCaps(dc, LOGPIXELSX) : 96;
 		if (dc) ::ReleaseDC(hwnd, dc);
-		const int width = LOWORD(lParam) * 96 / std::max(96, dpi);
+		RECT client{};
+		::GetClientRect(hwnd, &client);
+		const int width = client.right * 96 / std::max(96, dpi);
 		auto move = [hwnd, dpi](int id, int x, int y, int w, int h) {
 			if (HWND control = ::GetDlgItem(hwnd, id))
 				::MoveWindow(control, x * dpi / 96, y * dpi / 96, std::max(0, w * dpi / 96), h * dpi / 96, TRUE);

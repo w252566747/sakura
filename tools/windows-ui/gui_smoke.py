@@ -423,7 +423,7 @@ def main() -> int:
                 right, bottom = win32gui.ScreenToClient(filter_hwnd, (right, bottom))
                 rect = (left, top, right, bottom)
                 if left < 0 or top < 0 or right > filter_client[2] or bottom > filter_client[3] or right <= left or bottom <= top:
-                    raise AssertionError(f"filter dialog control has invalid geometry: {control_id:#x} {rect}")
+                    raise AssertionError(f"filter dialog control has invalid geometry: {control_id:#x} {rect}; client={filter_client}; window={filter_rect}")
                 rects.append(rect)
             layout_evidence[row_name] = [list(rect) for rect in rects]
         record("realtime_filter_dialog_layout", client=list(filter_client), background_rgb=list(panel_background), rows=layout_evidence)

@@ -31,6 +31,7 @@ require(source, "move(IDC_REALTIME_FILTER_RUN, runX", "place the search button a
 require(source, "move(IDC_REALTIME_FILTER_CLEAR, clearX", "place the clear button after search")
 require(source, "move(IDC_REALTIME_FILTER_STATS, margin, 89, width - margin * 2, 20)", "reserve vertical room for actions in the compact dialog")
 require(source, "const int buttonY = 110", "keep action buttons inside the compact filter dialog client area")
+require(source, "::GetClientRect(hwnd, &client)", "layout controls from the current dialog client width")
 require(source, "MAKEWPARAM(BN_CLICKED, IDC_REALTIME_FILTER_CLOSE)", "restore editor focus when closing the filter window")
 if "DpiScaleX(760)" in source or "DpiScaleY(190)" in source:
     raise SystemExit("filter dialog still uses the oversized fixed dimensions")
