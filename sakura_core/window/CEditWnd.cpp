@@ -146,10 +146,10 @@ static LRESULT CALLBACK RealtimeFilterDialogProc(HWND hwnd, UINT message, WPARAM
 		const int closeX = width - margin - 90;
 		const int clearX = closeX - gap - 88;
 		const int runX = clearX - gap - 116;
-		move(IDC_REALTIME_FILTER_RUN, runX, buttonY, 116, 26);
-		move(IDC_REALTIME_FILTER_CANCEL, runX, buttonY, 116, 26);
-		move(IDC_REALTIME_FILTER_CLEAR, clearX, buttonY, 88, 26);
-		move(IDC_REALTIME_FILTER_CLOSE, closeX, buttonY, 90, 26);
+		move(IDC_REALTIME_FILTER_RUN, runX, buttonY, 116, 24);
+		move(IDC_REALTIME_FILTER_CANCEL, runX, buttonY, 116, 24);
+		move(IDC_REALTIME_FILTER_CLEAR, clearX, buttonY, 88, 24);
+		move(IDC_REALTIME_FILTER_CLOSE, closeX, buttonY, 90, 24);
 		return 0;
 	}
 	if (message == WM_CLOSE) {
