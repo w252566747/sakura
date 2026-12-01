@@ -567,6 +567,8 @@ def main() -> int:
             win32gui.SendMessage(control, win32con.EM_SETSEL, 0, -1)
             if text:
                 edit.type_keys(text, with_spaces=True)
+            else:
+                edit.type_keys("{BACKSPACE}")
             actual = edit.window_text()
             if actual != text:
                 raise AssertionError(
