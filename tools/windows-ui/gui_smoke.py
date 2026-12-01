@@ -727,8 +727,14 @@ def main() -> int:
         )
         editor_control.type_keys("+{HOME}")
         editor_control.type_keys("^c")
-        copied_inserted_line = wait_clipboard_text("GUI_SMOKE_SELECTABLE_TOKEN line 09")
-        if copied_inserted_line != "GUI_SMOKE_SELECTABLE_TOKEN line 09":
+        copied_inserted_line = ""
+        clipboard_deadline = time.time() + 3
+        while time.time() < clipboard_deadline:
+            copied_inserted_line = clipboard_text()
+            if copied_inserted_line.rstrip("\r\n") == "GUI_SMOKE_SELECTABLE_TOKEN line 09":
+                break
+            time.sleep(0.05)
+        if copied_inserted_line.rstrip("\r\n") != "GUI_SMOKE_SELECTABLE_TOKEN line 09":
             raise AssertionError(
                 "paste into the filtered source did not leave the inserted line selectable: "
                 f"clipboard={copied_inserted_line!r}"
