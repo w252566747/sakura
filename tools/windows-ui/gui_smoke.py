@@ -532,7 +532,12 @@ def main() -> int:
                         and not win32gui.IsWindowVisible(cancel_button)):
                     return texts
                 time.sleep(0.1)
-            raise AssertionError(f"filter search did not finish with {expected_count} matches: {texts!r}")
+            raise AssertionError(
+                f"filter search did not finish with {expected_count} matches: {texts!r}; "
+                f"include={win32gui.GetWindowText(filter_edit_hwnd)!r}; "
+                f"exclude={win32gui.GetWindowText(exclude_edit_hwnd)!r}; "
+                f"logic={win32gui.SendMessage(logic_hwnd, win32con.CB_GETCURSEL, 0, 0)}"
+            )
 
         # Verify OR matching, exclude-term precedence, then restore the AND
         # query used by the editing and clipboard checks below.
