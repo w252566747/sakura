@@ -539,17 +539,24 @@ def main() -> int:
                 f"logic={win32gui.SendMessage(logic_hwnd, win32con.CB_GETCURSEL, 0, 0)}"
             )
 
+        def set_filter_text(control: int, control_id: int, text: str) -> None:
+            win32gui.SetWindowText(control, text)
+            win32gui.SendMessage(filter_hwnd, win32con.WM_COMMAND,
+                                 (win32con.EN_CHANGE << 16) | control_id, control)
+            if win32gui.GetWindowText(control) != text:
+                raise AssertionError(f"filter control {control_id:#x} did not accept text {text!r}")
+
         # Verify OR matching, exclude-term precedence, then restore the AND
         # query used by the editing and clipboard checks below.
-        win32gui.SetWindowText(filter_edit_hwnd, "GUI_SMOKE_SELECTABLE_TOKEN,GUI_SMOKE_BASELINE")
+        set_filter_text(filter_edit_hwnd, 0x7CE2, "GUI_SMOKE_SELECTABLE_TOKEN,GUI_SMOKE_BASELINE")
         win32gui.SendMessage(logic_hwnd, win32con.CB_SETCURSEL, 1, 0)
         win32gui.SendMessage(filter_hwnd, win32con.WM_COMMAND,
                              (win32con.CBN_SELCHANGE << 16) | 0x7CE4, logic_hwnd)
-        or_stats = rerun_filter_and_wait(25)
-        win32gui.SetWindowText(exclude_edit_hwnd, "GUI_SMOKE_BASELINE")
+        or_stats = rerun_filter_and_wait(24)
+        set_filter_text(exclude_edit_hwnd, 0x7CE3, "GUI_SMOKE_BASELINE")
         excluded_stats = rerun_filter_and_wait(1)
-        win32gui.SetWindowText(exclude_edit_hwnd, "")
-        win32gui.SetWindowText(filter_edit_hwnd, "GUI_SMOKE_SELECTABLE_TOKEN,line")
+        set_filter_text(exclude_edit_hwnd, 0x7CE3, "")
+        set_filter_text(filter_edit_hwnd, 0x7CE2, "GUI_SMOKE_SELECTABLE_TOKEN,line")
         win32gui.SendMessage(logic_hwnd, win32con.CB_SETCURSEL, 0, 0)
         win32gui.SendMessage(filter_hwnd, win32con.WM_COMMAND,
                              (win32con.CBN_SELCHANGE << 16) | 0x7CE4, logic_hwnd)
