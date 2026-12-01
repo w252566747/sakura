@@ -298,8 +298,8 @@ def main() -> int:
         window.click_input(coords=(100, 447))
         window.type_keys("^{END}")
         window.type_keys("GUI_SMOKE_FILTER_SAVE", with_spaces=True)
-        editor_control.type_keys("^a")
-        editor_control.type_keys("^c")
+        window.type_keys("^a")
+        window.type_keys("^c")
         edited_document = ""
         clipboard_deadline = time.time() + 2
         while not edited_document and time.time() < clipboard_deadline:
