@@ -640,7 +640,8 @@ def main() -> int:
                 or not any("一致 1 行" in text and "表示 1 行" in text
                            for text in visible_child_texts(filter_dialog, "Static"))):
             raise AssertionError("reopening the filter dialog changed its criteria or active result")
-        win32gui.PostMessage(filter_hwnd, win32con.WM_SYSCOMMAND, win32con.SC_CLOSE, 0)
+        filter_rect = win32gui.GetWindowRect(filter_hwnd)
+        mouse.click(button="left", coords=(filter_rect[2] - 12, filter_rect[1] + 12))
         deadline = time.time() + 3
         while win32gui.IsWindowVisible(filter_hwnd) and time.time() < deadline:
             time.sleep(0.05)
