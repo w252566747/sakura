@@ -550,18 +550,11 @@ def main() -> int:
             )
 
         def set_filter_text(control: int, control_id: int, text: str) -> None:
-            # The modeless edit loses keyboard focus when the source view
-            # regains focus after a scan. Set its text directly, then send the
-            # standard EN_CHANGE notification emitted by an interactive edit.
-            win32gui.SetWindowText(control, text)
-            win32gui.InvalidateRect(control, None, True)
-            win32gui.UpdateWindow(control)
-            win32gui.SendMessage(
-                filter_hwnd,
-                win32con.WM_COMMAND,
-                (win32con.EN_CHANGE << 16) | control_id,
-                control,
-            )
+            # The modeless edit can lose keyboard focus after a scan. Replace
+            # its selection through the native EDIT control message so it
+            # emits its own EN_CHANGE notification without relying on focus.
+            win32gui.SendMessage(control, win32con.EM_SETSEL, 0, -1)
+            win32gui.SendMessage(control, win32con.EM_REPLACESEL, 1, text)
             actual = win32gui.GetWindowText(control)
             if actual != text:
                 raise AssertionError(
@@ -570,6 +563,16 @@ def main() -> int:
                     f"enabled={bool(win32gui.IsWindowEnabled(control))}, "
                     f"style=0x{win32gui.GetWindowLong(control, win32con.GWL_STYLE):08x}"
                 )
+            deadline = time.time() + 2
+            while time.time() < deadline:
+                stats = visible_child_texts(filter_dialog, "Static")
+                if any("条件を設定して" in item for item in stats):
+                    return
+                time.sleep(0.05)
+            raise AssertionError(
+                f"filter edit change did not invalidate the previous result for {control_id:#x}: "
+                f"{stats!r}"
+            )
 
         # Verify OR matching, exclude-term precedence, then restore the AND
         # query used by the editing and clipboard checks below.
