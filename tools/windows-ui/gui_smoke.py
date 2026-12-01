@@ -504,9 +504,11 @@ def main() -> int:
         view_left, view_top, view_right, view_bottom = win32gui.GetWindowRect(editor_view)
         # Drag across the sole visible matching line beneath SakuraView's ruler.
         row_y = view_top + 36
-        mouse.press(button="left", coords=(view_left + 46, row_y))
-        mouse.move(coords=(view_left + 360, row_y))
-        mouse.release(button="left", coords=(view_left + 360, row_y))
+        copy_start = (view_left + 46, row_y)
+        copy_end = (view_left + 360, row_y)
+        mouse.press(button="left", coords=copy_start)
+        mouse.move(coords=copy_end)
+        mouse.release(button="left", coords=copy_end)
         time.sleep(0.1)
         editor_control = app.window(handle=editor_view)
         editor_control.set_focus()
@@ -515,7 +517,7 @@ def main() -> int:
         if copied_match != "GUI_SMOKE_SELECTABLE_TOKEN line 09":
             raise AssertionError(
                 "could not select and copy source text in the filtered editor: "
-                f"clipboard={copied_match!r}, point={copy_point}, view={editor_view:#x}, "
+                f"clipboard={copied_match!r}, drag={(copy_start, copy_end)}, view={editor_view:#x}, "
                 f"class={win32gui.GetClassName(editor_view)!r}, rect={(view_left, view_top, view_right, view_bottom)}"
             )
         editor_control.type_keys("{END}")
