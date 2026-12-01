@@ -550,13 +550,18 @@ def main() -> int:
             )
 
         def set_filter_text(control: int, control_id: int, text: str) -> None:
-            # Use actual edit-control input so Windows sends EN_CHANGE to the
-            # modeless dialog and the product invalidates its previous result.
-            edit = app.window(handle=control)
-            edit.click_input()
-            edit.type_keys("^a")
-            if text:
-                edit.type_keys(text, with_spaces=True)
+            # The modeless edit loses keyboard focus when the source view
+            # regains focus after a scan. Set its text directly, then send the
+            # standard EN_CHANGE notification emitted by an interactive edit.
+            win32gui.SetWindowText(control, text)
+            win32gui.InvalidateRect(control, None, True)
+            win32gui.UpdateWindow(control)
+            win32gui.SendMessage(
+                filter_hwnd,
+                win32con.WM_COMMAND,
+                (win32con.EN_CHANGE << 16) | control_id,
+                control,
+            )
             actual = win32gui.GetWindowText(control)
             if actual != text:
                 raise AssertionError(
