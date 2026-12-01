@@ -713,7 +713,12 @@ def main() -> int:
         # filter result is cleared, exposing all rows before the source changes.
         editor_control.type_keys("^{HOME}")
         editor_control.type_keys("{END}")
-        editor_control.type_keys("{ENTER}")
+        win32clipboard.OpenClipboard()
+        try:
+            win32clipboard.EmptyClipboard()
+            win32clipboard.SetClipboardText("\r\nGUI_SMOKE_SELECTABLE_TOKEN line 09", win32con.CF_UNICODETEXT)
+        finally:
+            win32clipboard.CloseClipboard()
         editor_control.type_keys("^v")
         pasted_source_text = edited_document.replace(
             "GUI_SMOKE_SELECTABLE_TOKEN line 09\r\n",
