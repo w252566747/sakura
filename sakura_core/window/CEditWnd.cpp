@@ -5038,9 +5038,13 @@ void CEditWnd::OnCommand( WORD wNotifyCode, WORD wID , HWND hwndCtl )
 		default: break;
 		}
 	}
+	if (m_bRealtimeFilterMode && wID == F_COPY &&
+		(wNotifyCode == 0 || wNotifyCode == 1 || wNotifyCode == CMD_FROM_MOUSE)) {
+		GetActiveView().GetCommander().HandleCommand(F_COPY, true, 0, 0, 0, 0);
+		return;
+	}
 	if (m_bRealtimeFilterMode && (wNotifyCode == 0 || wNotifyCode == CMD_FROM_MOUSE)) {
 		switch (static_cast<EFunctionCode>(wID)) {
-		case F_COPY:
 		case F_FILEOPEN:
 		case F_FILEOPEN_DROPDOWN:
 		case F_FILECLOSE_OPEN:
