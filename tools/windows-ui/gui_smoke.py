@@ -505,7 +505,7 @@ def main() -> int:
         # Drag across the sole visible matching line beneath SakuraView's ruler.
         row_y = view_top + 36
         mouse.press(button="left", coords=(view_left + 46, row_y))
-        mouse.move(coords=(view_left + 360, row_y), duration=0.25)
+        mouse.move(coords=(view_left + 360, row_y))
         mouse.release(button="left", coords=(view_left + 360, row_y))
         time.sleep(0.1)
         editor_control = app.window(handle=editor_view)
