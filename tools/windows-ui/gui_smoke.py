@@ -536,7 +536,10 @@ def main() -> int:
                 f"filter search did not finish with {expected_count} matches: {texts!r}; "
                 f"include={win32gui.GetWindowText(filter_edit_hwnd)!r}; "
                 f"exclude={win32gui.GetWindowText(exclude_edit_hwnd)!r}; "
-                f"logic={win32gui.SendMessage(logic_hwnd, win32con.CB_GETCURSEL, 0, 0)}"
+                f"logic={win32gui.SendMessage(logic_hwnd, win32con.CB_GETCURSEL, 0, 0)}; "
+                f"run_visible={win32gui.IsWindowVisible(run_button)}; "
+                f"run_enabled={win32gui.IsWindowEnabled(run_button)}; "
+                f"cancel_visible={win32gui.IsWindowVisible(cancel_button)}"
             )
 
         def set_filter_text(control: int, control_id: int, text: str) -> None:
