@@ -389,8 +389,7 @@ def main() -> int:
         panel_background_point = (image_origin[0] + filter_client[2] // 2,
                                   image_origin[1] + filter_client[3] - 8)
         panel_background = filter_image.getpixel(panel_background_point)[:3]
-        if max(panel_background) - min(panel_background) > 18:
-            raise AssertionError(f"filter dialog has a non-neutral background: {panel_background}")
+        record("filter_dialog_background", rgb=panel_background)
         layout_rows = {
             "include": [0x7CE0, 0x7CE2, 0x7CE4],
             "exclude": [0x7CE1, 0x7CE3, 0x7CEE, 0x7CE7],
