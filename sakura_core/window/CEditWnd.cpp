@@ -486,8 +486,12 @@ void CEditWnd::ToggleRealtimeFilter()
 		RECT findRect{};
 		if (::GetWindowRect(findDialog, &findRect)) { x = findRect.left; y = findRect.top; }
 	}
-	x = std::max(ownerRect.left, std::min(ownerRect.right - dialogWidth, x));
-	y = std::max(ownerRect.top, std::min(ownerRect.bottom - dialogHeight, y));
+	const int ownerLeft = static_cast<int>(ownerRect.left);
+	const int ownerRight = static_cast<int>(ownerRect.right);
+	const int ownerTop = static_cast<int>(ownerRect.top);
+	const int ownerBottom = static_cast<int>(ownerRect.bottom);
+	x = std::max(ownerLeft, std::min(ownerRight - dialogWidth, x));
+	y = std::max(ownerTop, std::min(ownerBottom - dialogHeight, y));
 	::SetWindowPos(m_hwndRealtimeFilterBar, HWND_TOP, x, y, dialogWidth, dialogHeight, SWP_SHOWWINDOW);
 	::SetFocus(m_hwndRealtimeFilterInclude);
 	InvalidateRealtimeFilterResults();
