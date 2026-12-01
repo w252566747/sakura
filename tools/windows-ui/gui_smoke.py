@@ -547,7 +547,7 @@ def main() -> int:
             # completed scan can race the editor's focus restoration. WM_SETTEXT
             # exercises the native edit control directly and still emits its
             # normal EN_CHANGE notification to invalidate the previous result.
-            win32gui.SendMessage(control, win32con.WM_SETTEXT, 0, text)
+            win32gui.SetWindowText(control, text)
             actual = win32gui.GetWindowText(control)
             if actual != text:
                 raise AssertionError(
