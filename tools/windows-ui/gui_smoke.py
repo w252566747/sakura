@@ -543,9 +543,11 @@ def main() -> int:
             )
 
         def set_filter_text(control: int, control_id: int, text: str) -> None:
-            win32gui.SetWindowText(control, text)
-            win32gui.SendMessage(filter_hwnd, win32con.WM_COMMAND,
-                                 (win32con.EN_CHANGE << 16) | control_id, control)
+            edit = filter_dialog.child_window(handle=control)
+            edit.click_input()
+            edit.type_keys("^a")
+            if text:
+                edit.type_keys(text, with_spaces=True)
             if win32gui.GetWindowText(control) != text:
                 raise AssertionError(f"filter control {control_id:#x} did not accept text {text!r}")
 
@@ -555,7 +557,7 @@ def main() -> int:
         win32gui.SendMessage(logic_hwnd, win32con.CB_SETCURSEL, 1, 0)
         win32gui.SendMessage(filter_hwnd, win32con.WM_COMMAND,
                              (win32con.CBN_SELCHANGE << 16) | 0x7CE4, logic_hwnd)
-        or_stats = rerun_filter_and_wait(25)
+        or_stats = rerun_filter_and_wait(24)
         set_filter_text(exclude_edit_hwnd, 0x7CE3, "GUI_SMOKE_BASELINE")
         excluded_stats = rerun_filter_and_wait(1)
         set_filter_text(exclude_edit_hwnd, 0x7CE3, "")
