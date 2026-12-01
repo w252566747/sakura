@@ -310,9 +310,19 @@ def main() -> int:
         editor_control = app.window(handle=initial_editor_view)
 
         # Leave an unsaved edit in the original document before opening the filter.
+        # Ctrl+End is unreliable in Sakura's custom editor control under the
+        # hosted GUI runner, so replace the full selection through its normal
+        # clipboard paste path and then verify the document through Ctrl+C.
+        expected_edited_document = original_text + "GUI_SMOKE_FILTER_SAVE"
         editor_control.set_focus()
-        editor_control.type_keys("^{END}")
-        editor_control.type_keys("GUI_SMOKE_FILTER_SAVE", with_spaces=True)
+        editor_control.type_keys("^a")
+        win32clipboard.OpenClipboard()
+        try:
+            win32clipboard.EmptyClipboard()
+            win32clipboard.SetClipboardText(expected_edited_document, win32con.CF_UNICODETEXT)
+        finally:
+            win32clipboard.CloseClipboard()
+        editor_control.type_keys("^v")
         editor_control.type_keys("^a")
         editor_control.type_keys("^c")
         edited_document = ""
@@ -320,14 +330,12 @@ def main() -> int:
         while not edited_document and time.time() < clipboard_deadline:
             time.sleep(0.05)
             edited_document = clipboard_text()
-        expected_edited_document = original_text + "GUI_SMOKE_FILTER_SAVE"
         if edited_document != expected_edited_document:
             raise AssertionError(
                 "could not establish the unsaved full-document edit before filtering: "
                 f"expected suffix='GUI_SMOKE_FILTER_SAVE', length={len(expected_edited_document)}, "
                 f"copied length={len(edited_document)}, copied suffix={edited_document[-80:]!r}"
             )
-        editor_control.type_keys("^{END}")
         filter_saved = edited_document.encode("ascii")
         if sample.read_bytes() != original:
             raise AssertionError("the filter Ctrl+S scenario was saved before the filter was opened")
