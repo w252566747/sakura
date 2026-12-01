@@ -515,9 +515,11 @@ def main() -> int:
                 f"main_enabled={main_enabled}, editor_enabled={editor_enabled}, "
                 f"main={window.handle:#x}, view={editor_view:#x}"
             )
-        editor_control.click_input(coords=copy_view_point)
         editor_control.set_focus()
-        editor_control.type_keys("{HOME}+{END}")
+        # Hidden lines are skipped by the editor's filtered layout. Start at
+        # the first visible match and copy its text using the normal shortcut.
+        editor_control.type_keys("^{HOME}")
+        editor_control.type_keys("+{END}")
         editor_control.type_keys("^c")
         copied_match = wait_clipboard_text("GUI_SMOKE_SELECTABLE_TOKEN line 09")
         if copied_match != "GUI_SMOKE_SELECTABLE_TOKEN line 09":
