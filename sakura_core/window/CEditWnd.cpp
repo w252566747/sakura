@@ -5040,6 +5040,7 @@ void CEditWnd::OnCommand( WORD wNotifyCode, WORD wID , HWND hwndCtl )
 	}
 	if (m_bRealtimeFilterMode && (wNotifyCode == 0 || wNotifyCode == CMD_FROM_MOUSE)) {
 		switch (static_cast<EFunctionCode>(wID)) {
+		case F_COPY:
 		case F_FILEOPEN:
 		case F_FILEOPEN_DROPDOWN:
 		case F_FILECLOSE_OPEN:

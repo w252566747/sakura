@@ -528,36 +528,34 @@ def main() -> int:
                 f"view={editor_view:#x}, class={win32gui.GetClassName(editor_view)!r}, "
                 f"rect={(view_left, view_top, view_right, view_bottom)}"
             )
-        editor_control.type_keys("{END}")
-        editor_control.type_keys("^v")
-        expected_pasted_document = expected_edited_document.replace(
-            "GUI_SMOKE_SELECTABLE_TOKEN line 09",
-            "GUI_SMOKE_SELECTABLE_TOKEN line 09GUI_SMOKE_SELECTABLE_TOKEN line 09",
-        )
-        editor_control.type_keys("^a")
-        editor_control.type_keys("^c")
-        pasted_document = wait_clipboard_text(expected_pasted_document)
-        if pasted_document != expected_pasted_document:
-            raise AssertionError(
-                "pasting into the source editor while the filter was open failed: "
-                f"expected length={len(expected_pasted_document)}, actual length={len(pasted_document)}, "
-                f"suffix={pasted_document[-80:]!r}"
-            )
-        editor_control.type_keys("^z")
-        editor_control.type_keys("^a")
-        editor_control.type_keys("^c")
-        restored_source_document = wait_clipboard_text(expected_edited_document)
-        if restored_source_document != expected_edited_document:
-            raise AssertionError(
-                "undo did not restore the original text after testing filtered source paste: "
-                f"expected length={len(expected_edited_document)}, actual length={len(restored_source_document)}"
-            )
+        # Keep the filtered source read-only, while allowing a matching line to be copied elsewhere.
+        window.set_focus()
+        window.type_keys("^n")
+        deadline = time.time() + 10
+        paste_window = app.top_window()
+        while paste_window.handle == hwnd and time.time() < deadline:
+            time.sleep(0.1)
+            paste_window = app.top_window()
+        if paste_window.handle == hwnd:
+            raise AssertionError("Ctrl+N did not open a separate document for the copied filter result")
+        paste_window.wait("visible enabled", timeout=10)
+        paste_window.set_focus()
+        paste_window.type_keys("^v")
+        paste_window.type_keys("^a")
+        paste_window.type_keys("^c")
+        pasted_text = wait_clipboard_text(copied_match)
+        if pasted_text != copied_match:
+            raise AssertionError(f"pasting the filtered result into a new document failed: {pasted_text!r}")
+        paste_window.capture_as_image().save(output / "04-filter-copy-pasted-new-document.png")
+        if sample.read_bytes() != original:
+            raise AssertionError("copying a filtered result changed the original file")
+        window.set_focus()
         click_toolbar_button(filter_toolbar, filter_index)
         deadline = time.time() + 3
         while not win32gui.IsWindowVisible(filter_hwnd) and time.time() < deadline:
             time.sleep(0.05)
         if not win32gui.IsWindowVisible(filter_hwnd):
-            raise AssertionError("filter toolbar did not reopen its criteria dialog after editing the source")
+            raise AssertionError("filter toolbar did not reopen after opening a new document")
         run_rect = win32gui.GetWindowRect(run_button)
         mouse.click(button="left", coords=((run_rect[0] + run_rect[2]) // 2, (run_rect[1] + run_rect[3]) // 2))
         deadline = time.time() + 10
@@ -570,10 +568,9 @@ def main() -> int:
                 break
             time.sleep(0.2)
         else:
-            raise AssertionError(f"filter did not recover after source paste/undo: {refilter_stats!r}")
-        record("filtered_source_line_copy_paste_undo",
-               selected_and_copied=copied_match, pasted_document_bytes=len(pasted_document),
-               undo_restored_source=restored_source_document == expected_edited_document)
+            raise AssertionError(f"filter rerun after copy/paste failed: {refilter_stats!r}")
+        record("filtered_source_copy_pasted_into_new_document", selected_and_copied=copied_match,
+               pasted_text=pasted_text, original_file_unchanged=sample.read_bytes() == original)
         filter_inputs = [
             child for child in filter_dialog.descendants()
             if child.class_name() == "Edit" and child.is_visible()
