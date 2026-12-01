@@ -293,13 +293,28 @@ def main() -> int:
                curl_enabled_before=bool(curl_enabled_before),
                curl_enabled_after_reopen=bool(curl_enabled_saved))
 
+        initial_editor_views: list[int] = []
+        def collect_initial_editor_view(view_hwnd: int, _context: object) -> bool:
+            if win32gui.GetClassName(view_hwnd).startswith("SakuraView") and win32gui.IsWindowVisible(view_hwnd):
+                initial_editor_views.append(view_hwnd)
+            return True
+
+        win32gui.EnumChildWindows(window.handle, collect_initial_editor_view, None)
+        if not initial_editor_views:
+            raise AssertionError("visible SakuraView editor control was not found before filtering")
+        initial_editor_view = max(
+            initial_editor_views,
+            key=lambda view_hwnd: (win32gui.GetWindowRect(view_hwnd)[2] - win32gui.GetWindowRect(view_hwnd)[0])
+            * (win32gui.GetWindowRect(view_hwnd)[3] - win32gui.GetWindowRect(view_hwnd)[1]),
+        )
+        editor_control = app.window(handle=initial_editor_view)
+
         # Leave an unsaved edit in the original document before opening the filter.
-        window.set_focus()
-        window.click_input(coords=(100, 447))
-        window.type_keys("^{END}")
-        window.type_keys("GUI_SMOKE_FILTER_SAVE", with_spaces=True)
-        window.type_keys("^a")
-        window.type_keys("^c")
+        editor_control.set_focus()
+        editor_control.type_keys("^{END}")
+        editor_control.type_keys("GUI_SMOKE_FILTER_SAVE", with_spaces=True)
+        editor_control.type_keys("^a")
+        editor_control.type_keys("^c")
         edited_document = ""
         clipboard_deadline = time.time() + 2
         while not edited_document and time.time() < clipboard_deadline:
@@ -312,7 +327,7 @@ def main() -> int:
                 f"expected suffix='GUI_SMOKE_FILTER_SAVE', length={len(expected_edited_document)}, "
                 f"copied length={len(edited_document)}, copied suffix={edited_document[-80:]!r}"
             )
-        window.type_keys("^{END}")
+        editor_control.type_keys("^{END}")
         filter_saved = edited_document.encode("ascii")
         if sample.read_bytes() != original:
             raise AssertionError("the filter Ctrl+S scenario was saved before the filter was opened")
