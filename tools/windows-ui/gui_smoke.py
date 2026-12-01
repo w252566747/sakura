@@ -563,7 +563,7 @@ def main() -> int:
         win32gui.SendMessage(logic_hwnd, win32con.CB_SETCURSEL, 1, 0)
         win32gui.SendMessage(filter_hwnd, win32con.WM_COMMAND,
                              (win32con.CBN_SELCHANGE << 16) | 0x7CE4, logic_hwnd)
-        or_stats = rerun_filter_and_wait(24)
+        or_stats = rerun_filter_and_wait(25)
         set_filter_text(exclude_edit_hwnd, 0x7CE3, "GUI_SMOKE_BASELINE")
         excluded_stats = rerun_filter_and_wait(1)
         set_filter_text(exclude_edit_hwnd, 0x7CE3, "")
