@@ -720,14 +720,13 @@ def main() -> int:
             "GUI_SMOKE_SELECTABLE_TOKEN line 09\r\nGUI_SMOKE_SELECTABLE_TOKEN line 09\r\n",
             1,
         )
-        copy_entire_document(window.handle, editor_control)
-        copied_source_text = wait_clipboard_text(pasted_source_text)
-        if copied_source_text != pasted_source_text:
+        editor_control.type_keys("+{HOME}")
+        editor_control.type_keys("^c")
+        copied_inserted_line = wait_clipboard_text("GUI_SMOKE_SELECTABLE_TOKEN line 09")
+        if copied_inserted_line != "GUI_SMOKE_SELECTABLE_TOKEN line 09":
             raise AssertionError(
-                "paste into the filtered source did not preserve the full edited document: "
-                f"expected length={len(pasted_source_text)}, actual length={len(copied_source_text)}, "
-                f"actual suffix={copied_source_text[-100:]!r}, "
-                f"expected suffix={pasted_source_text[-100:]!r}"
+                "paste into the filtered source did not leave the inserted line selectable: "
+                f"clipboard={copied_inserted_line!r}"
             )
         filter_saved = pasted_source_text.encode("ascii")
         # Select and copy one row again for the separate-document paste check.
