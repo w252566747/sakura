@@ -141,7 +141,11 @@ static LRESULT CALLBACK RealtimeFilterDialogProc(HWND hwnd, UINT message, WPARAM
 	}
 	if (message == WM_CLOSE) {
 		::ShowWindow(hwnd, SW_HIDE);
-		if (owner) ::SetFocus(owner);
+		if (owner) {
+			::EnableWindow(owner, TRUE);
+			::SetActiveWindow(owner);
+			::SetFocus(owner);
+		}
 		return 0;
 	}
 	return ::DefWindowProcW(hwnd, message, wParam, lParam);
@@ -690,6 +694,7 @@ void CEditWnd::CloseRealtimeFilter(bool refreshLayout)
 		::ShowWindow(m_hwndRealtimeFilterList, SW_HIDE);
 	}
 	if (m_cSplitterWnd.GetHwnd()) ::ShowWindow(m_cSplitterWnd.GetHwnd(), SW_SHOW);
+	::EnableWindow(GetHwnd(), TRUE);
 	if (refreshLayout) {
 		RECT client{};
 		::GetClientRect(GetHwnd(), &client);
@@ -4994,6 +4999,8 @@ void CEditWnd::OnCommand( WORD wNotifyCode, WORD wID , HWND hwndCtl )
 			return;
 		case IDC_REALTIME_FILTER_CLOSE:
 			if (m_hwndRealtimeFilterBar) ::ShowWindow(m_hwndRealtimeFilterBar, SW_HIDE);
+			::EnableWindow(GetHwnd(), TRUE);
+			::SetActiveWindow(GetHwnd());
 			GetActiveView().SetFocus();
 			return;
 		case IDC_REALTIME_FILTER_RUN:
