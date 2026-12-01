@@ -140,7 +140,7 @@ static LRESULT CALLBACK RealtimeFilterDialogProc(HWND hwnd, UINT message, WPARAM
 		move(IDC_REALTIME_FILTER_REGEX, margin + 124, 62, 84, row);
 		move(IDC_REALTIME_FILTER_AUTOSCROLL, margin + 216, 62, std::max(100, width - margin - (margin + 216)), row);
 		move(IDC_REALTIME_FILTER_STATS, margin, 89, width - margin * 2, row);
-		const int buttonY = 117;
+		const int buttonY = 114;
 		const int closeX = width - margin - 90;
 		const int clearX = closeX - gap - 88;
 		const int runX = clearX - gap - 116;

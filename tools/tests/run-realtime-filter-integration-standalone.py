@@ -29,6 +29,7 @@ require(source, "m_cDlgFind.GetHwnd()", "match the existing search dialog size w
 require(source, "const int runX = clearX - gap - 116", "search action positioned left of clear action")
 require(source, "move(IDC_REALTIME_FILTER_RUN, runX", "place the search button at its calculated position")
 require(source, "move(IDC_REALTIME_FILTER_CLEAR, clearX", "place the clear button after search")
+require(source, "const int buttonY = 114", "keep action buttons inside the compact filter dialog client area")
 require(source, "MAKEWPARAM(BN_CLICKED, IDC_REALTIME_FILTER_CLOSE)", "restore editor focus when closing the filter window")
 if "DpiScaleX(760)" in source or "DpiScaleY(190)" in source:
     raise SystemExit("filter dialog still uses the oversized fixed dimensions")
