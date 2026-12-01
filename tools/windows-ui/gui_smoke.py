@@ -506,18 +506,27 @@ def main() -> int:
         # its own client coordinates, so the ruler cannot receive the click.
         editor_control = app.window(handle=editor_view)
         copy_screen_point = (view_left + 110, view_top + 36)
-        copy_client_point = win32gui.ScreenToClient(window.handle, copy_screen_point)
-        window.click_input(coords=copy_client_point)
-        window.set_focus()
-        window.type_keys("{HOME}+{END}")
-        window.type_keys("^c")
+        copy_view_point = (110, 36)
+        main_enabled = bool(win32gui.IsWindowEnabled(window.handle))
+        editor_enabled = bool(win32gui.IsWindowEnabled(editor_view))
+        if not main_enabled or not editor_enabled:
+            raise AssertionError(
+                "filtered editor was disabled after closing its criteria dialog: "
+                f"main_enabled={main_enabled}, editor_enabled={editor_enabled}, "
+                f"main={window.handle:#x}, view={editor_view:#x}"
+            )
+        editor_control.click_input(coords=copy_view_point)
+        editor_control.set_focus()
+        editor_control.type_keys("{HOME}+{END}")
+        editor_control.type_keys("^c")
         copied_match = wait_clipboard_text("GUI_SMOKE_SELECTABLE_TOKEN line 09")
         if copied_match != "GUI_SMOKE_SELECTABLE_TOKEN line 09":
             raise AssertionError(
                 "could not select and copy source text in the filtered editor: "
-                f"clipboard={copied_match!r}, screen={copy_screen_point}, client={copy_client_point}, "
-                f"focus={win32gui.GetFocus():#x}, view={editor_view:#x}, "
-                f"class={win32gui.GetClassName(editor_view)!r}, rect={(view_left, view_top, view_right, view_bottom)}"
+                f"clipboard={copied_match!r}, screen={copy_screen_point}, view_point={copy_view_point}, "
+                f"main_enabled={main_enabled}, editor_enabled={editor_enabled}, "
+                f"view={editor_view:#x}, class={win32gui.GetClassName(editor_view)!r}, "
+                f"rect={(view_left, view_top, view_right, view_bottom)}"
             )
         editor_control.type_keys("{END}")
         editor_control.type_keys("^v")
