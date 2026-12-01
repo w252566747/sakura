@@ -15,16 +15,11 @@ def check_toolbar_wiring() -> None:
     assert "ShowEnhancementToolbarMenu(point)" in toolbar
     assert "TB_HIDEBUTTON" in toolbar
     for group in ("CurlSyntax", "RainbowBracket", "MarkerNavigation", "RealtimeFilter",
-                  "CodeFolding", "MultiCursor"):
+                  "CodeFolding"):
         assert f"enhancementtoolbar::Group::{group}" in toolbar
     assert "buttons[3].idCommand = CODEFOLD_BUTTON" in toolbar
-    assert "buttons[4].idCommand = MULTICURSOR_BUTTON" in toolbar
-    for command in (
-        "F_MULTICURSOR_SELECT_NEXT", "F_MULTICURSOR_SELECT_ALL",
-        "F_MULTICURSOR_ADD_UP", "F_MULTICURSOR_ADD_DOWN",
-        "F_MULTICURSOR_REMOVE_LAST", "F_MULTICURSOR_CLEAR",
-    ):
-        assert command in toolbar
+    assert "MULTICURSOR_BUTTON" not in toolbar
+    assert "ShowMultiCursorMenu" not in toolbar
     commander = (ROOT / "sakura_core/cmd/CViewCommander.cpp").read_text(encoding="utf-8-sig")
     for command in (
         "F_MULTICURSOR_SELECT_NEXT", "F_MULTICURSOR_SELECT_ALL",
@@ -32,6 +27,7 @@ def check_toolbar_wiring() -> None:
         "F_MULTICURSOR_REMOVE_LAST", "F_MULTICURSOR_CLEAR",
     ):
         assert f"case {command}:" in commander
+    assert "enhancementtoolbar::Group::MultiCursor" in (ROOT / "sakura_core/prop/CPropCommon.cpp").read_text(encoding="utf-8-sig")
     assert "CODEFOLD_BUTTON = F_CODEFOLD_TOGGLE" in toolbar
     assert 'L"EnhancementToolbar", L"VisibilityMask"' in settings_io
     assert "enhancementtoolbar::SetVisibilityMask" in settings_io
@@ -80,7 +76,8 @@ def check_common_settings_page() -> None:
     assert "IDD_PROP_EXTENSION DIALOGEX" in resources
     assert "STR_PROPCOMMON_EXTENSION" in resources
     assert "#define IDD_PROP_EXTENSION" in resource_ids
-    toolbar_controls = ("CURL", "RAINBOW", "MARKER", "FILTER", "FOLD", "MULTICURSOR")
+    assert "IDC_CHECK_EXT_TOOLBAR_MULTICURSOR" not in resources
+    toolbar_controls = ("CURL", "RAINBOW", "MARKER", "FILTER", "FOLD")
     for control in toolbar_controls:
         control_id = f"IDC_CHECK_EXT_TOOLBAR_{control}"
         assert control_id in common and control_id in resources and control_id in resource_ids
@@ -90,14 +87,14 @@ def check_common_settings_page() -> None:
     }
     controls = [f"IDC_CHECK_EXT_TOOLBAR_{name}" for name in toolbar_controls]
     control_values = [definitions[name] for name in controls]
-    assert control_values == [1749, 1750, 1751, 1752, 1754, 1755]
+    assert control_values == [1749, 1750, 1751, 1752, 1754]
     assert len(set(control_values)) == len(control_values)
     feature_controls = [f"IDC_CHECK_EXT_FEATURE_{name}" for name in (
         "CURL", "RAINBOW", "MARKER", "FILTER", "CSV", "FOLD", "MULTICURSOR"
     )]
     feature_values = [definitions[name] for name in feature_controls]
     assert feature_values == list(range(1756, 1763))
-    assert len(set(control_values + feature_values)) == 13
+    assert len(set(control_values + feature_values)) == 12
     for name in feature_controls:
         assert name in common and name in resources
     assert definitions["_APS_NEXT_CONTROL_VALUE"] == 1763

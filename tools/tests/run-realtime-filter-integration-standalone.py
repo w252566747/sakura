@@ -5,6 +5,8 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
 source = (ROOT / "sakura_core/window/CEditWnd.cpp").read_text(encoding="utf-8-sig")
+resource_bytes = (ROOT / "sakura_core/sakura_rc.rc").read_bytes()
+resource = resource_bytes[2:].decode("utf-16-le")
 commander = (ROOT / "sakura_core/cmd/CViewCommander.cpp").read_text(encoding="utf-8-sig")
 matcher = (ROOT / "sakura_core/parse/RealtimeTextFilter.cpp").read_text(encoding="utf-8-sig")
 layout = (ROOT / "sakura_core/doc/layout/CLayoutMgr.cpp").read_text(encoding="utf-8-sig")
@@ -19,30 +21,53 @@ def require(text: str, fragment: str, description: str) -> None:
 # Filtering hides unmatched logical lines without replacing the editor.
 require(source, "SetRealtimeFilterVisibleRanges(displayRanges, true)", "apply matching ranges to the source editor")
 require(source, "SetRealtimeFilterVisibleRanges({}, false)", "restore all source lines when clearing or closing")
-require(source, "含む語句", "Japanese include label")
-require(source, "除外語句", "Japanese exclude label")
+require(resource, '"含む語句",IDC_REALTIME_FILTER_INCLUDE_LABEL', "Japanese include label")
+require(resource, '"除外語句",IDC_REALTIME_FILTER_EXCLUDE_LABEL', "Japanese exclude label")
 require(source, "すべての語句に一致", "explain AND behavior in the control itself")
 require(source, "いずれかの語句に一致", "explain OR behavior in the control itself")
 require(source, 'const std::wstring stats = L"一致 "', "Japanese match count status")
-require(source, "int dialogWidth = DpiScaleX(500)", "search-dialog-sized fallback")
-require(source, "m_cDlgFind.GetHwnd()", "match the existing search dialog size when available")
-require(source, "const int runX = clearX - gap - 116", "search action positioned left of clear action")
-require(source, "move(IDC_REALTIME_FILTER_RUN, runX", "place the search button at its calculated position")
-require(source, "move(IDC_REALTIME_FILTER_CLEAR, clearX", "place the clear button after search")
-require(source, "move(IDC_REALTIME_FILTER_STATS, margin, 89, width - margin * 2, 20)", "reserve vertical room for actions in the compact dialog")
-require(source, "const int buttonY = 110", "keep action buttons inside the compact filter dialog client area")
-require(source, "::GetClientRect(hwnd, &client)", "layout controls from the current dialog client width")
-require(source, "move(IDC_REALTIME_FILTER_CLEAR, clearX, buttonY, 88, 24)", "fit the clear action inside the compact dialog height")
+find_template = resource.split("IDD_FIND DIALOGEX", 1)[1].split("\r\nEND", 1)[0]
+filter_template = resource.split("IDD_REALTIME_FILTER DIALOGEX", 1)[1].split("\r\nEND", 1)[0]
+for copied_part in ("30, 0, 284, 93", 'FONT 9, "ＭＳ Ｐゴシック", 0, 0, 0x1'):
+    require(find_template, copied_part, "source search dialog template component")
+    require(filter_template, copied_part, "copy the actual search dialog template geometry and style")
+find_style = find_template.split("STYLE ", 1)[1].split("\r\n", 1)[0].replace(" | WS_VISIBLE", "")
+filter_style = filter_template.split("STYLE ", 1)[1].split("\r\n", 1)[0]
+if find_style != filter_style:
+    raise SystemExit("filter dialog frame/style no longer matches the search dialog")
+require(filter_template, 'DEFPUSHBUTTON   "検索実行",IDC_REALTIME_FILTER_RUN,221,4,58,14',
+        "replace the first search-dialog action with filter execution")
+require(filter_template, 'PUSHBUTTON      "クリア",IDC_REALTIME_FILTER_CLEAR,221,20,58,14',
+        "replace the second search-dialog action with Clear")
+require(filter_template, 'PUSHBUTTON      "該当行マーク",IDC_REALTIME_FILTER_MARK,221,38,58,14',
+        "retain the search-dialog matching-line mark button")
+require(filter_template, 'PUSHBUTTON      "閉じる",IDC_REALTIME_FILTER_CLOSE,221,57,58,14',
+        "retain the search-dialog Close button")
+require(source, "CreateDialogParamW(instance, MAKEINTRESOURCEW(IDD_REALTIME_FILTER)",
+        "instantiate the copied native dialog resource")
+if "RegisterRealtimeFilterDialogClass" in source or "SakuraRealtimeFilterDialog" in source:
+    raise SystemExit("filter dialog still uses the separately drawn custom window class")
 require(source, "message == WM_CLOSE || (message == WM_SYSCOMMAND", "handle the filter dialog title-bar close action")
 require(source, "MAKEWPARAM(0, IDC_REALTIME_FILTER_CLOSE)", "route the title-bar close action through the editor")
 require(source, "wID == IDC_REALTIME_FILTER_CLOSE && (wNotifyCode == BN_CLICKED || wNotifyCode == 0)",
         "hide the criteria window while preserving the active filter")
 toggle_filter = source.split("void CEditWnd::ToggleRealtimeFilter()", 1)[1].split("void CEditWnd::", 1)[0]
-require(toggle_filter, "CloseRealtimeFilter();", "clear results on the next toolbar click")
-if "!::IsWindowVisible(m_hwndRealtimeFilterBar)" in toggle_filter:
-    raise SystemExit("toolbar click still reopens the criteria window instead of clearing the filter")
-if "DpiScaleX(760)" in source or "DpiScaleY(190)" in source:
-    raise SystemExit("filter dialog still uses the oversized fixed dimensions")
+require(toggle_filter, "::ShowWindow(m_hwndRealtimeFilterBar, SW_SHOW)", "reopen the criteria window from the toolbar")
+require(toggle_filter, "SWP_NOMOVE | SWP_NOSIZE | SWP_SHOWWINDOW", "raise the existing criteria window without resetting it")
+if "CloseRealtimeFilter();" in toggle_filter:
+    raise SystemExit("toolbar click still exits filter mode")
+if "InvalidateRealtimeFilterResults();" in toggle_filter.split("if (m_bRealtimeFilterMode)", 1)[1].split("if (m_bCSVTableMode)", 1)[0]:
+    raise SystemExit("reopening the criteria dialog must preserve current filter results")
+require(filter_template, '"クリア"', "label the condition reset action as Clear")
+require(filter_template, '"該当行マーク"', "provide a filter-match bookmark action")
+require(source, "case IDC_REALTIME_FILTER_MARK:", "handle filter-match bookmark action")
+require(source, "CBookmarkSetter(line).SetBookmark(true)", "bookmark each matching source line")
+require(filter_template, '"最新の一致行へ自動スクロール"', "explain the autoscroll option in Japanese")
+require(source, "result->finalBatch && m_bRealtimeFilterAutoScroll", "navigate only after the final filter batch")
+require(source, "m_cLayoutMgr.LogicToLayout(", "map the matching source line into the editor view")
+require(source, "GetActiveView().ScrollAtV(targetPosition.y)", "scroll the editor to the newest matching line")
+if "ListView_EnsureVisible(m_hwndRealtimeFilterList" in source:
+    raise SystemExit("autoscroll still targets the hidden result list")
 require(layout, "bool CLayoutMgr::IsDisplayHiddenLine(CLogicInt logicLine) const", "filter visibility mapping")
 require(layout_header, "bool IsDisplayHiddenLine(CLogicInt logicLine) const", "source-view visibility API")
 

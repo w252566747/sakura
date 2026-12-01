@@ -202,6 +202,7 @@ void SColorStrategyInfo::DoChangeColor(CColor3Setting *pcColor)
 	m_cIndex.eColorIndexBg = m_colorIdxBackLine;
 
 	*pcColor = m_cIndex;
+	pcColor->forceBoldFont = m_hasRainbowBracketColor;
 	pcColor->hasDirectTextForeColor = false;
 	if (m_hasRainbowBracketColor && m_pcView && m_pcView->GetDocument()) {
 		const int index = ToColorInfoArrIndex(m_rainbowBracketColor);

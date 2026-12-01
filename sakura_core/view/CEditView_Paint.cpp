@@ -498,7 +498,7 @@ CColor3Setting CEditView::GetColorIndex(
 */
 void CEditView::SetCurrentColor( CGraphics& gr, EColorIndexType eColorIndex, EColorIndexType eColorIndex2,
 	EColorIndexType eColorIndexBg, bool hasDirectBackColor, COLORREF directBackColor,
-	bool hasDirectForeColor, COLORREF directForeColor)
+	bool hasDirectForeColor, COLORREF directForeColor, bool forceBoldFont)
 {
 	//インデックス決定
 	int		nColorIdx = ToColorInfoArrIndex(eColorIndex);
@@ -519,6 +519,7 @@ void CEditView::SetCurrentColor( CGraphics& gr, EColorIndexType eColorIndex, ECo
 	gr.SetTextBackColor(bkcolor);
 	SFONT sFont;
 	sFont.m_sFontAttr = (info.m_sColorAttr.m_cTEXT != info.m_sColorAttr.m_cBACK) ? info.m_sFontAttr : info2.m_sFontAttr;
+	sFont.m_sFontAttr.m_bBoldFont = sFont.m_sFontAttr.m_bBoldFont || forceBoldFont;
 	sFont.m_hFont = GetFontset().ChooseFontHandle( 0, sFont.m_sFontAttr );
 	gr.SetMyFont(sFont);
 }
@@ -981,7 +982,7 @@ bool CEditView::DrawLogicLine(
 			CColor3Setting cColor = GetColorIndex(pcLayout, pInfo->m_pDispPos->GetLayoutLineRef(), 0, pInfo, true);
 			SetCurrentColor(pInfo->m_gr, cColor.eColorIndex, cColor.eColorIndex2, cColor.eColorIndexBg,
 				cColor.hasDirectMarkerBackColor, cColor.directMarkerBackColor,
-				cColor.hasDirectTextForeColor, cColor.directTextForeColor);
+				cColor.hasDirectTextForeColor, cColor.directTextForeColor, cColor.forceBoldFont);
 		}
 	}
 
@@ -1067,7 +1068,7 @@ bool CEditView::DrawLayoutLine(SColorStrategyInfo* pInfo)
 				pInfo->DoChangeColor(&cColor);
 				SetCurrentColor(pInfo->m_gr, cColor.eColorIndex, cColor.eColorIndex2, cColor.eColorIndexBg,
 					cColor.hasDirectMarkerBackColor, cColor.directMarkerBackColor,
-					cColor.hasDirectTextForeColor, cColor.directTextForeColor);
+					cColor.hasDirectTextForeColor, cColor.directTextForeColor, cColor.forceBoldFont);
 			}
 		}
 		return false;
@@ -1178,7 +1179,7 @@ bool CEditView::DrawLayoutLine(SColorStrategyInfo* pInfo)
 				pInfo->DoChangeColor(&cColor);
 				SetCurrentColor(pInfo->m_gr, cColor.eColorIndex, cColor.eColorIndex2, cColor.eColorIndexBg,
 					cColor.hasDirectMarkerBackColor, cColor.directMarkerBackColor,
-					cColor.hasDirectTextForeColor, cColor.directTextForeColor);
+					cColor.hasDirectTextForeColor, cColor.directTextForeColor, cColor.forceBoldFont);
 			}
 
 			if (is_text && CFigure_Text::IsRenderType_Block(nextRenderType)){

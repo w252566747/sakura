@@ -364,7 +364,7 @@ def main() -> int:
             )
         click_toolbar_button(filter_toolbar, filter_index)
         filter_state_after = toolbar_state(filter_toolbar, 0x7CF6)
-        filter_hwnd = win32gui.FindWindow("SakuraRealtimeFilterDialog", "フィルター")
+        filter_hwnd = win32gui.FindWindow("#32770", "フィルター")
         if not filter_hwnd or not win32gui.IsWindowVisible(filter_hwnd):
             raise AssertionError("toolbar did not open the modeless フィルター dialog")
         search_hwnd = win32gui.FindWindow("#32770", "検索")
@@ -417,7 +417,8 @@ def main() -> int:
             "include": [0x7CE0, 0x7CE2, 0x7CE4],
             "exclude": [0x7CE1, 0x7CE3, 0x7CEE, 0x7CE7],
             "options": [0x7CE5, 0x7CE6, 0x7CEF],
-            "actions": [0x7CE8, 0x7CEC, 0x7CF1, 0x7CED],
+            "status": [0x7CE8],
+            "actions": [0x7CF1, 0x7CEC, 0x7CF2, 0x7CED],
         }
         layout_evidence = {}
         for row_name, control_ids in layout_rows.items():
@@ -436,8 +437,16 @@ def main() -> int:
             layout_evidence[row_name] = [list(rect) for rect in rects]
         record("realtime_filter_dialog_layout", client=list(filter_client), background_rgb=list(panel_background), rows=layout_evidence)
         action_rects = layout_evidence["actions"]
-        if not (action_rects[2][0] < action_rects[1][0] < action_rects[3][0]):
-            raise AssertionError("filter search button must be left of clear conditions")
+        for row_name in ("include", "exclude"):
+            rects = layout_evidence[row_name]
+            if not all(rects[index][2] <= rects[index + 1][0] for index in range(len(rects) - 1)):
+                raise AssertionError(f"filter {row_name} controls overlap: {rects!r}")
+        if not all(rect[0] == action_rects[0][0] for rect in action_rects):
+            raise AssertionError("filter actions must share one right-aligned column")
+        if not all(action_rects[index][1] < action_rects[index + 1][1] for index in range(len(action_rects) - 1)):
+            raise AssertionError("filter actions must be ordered Search, Clear, Mark, Close from top to bottom")
+        if win32gui.GetWindowLong(filter_hwnd, win32con.GWL_EXSTYLE) & 0x00000080:
+            raise AssertionError("filter dialog still uses a small tool-window caption")
         record("realtime_filter_dialog_matches_search_size", filter_size=list(filter_size),
                search_size=list(search_size) if search_hwnd and win32gui.IsWindowVisible(search_hwnd) else None)
         record("filter_export_buttons_removed", remaining_controls=[])
@@ -591,6 +600,17 @@ def main() -> int:
         and_stats = rerun_filter_and_wait(1)
         record("filter_and_or_exclusion_logic", or_stats=or_stats,
                exclude_stats=excluded_stats, and_stats=and_stats)
+        mark_button = win32gui.GetDlgItem(filter_hwnd, 0x7CF2)
+        filter_dialog.child_window(handle=mark_button).click_input()
+        deadline = time.time() + 3
+        while time.time() < deadline:
+            mark_status = status_bar_text(window.handle)
+            if "該当行 1 行にマークしました" in mark_status:
+                break
+            time.sleep(0.05)
+        else:
+            raise AssertionError(f"該当行マーク did not mark the filtered source line: {mark_status!r}")
+        record("filter_matching_line_bookmark", status=mark_status, matches=1)
         # Closing the modeless criteria dialog leaves the filtered source view
         # active and gives the editor the full window for normal text work.
         close_dialog = win32gui.GetDlgItem(filter_hwnd, 0x7CED)
@@ -600,6 +620,24 @@ def main() -> int:
             time.sleep(0.05)
         if win32gui.IsWindowVisible(filter_hwnd):
             raise AssertionError("closing filter criteria did not return focus to the filtered editor")
+        click_toolbar_button(filter_toolbar, filter_index)
+        deadline = time.time() + 3
+        while not win32gui.IsWindowVisible(filter_hwnd) and time.time() < deadline:
+            time.sleep(0.05)
+        if not win32gui.IsWindowVisible(filter_hwnd):
+            raise AssertionError("toolbar click did not reopen the filter criteria dialog")
+        if (win32gui.GetWindowText(filter_edit_hwnd) != "GUI_SMOKE_SELECTABLE_TOKEN,line"
+                or not any("一致 1 行" in text and "表示 1 行" in text
+                           for text in visible_child_texts(filter_dialog, "Static"))):
+            raise AssertionError("reopening the filter dialog changed its criteria or active result")
+        win32gui.PostMessage(filter_hwnd, win32con.WM_SYSCOMMAND, win32con.SC_CLOSE, 0)
+        deadline = time.time() + 3
+        while win32gui.IsWindowVisible(filter_hwnd) and time.time() < deadline:
+            time.sleep(0.05)
+        if win32gui.IsWindowVisible(filter_hwnd):
+            raise AssertionError("filter title-bar X did not close the criteria dialog")
+        record("filter_toolbar_reopens_without_reset", preserved_query="GUI_SMOKE_SELECTABLE_TOKEN,line",
+               preserved_matches=1, filtered_editor_persists=True)
         # Verify selection and copy against the filtered source view.
         win32clipboard.OpenClipboard()
         try:
@@ -748,15 +786,23 @@ def main() -> int:
             raise AssertionError("real-time filter toolbar button disappeared while filtering")
         filter_toolbar, filter_index = filter_control
         click_toolbar_button(filter_toolbar, filter_index)
+        if not win32gui.IsWindowVisible(filter_hwnd):
+            raise AssertionError("filter toolbar did not open the criteria dialog")
+        clear_button = win32gui.GetDlgItem(filter_hwnd, 0x7CEC)
+        filter_dialog.child_window(handle=clear_button).click_input()
+        deadline = time.time() + 3
+        while time.time() < deadline:
+            clear_stats = visible_child_texts(filter_dialog, "Static")
+            if any("条件を設定して" in text for text in clear_stats):
+                break
+            time.sleep(0.05)
+        else:
+            raise AssertionError(f"filter Clear did not restore the full source view: {clear_stats!r}")
+        filter_dialog.child_window(handle=close_dialog).click_input()
+        if win32gui.IsWindowVisible(filter_hwnd):
+            raise AssertionError("filter criteria dialog did not close after clearing")
         filter_off = window.capture_as_image()
-        filter_off.save(output / "05-filter-toolbar-off.png")
-        filter_state_off = toolbar_state(filter_toolbar, 0x7CF6)
-        filter_edit_visible_off = win32gui.IsWindowVisible(filter_hwnd)
-        if filter_state_off & 0x01 or filter_edit_visible_off:
-            raise AssertionError(
-                "filter toolbar click did not close the live filter controls: "
-                f"state=0x{filter_state_off:02x}, include_edit_visible={filter_edit_visible_off}"
-            )
+        filter_off.save(output / "05-filter-cleared-source.png")
         window.click_input(coords=(100, 260))
         window.type_keys("^{HOME}")
         window.type_keys("+{END}")
@@ -1064,59 +1110,10 @@ def main() -> int:
         app.wait_for_process_exit(timeout=20)
         record("close_curl_test_application")
 
-        multicursor_sample = output / "gui-smoke-multicursor.txt"
-        multicursor_original = b"alpha + alpha\r\nbeta + beta\r\n"
-        multicursor_sample.write_bytes(multicursor_original)
-        app = Application(backend="win32").start(
-            f'"{exe}" "{multicursor_sample}"', timeout=30
-        )
-        window = app.top_window()
-        window.wait("visible enabled", timeout=45)
-        deadline = time.time() + 10
-        while multicursor_sample.name.casefold() not in window.window_text().casefold() and time.time() < deadline:
-            time.sleep(0.2)
-            window = app.top_window()
-        if multicursor_sample.name.casefold() not in window.window_text().casefold():
-            raise AssertionError(f"Sakura did not open the multi-cursor fixture: {window.window_text()!r}")
-        window.maximize()
-        window.click_input(coords=(47, 92))
-        window.double_click_input(coords=(47, 92))
-        multicursor_control = toolbar_button(window, 0x7CDC)  # MULTICURSOR_BUTTON
-        if multicursor_control is None:
-            raise AssertionError("multi-cursor toolbar menu button was not found")
-        multicursor_toolbar, multicursor_index = multicursor_control
-        click_toolbar_button(multicursor_toolbar, multicursor_index)
-        popup = 0
-        deadline = time.time() + 5
-        while time.time() < deadline:
-            popup = win32gui.FindWindow("#32768", None)
-            if popup and win32gui.IsWindowVisible(popup):
-                break
-            time.sleep(0.05)
-        if not popup or not win32gui.IsWindowVisible(popup):
-            raise AssertionError("multi-cursor toolbar did not open its native popup menu")
-        left, top, right, bottom = win32gui.GetWindowRect(popup)
-        # TrackPopupMenu uses a native #32768 popup window; its HMENU is not
-        # exposed by GetMenu(popup). Click the first visible item by screen
-        # coordinates, then validate its actual edit effect below.
-        mouse.click(button="left", coords=(left + min(120, (right - left) // 2), top + 10))
-        time.sleep(0.2)
-        window.type_keys("OMEGA", with_spaces=True)
-        window.type_keys("^s")
-        expected_multicursor = b"OMEGA + OMEGA\r\nbeta + beta\r\n"
-        deadline = time.time() + 10
-        while multicursor_sample.read_bytes() != expected_multicursor and time.time() < deadline:
-            time.sleep(0.2)
-        if multicursor_sample.read_bytes() != expected_multicursor:
-            raise AssertionError(
-                "multi-cursor select-next did not replace exactly both matching words: "
-                f"got={multicursor_sample.read_bytes()!r}"
-            )
-        multicursor_image = window.capture_as_image()
-        multicursor_image.save(output / "15-multicursor-edit.png")
-        record("multi_cursor_menu_select_next_and_edit", saved_bytes=len(expected_multicursor))
-        window.close()
-        app.wait_for_process_exit(timeout=20)
+        multicursor_control = toolbar_button(window, 0x7CDC)  # retired toolbar command ID
+        if multicursor_control is not None:
+            raise AssertionError("multi-cursor toolbar button should be removed")
+        record("multi_cursor_toolbar_button_removed")
 
         fold_sample = output / "gui-smoke-fold.cpp"
         fold_original = (

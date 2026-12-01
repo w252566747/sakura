@@ -14,6 +14,8 @@ def check_ui_and_persistence_wiring() -> None:
     view = (ROOT / "sakura_core/view/CEditView.cpp").read_text(encoding="utf-8-sig")
     bracket_view = (ROOT / "sakura_core/view/CEditView_Paint_Bracket.cpp").read_text(encoding="utf-8-sig")
     colors = (ROOT / "sakura_core/view/colors/CColorStrategy.cpp").read_text(encoding="utf-8-sig")
+    color_header = (ROOT / "sakura_core/view/colors/CColorStrategy.h").read_text(encoding="utf-8-sig")
+    paint = (ROOT / "sakura_core/view/CEditView_Paint.cpp").read_text(encoding="utf-8-sig")
     layout = (ROOT / "sakura_core/doc/layout/CLayoutMgr_DoLayout.cpp").read_text(encoding="utf-8-sig")
     assert "RAINBOW_CURRENT_LEVEL_MENU" in toolbar and "現在の階層を強調" in toolbar
     assert "SetRainbowCurrentLevelHighlightEnabled(!currentLevelEnabled)" in toolbar
@@ -22,6 +24,13 @@ def check_ui_and_persistence_wiring() -> None:
     assert "IsRainbowCurrentLevelHighlightEnabled() ? L\"1\" : L\"0\"" in settings
     assert "SetCurrentRainbowBracketLevel(static_cast<int>(caretMark.level))" in bracket_view
     assert "ShouldHighlightRainbowBracketMark" in colors
+    assert "pcColor->forceBoldFont = m_hasRainbowBracketColor" in colors
+    assert "sFont.m_sFontAttr.m_bBoldFont = sFont.m_sFontAttr.m_bBoldFont || forceBoldFont" in paint
+    assert "bool forceBoldFont = false;" in color_header
+    assert "const bool matchingRainbowPair = havePair && haveCaret" in bracket_view
+    assert "COLORIDX_RAINBOW_BRACKET1 + pairMark.level" in bracket_view
+    assert "::Rectangle(gr, box.left, box.top, box.right, box.bottom)" in bracket_view
+    assert "R2_XORPEN" in bracket_view
     assert "g_bRainbowUnmatchedHighlightEnabled = false" in view
     assert "SetRainbowUnmatchedHighlightEnabled(false)" in settings
     assert "HighlightUnmatched" in settings

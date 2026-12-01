@@ -27,6 +27,8 @@ def check_hidden_line_navigation_wiring() -> None:
     assert "document->m_cLayoutMgr.LogicToLayout(logic, &layoutPosition)" in edit_window
     assert "ToggleCodeFoldRecursivelyAtLine(foldLine)" in mouse
     assert "fwKeys & MK_SHIFT" in mouse
+    assert "region.lastLine - 1" in manager_source
+    assert "region->lastLine - region->firstLine - 1" in manager_source
 
 
 def main() -> None:

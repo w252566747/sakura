@@ -415,15 +415,17 @@ bool CLayoutMgr::IsCodeFoldActive() const
 size_t CLayoutMgr::GetCodeFoldHiddenLineCount(CLogicInt logicLine) const
 {
 	const auto* region = FindCodeFoldAtLine(logicLine);
-	return region && region->lastLine > region->firstLine ? region->lastLine - region->firstLine : 0;
+	return region && region->lastLine > region->firstLine + 1
+		? region->lastLine - region->firstLine - 1 : 0;
 }
 
 void CLayoutMgr::RebuildFoldHiddenRanges()
 {
 	m_vFoldHiddenLogicalLines.clear();
 	for (const auto& region : m_vCollapsedCodeFolds) {
-		if (region.lastLine <= region.firstLine || region.lastLine > static_cast<size_t>(std::numeric_limits<Int>::max())) continue;
-		m_vFoldHiddenLogicalLines.push_back({ CLogicInt(region.firstLine + 1), CLogicInt(region.lastLine) });
+		if (region.lastLine <= region.firstLine + 1 || region.lastLine > static_cast<size_t>(std::numeric_limits<Int>::max())) continue;
+		// Keep the closing-delimiter line visible when the block is collapsed.
+		m_vFoldHiddenLogicalLines.push_back({ CLogicInt(region.firstLine + 1), CLogicInt(region.lastLine - 1) });
 	}
 	std::sort(m_vFoldHiddenLogicalLines.begin(), m_vFoldHiddenLogicalLines.end(), [](const FoldLineRange& a, const FoldLineRange& b) {
 		return a.first < b.first || (a.first == b.first && a.last < b.last);
