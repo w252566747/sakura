@@ -543,11 +543,11 @@ def main() -> int:
             )
 
         def set_filter_text(control: int, control_id: int, text: str) -> None:
-            edit = filter_dialog.child_window(handle=control)
-            edit.click_input()
-            edit.type_keys("^a")
-            if text:
-                edit.type_keys(text, with_spaces=True)
+            # Updating the modeless filter edit with keyboard injection after a
+            # completed scan can race the editor's focus restoration. WM_SETTEXT
+            # exercises the native edit control directly and still emits its
+            # normal EN_CHANGE notification to invalidate the previous result.
+            win32gui.SendMessage(control, win32con.WM_SETTEXT, 0, text)
             if win32gui.GetWindowText(control) != text:
                 raise AssertionError(f"filter control {control_id:#x} did not accept text {text!r}")
 
