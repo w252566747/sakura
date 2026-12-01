@@ -548,8 +548,14 @@ def main() -> int:
             # exercises the native edit control directly and still emits its
             # normal EN_CHANGE notification to invalidate the previous result.
             win32gui.SendMessage(control, win32con.WM_SETTEXT, 0, text)
-            if win32gui.GetWindowText(control) != text:
-                raise AssertionError(f"filter control {control_id:#x} did not accept text {text!r}")
+            actual = win32gui.GetWindowText(control)
+            if actual != text:
+                raise AssertionError(
+                    f"filter control {control_id:#x} did not accept text {text!r}; "
+                    f"actual={actual!r} (length={len(actual)}), "
+                    f"enabled={bool(win32gui.IsWindowEnabled(control))}, "
+                    f"style=0x{win32gui.GetWindowLong(control, win32con.GWL_STYLE):08x}"
+                )
 
         # Verify OR matching, exclude-term precedence, then restore the AND
         # query used by the editing and clipboard checks below.
