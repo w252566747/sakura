@@ -528,7 +528,8 @@ def main() -> int:
         logic_hwnd = win32gui.GetDlgItem(filter_hwnd, 0x7CE4)
 
         def rerun_filter_and_wait(expected_count: int) -> list[str]:
-            win32gui.SendMessage(run_button, win32con.BM_CLICK, 0, 0)
+            filter_dialog.set_focus()
+            app.window(handle=run_button).click_input()
             deadline = time.time() + 10
             texts: list[str] = []
             while time.time() < deadline:
@@ -549,11 +550,13 @@ def main() -> int:
             )
 
         def set_filter_text(control: int, control_id: int, text: str) -> None:
-            # Updating the modeless filter edit with keyboard injection after a
-            # completed scan can race the editor's focus restoration. WM_SETTEXT
-            # exercises the native edit control directly and still emits its
-            # normal EN_CHANGE notification to invalidate the previous result.
-            win32gui.SetWindowText(control, text)
+            # Use actual edit-control input so Windows sends EN_CHANGE to the
+            # modeless dialog and the product invalidates its previous result.
+            edit = app.window(handle=control)
+            edit.click_input()
+            edit.type_keys("^a")
+            if text:
+                edit.type_keys(text, with_spaces=True)
             actual = win32gui.GetWindowText(control)
             if actual != text:
                 raise AssertionError(
