@@ -5040,7 +5040,20 @@ void CEditWnd::OnCommand( WORD wNotifyCode, WORD wID , HWND hwndCtl )
 	}
 	if (m_bRealtimeFilterMode && wID == F_COPY &&
 		(wNotifyCode == 0 || wNotifyCode == 1 || wNotifyCode == CMD_FROM_MOUSE)) {
-		GetActiveView().GetCommander().HandleCommand(F_COPY, true, 0, 0, 0, 0);
+		CEditView& view = GetActiveView();
+		if (view.GetSelectionInfo().IsTextSelected()) {
+			view.GetCommander().HandleCommand(F_COPY, true, 0, 0, 0, 0);
+		} else {
+			std::wstring filteredText;
+			for (const std::size_t lineIndex : m_vRealtimeFilterMatches) {
+				if (lineIndex >= m_vRealtimeFilterLineIndex.size()) continue;
+				const CDocLine* line = m_vRealtimeFilterLineIndex[lineIndex];
+				if (!line) continue;
+				if (!filteredText.empty()) filteredText.append(L"\\r\\n");
+				filteredText.append(line->GetPtr(), static_cast<std::size_t>(line->GetLengthWithoutEOL()));
+			}
+			if (!filteredText.empty()) view.MySetClipboardData(filteredText.data(), filteredText.size(), false);
+		}
 		return;
 	}
 	if (m_bRealtimeFilterMode && (wNotifyCode == 0 || wNotifyCode == CMD_FROM_MOUSE)) {
