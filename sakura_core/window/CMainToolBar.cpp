@@ -1232,6 +1232,7 @@ void CMainToolBar::ShowMultiCursorMenu()
 	::AppendMenuW(menu, MF_STRING, F_MULTICURSOR_ADD_UP, L"上にカーソルを追加");
 	::AppendMenuW(menu, MF_STRING, F_MULTICURSOR_ADD_DOWN, L"下にカーソルを追加");
 	::AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
+	::AppendMenuW(menu, MF_STRING, F_MULTICURSOR_REMOVE_LAST, L"最後に追加したカーソルを解除");
 	::AppendMenuW(menu, MF_STRING, F_MULTICURSOR_CLEAR, L"追加カーソルをすべて解除");
 	RECT button{};
 	POINT point{};

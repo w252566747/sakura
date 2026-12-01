@@ -19,7 +19,19 @@ def check_toolbar_wiring() -> None:
         assert f"enhancementtoolbar::Group::{group}" in toolbar
     assert "buttons[3].idCommand = CODEFOLD_BUTTON" in toolbar
     assert "buttons[4].idCommand = MULTICURSOR_BUTTON" in toolbar
-    assert "F_MULTICURSOR_SELECT_NEXT" in toolbar and "F_MULTICURSOR_ADD_DOWN" in toolbar
+    for command in (
+        "F_MULTICURSOR_SELECT_NEXT", "F_MULTICURSOR_SELECT_ALL",
+        "F_MULTICURSOR_ADD_UP", "F_MULTICURSOR_ADD_DOWN",
+        "F_MULTICURSOR_REMOVE_LAST", "F_MULTICURSOR_CLEAR",
+    ):
+        assert command in toolbar
+    commander = (ROOT / "sakura_core/cmd/CViewCommander.cpp").read_text(encoding="utf-8-sig")
+    for command in (
+        "F_MULTICURSOR_SELECT_NEXT", "F_MULTICURSOR_SELECT_ALL",
+        "F_MULTICURSOR_ADD_UP", "F_MULTICURSOR_ADD_DOWN",
+        "F_MULTICURSOR_REMOVE_LAST", "F_MULTICURSOR_CLEAR",
+    ):
+        assert f"case {command}:" in commander
     assert "CODEFOLD_BUTTON = F_CODEFOLD_TOGGLE" in toolbar
     assert 'L"EnhancementToolbar", L"VisibilityMask"' in settings_io
     assert "enhancementtoolbar::SetVisibilityMask" in settings_io
@@ -42,6 +54,9 @@ def check_runtime_feature_wiring() -> None:
     assert "enhancementtoolbar::IsEnabled(enhancementtoolbar::Group::CSVTable)" in edit_window
     assert "ResetCodeFolds();" in edit_window
     assert "Group::CodeFolding" in layout
+    fold_support = layout.split("bool CLayoutMgr::IsCodeFoldSupported() const", 1)[1].split("\nbool CLayoutMgr::EnsureCodeFoldRegions()", 1)[0]
+    assert "m_pTypeConfig != nullptr" in fold_support and "m_pcDocLineMgr != nullptr" in fold_support
+    assert "m_szTypeName" not in fold_support and "m_szTypeExts" not in fold_support
     assert "Group::RainbowBracket" in rainbow_layout and "Group::MarkerNavigation" in view_scroll
     assert "Group::MultiCursor" in commander and "ClearExtraCursors" in edit_window
     assert "IsRealtimePreferenceEnabled" in syntax_service and "SetFeatureEnabled" in syntax_service
