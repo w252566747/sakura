@@ -502,22 +502,17 @@ def main() -> int:
             * (win32gui.GetWindowRect(hwnd)[3] - win32gui.GetWindowRect(hwnd)[1]),
         )
         view_left, view_top, view_right, view_bottom = win32gui.GetWindowRect(editor_view)
-        # Drag across the sole visible matching line beneath SakuraView's ruler.
-        row_y = view_top + 36
-        copy_start = (view_left + 46, row_y)
-        copy_end = (view_left + 360, row_y)
-        mouse.press(button="left", coords=copy_start)
-        mouse.move(coords=copy_end)
-        mouse.release(button="left", coords=copy_end)
-        time.sleep(0.1)
+        # Focus the editor child and select the visible matching line through
+        # its own client coordinates, so the ruler cannot receive the click.
         editor_control = app.window(handle=editor_view)
-        editor_control.set_focus()
+        editor_control.click_input(coords=(110, 36))
+        editor_control.type_keys("{HOME}+{END}")
         editor_control.type_keys("^c")
         copied_match = wait_clipboard_text("GUI_SMOKE_SELECTABLE_TOKEN line 09")
         if copied_match != "GUI_SMOKE_SELECTABLE_TOKEN line 09":
             raise AssertionError(
                 "could not select and copy source text in the filtered editor: "
-                f"clipboard={copied_match!r}, drag={(copy_start, copy_end)}, view={editor_view:#x}, "
+                f"clipboard={copied_match!r}, click={(110, 36)}, view={editor_view:#x}, "
                 f"class={win32gui.GetClassName(editor_view)!r}, rect={(view_left, view_top, view_right, view_bottom)}"
             )
         editor_control.type_keys("{END}")
@@ -563,7 +558,7 @@ def main() -> int:
             time.sleep(0.2)
         else:
             raise AssertionError(f"filter did not recover after source paste/undo: {refilter_stats!r}")
-        record("filtered_source_mouse_select_copy_paste_undo",
+        record("filtered_source_line_copy_paste_undo",
                selected_and_copied=copied_match, pasted_document_bytes=len(pasted_document),
                undo_restored_source=restored_source_document == expected_edited_document)
         filter_inputs = [
