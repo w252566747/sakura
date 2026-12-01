@@ -505,14 +505,18 @@ def main() -> int:
         # Focus the editor child and select the visible matching line through
         # its own client coordinates, so the ruler cannot receive the click.
         editor_control = app.window(handle=editor_view)
-        editor_control.click_input(coords=(110, 36))
-        editor_control.type_keys("{HOME}+{END}")
-        editor_control.type_keys("^c")
+        copy_screen_point = (view_left + 110, view_top + 36)
+        copy_client_point = win32gui.ScreenToClient(window.handle, copy_screen_point)
+        window.click_input(coords=copy_client_point)
+        window.set_focus()
+        window.type_keys("{HOME}+{END}")
+        window.type_keys("^c")
         copied_match = wait_clipboard_text("GUI_SMOKE_SELECTABLE_TOKEN line 09")
         if copied_match != "GUI_SMOKE_SELECTABLE_TOKEN line 09":
             raise AssertionError(
                 "could not select and copy source text in the filtered editor: "
-                f"clipboard={copied_match!r}, click={(110, 36)}, view={editor_view:#x}, "
+                f"clipboard={copied_match!r}, screen={copy_screen_point}, client={copy_client_point}, "
+                f"focus={win32gui.GetFocus():#x}, view={editor_view:#x}, "
                 f"class={win32gui.GetClassName(editor_view)!r}, rect={(view_left, view_top, view_right, view_bottom)}"
             )
         editor_control.type_keys("{END}")
