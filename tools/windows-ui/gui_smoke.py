@@ -567,7 +567,7 @@ def main() -> int:
             win32gui.SendMessage(control, win32con.EM_SETSEL, 0, -1)
             if text:
                 edit.type_keys(text, with_spaces=True)
-            actual = win32gui.GetWindowText(control)
+            actual = edit.window_text()
             if actual != text:
                 raise AssertionError(
                     f"filter control {control_id:#x} did not accept text {text!r}; "
