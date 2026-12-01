@@ -79,6 +79,7 @@ require(source, "if (focus == m_hwndRealtimeFilterInclude || focus == m_hwndReal
 require(matcher, "std::vector<std::wstring> ParseTerms(std::wstring_view delimitedTerms)", "shared multi-term parser")
 require(source, "textfilter::ParseTerms(value)", "use the tested parser for UI conditions")
 require(source, "m_bRealtimeFilterScanActive = false;", "clear scan-active state on error paths")
+require(source, "::SetFocus(m_hwndRealtimeFilterInclude);", "restore condition editing after a completed search")
 
 # A stale Ctrl-down state must be reconciled when Sakura receives activation.
 activate_app = source.split("case WM_ACTIVATEAPP:", 1)[1].split("case WM_ENABLE:", 1)[0]

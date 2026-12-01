@@ -832,6 +832,12 @@ void CEditWnd::AcceptRealtimeFilterResult()
 	} else {
 		if (m_hwndRealtimeFilterCancel) ::ShowWindow(m_hwndRealtimeFilterCancel, SW_HIDE);
 		if (m_hwndRealtimeFilterRun) ::ShowWindow(m_hwndRealtimeFilterRun, SW_SHOW);
+		// Restore focus after hiding the focused Cancel button so the criteria
+		// remain editable and can be run again immediately.
+		if (m_hwndRealtimeFilterBar && ::IsWindowVisible(m_hwndRealtimeFilterBar) &&
+			m_hwndRealtimeFilterInclude && ::IsWindowEnabled(m_hwndRealtimeFilterInclude)) {
+			::SetFocus(m_hwndRealtimeFilterInclude);
+		}
 	}
 	try {
 		const std::size_t contextRows = GetRealtimeFilterContextRows(m_hwndRealtimeFilterContext);
