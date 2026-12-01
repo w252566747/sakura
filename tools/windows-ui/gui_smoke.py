@@ -520,9 +520,7 @@ def main() -> int:
         logic_hwnd = win32gui.GetDlgItem(filter_hwnd, 0x7CE4)
 
         def rerun_filter_and_wait(expected_count: int) -> list[str]:
-            current_run = win32gui.GetWindowRect(run_button)
-            mouse.click(button="left", coords=((current_run[0] + current_run[2]) // 2,
-                                                 (current_run[1] + current_run[3]) // 2))
+            win32gui.SendMessage(run_button, win32con.BM_CLICK, 0, 0)
             deadline = time.time() + 10
             texts: list[str] = []
             while time.time() < deadline:
