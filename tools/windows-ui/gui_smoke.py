@@ -561,11 +561,12 @@ def main() -> int:
             )
 
         def set_filter_text(control: int, control_id: int, text: str) -> None:
-            # The modeless edit can lose keyboard focus after a scan. Replace
-            # its selection through the native EDIT control message so it
-            # emits its own EN_CHANGE notification without relying on focus.
-            win32gui.SendMessage(control, win32con.EM_SETSEL, 0, -1)
-            win32gui.SendMessage(control, win32con.EM_REPLACESEL, 1, text)
+            # Exercise the same focused edit path a user uses after a search.
+            edit = app.window(handle=control)
+            edit.click_input()
+            edit.type_keys("^a")
+            if text:
+                edit.type_keys(text, with_spaces=True)
             actual = win32gui.GetWindowText(control)
             if actual != text:
                 raise AssertionError(
