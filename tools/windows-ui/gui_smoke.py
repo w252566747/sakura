@@ -723,7 +723,12 @@ def main() -> int:
         copy_entire_document(window.handle, editor_control)
         copied_source_text = wait_clipboard_text(pasted_source_text)
         if copied_source_text != pasted_source_text:
-            raise AssertionError("paste into the filtered source did not preserve the full edited document")
+            raise AssertionError(
+                "paste into the filtered source did not preserve the full edited document: "
+                f"expected length={len(pasted_source_text)}, actual length={len(copied_source_text)}, "
+                f"actual suffix={copied_source_text[-100:]!r}, "
+                f"expected suffix={pasted_source_text[-100:]!r}"
+            )
         filter_saved = pasted_source_text.encode("ascii")
         # Select and copy one row again for the separate-document paste check.
         editor_control.type_keys("^{HOME}")
