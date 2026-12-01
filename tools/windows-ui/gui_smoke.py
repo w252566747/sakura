@@ -557,8 +557,8 @@ def main() -> int:
                 time.sleep(0.1)
             raise AssertionError(
                 f"filter search did not finish with {expected_count} matches: {texts!r}; "
-                f"include={win32gui.GetWindowText(filter_edit_hwnd)!r}; "
-                f"exclude={win32gui.GetWindowText(exclude_edit_hwnd)!r}; "
+                f"include={app.window(handle=filter_edit_hwnd).window_text()!r}; "
+                f"exclude={app.window(handle=exclude_edit_hwnd).window_text()!r}; "
                 f"logic={win32gui.SendMessage(logic_hwnd, win32con.CB_GETCURSEL, 0, 0)}; "
                 f"run_visible={win32gui.IsWindowVisible(run_button)}; "
                 f"run_enabled={win32gui.IsWindowEnabled(run_button)}; "
@@ -636,7 +636,7 @@ def main() -> int:
             time.sleep(0.05)
         if not win32gui.IsWindowVisible(filter_hwnd):
             raise AssertionError("toolbar click did not reopen the filter criteria dialog")
-        if (win32gui.GetWindowText(filter_edit_hwnd) != "GUI_SMOKE_SELECTABLE_TOKEN,line"
+        if (app.window(handle=filter_edit_hwnd).window_text() != "GUI_SMOKE_SELECTABLE_TOKEN,line"
                 or not any("一致 1 行" in text and "表示 1 行" in text
                            for text in visible_child_texts(filter_dialog, "Static"))):
             raise AssertionError("reopening the filter dialog changed its criteria or active result")
