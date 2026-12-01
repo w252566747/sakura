@@ -414,9 +414,11 @@ def main() -> int:
         panel_background = filter_image.getpixel(panel_background_point)[:3]
         record("filter_dialog_background", rgb=panel_background)
         layout_rows = {
-            "include": [0x7CE0, 0x7CE2, 0x7CE4],
-            "exclude": [0x7CE1, 0x7CE3, 0x7CEE, 0x7CE7],
-            "options": [0x7CE5, 0x7CE6, 0x7CEF],
+            "include": [0x7CE0, 0x7CE2],
+            "exclude": [0x7CE1, 0x7CE3],
+            "logic_context": [0x7CE9, 0x7CE4, 0x7CEE, 0x7CE7],
+            "options": [0x7CE5, 0x7CE6],
+            "autoscroll": [0x7CEF],
             "status": [0x7CE8],
             "actions": [0x7CF1, 0x7CEC, 0x7CF2, 0x7CED],
         }
@@ -437,7 +439,7 @@ def main() -> int:
             layout_evidence[row_name] = [list(rect) for rect in rects]
         record("realtime_filter_dialog_layout", client=list(filter_client), background_rgb=list(panel_background), rows=layout_evidence)
         action_rects = layout_evidence["actions"]
-        for row_name in ("include", "exclude"):
+        for row_name in ("include", "exclude", "logic_context", "options"):
             rects = layout_evidence[row_name]
             if not all(rects[index][2] <= rects[index + 1][0] for index in range(len(rects) - 1)):
                 raise AssertionError(f"filter {row_name} controls overlap: {rects!r}")
