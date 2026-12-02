@@ -312,7 +312,7 @@ def main() -> int:
         item_capture = screen_capture.crop(item_box)
         item_capture.save(output / "01-rainbow-selected-button.png")
         center_pixel = item_capture.getpixel((4, item_capture.height // 2))
-        corner_pixel = item_capture.getpixel((2, 2))
+        corner_pixel = item_capture.getpixel((0, 0))
         if min(center_pixel) < 248:
             raise AssertionError(f"selected rainbow button has no white interior: {center_pixel!r}")
         if max(corner_pixel) > min(center_pixel) - 5:
