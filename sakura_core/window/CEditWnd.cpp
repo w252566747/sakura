@@ -2759,6 +2759,8 @@ void CEditWnd::UpdateCaption()
 	//キャプション更新
 	CSakuraEnvironment::ExpandParameter( pszWindowCaptionFormat, pszCap, int(std::size(pszCap)) );
 	::SetWindowText( GetHwnd(), pszCap );
+	EnsureTitleBarCopyMenu(GetHwnd(),
+		GetDocument() && GetDocument()->m_cDocFile.GetFilePathClass().IsValidPath());
 
 	//タブウインドウのファイル名を通知
 	CSakuraEnvironment::ExpandParameter( pszTabCaptionFormat, pszCap, int(std::size(pszCap)) );
@@ -3092,6 +3094,8 @@ HWND CEditWnd::Create(
 	HWND hWnd = _CreateMainWindow(nGroup, sTabGroupInfo);
 	if(!hWnd)return nullptr;
 	m_hWnd = hWnd;
+	EnsureTitleBarCopyMenu(hWnd,
+		pcEditDoc && pcEditDoc->m_cDocFile.GetFilePathClass().IsValidPath());
 
 	DarkMode::setDarkTitleBarEx(hWnd, true);
 
