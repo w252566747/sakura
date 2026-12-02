@@ -15,6 +15,9 @@ def check_hidden_line_navigation_wiring() -> None:
     search = (ROOT / "sakura_core/cmd/CViewCommander_Search.cpp").read_text(encoding="utf-8-sig")
     edit_window = (ROOT / "sakura_core/window/CEditWnd.cpp").read_text(encoding="utf-8-sig")
     mouse = (ROOT / "sakura_core/view/CEditView_Mouse.cpp").read_text(encoding="utf-8-sig")
+    text_area = (ROOT / "sakura_core/view/CTextArea.h").read_text(encoding="utf-8-sig")
+    text_area_source = (ROOT / "sakura_core/view/CTextArea.cpp").read_text(encoding="utf-8-sig")
+    text_drawer = (ROOT / "sakura_core/view/CTextDrawer.cpp").read_text(encoding="utf-8-sig")
     assert "bool expandHiddenLine = true" in manager_header
     begin = manager_source.index("void CLayoutMgr::LogicToLayout(")
     end = manager_source.index("void CLayoutMgr::LayoutToLogic(", begin)
@@ -27,6 +30,12 @@ def check_hidden_line_navigation_wiring() -> None:
     assert "document->m_cLayoutMgr.LogicToLayout(logic, &layoutPosition)" in edit_window
     assert "ToggleCodeFoldRecursivelyAtLine(foldLine)" in mouse
     assert "fwKeys & MK_SHIFT" in mouse
+    assert "CODE_FOLD_GUTTER_COLUMNS = 2" in text_area
+    assert "bFoldGutter ? CODE_FOLD_GUTTER_COLUMNS : 0" in text_area_source
+    assert mouse.count("CTextArea::CODE_FOLD_GUTTER_COLUMNS * GetTextMetrics().GetHankakuDx()") == 3
+    assert "gutterWidth = CTextArea::CODE_FOLD_GUTTER_COLUMNS * nCharWidth" in text_drawer
+    assert "region.lastLine - 1" in manager_source
+    assert "region->lastLine - region->firstLine - 1" in manager_source
 
 
 def main() -> None:

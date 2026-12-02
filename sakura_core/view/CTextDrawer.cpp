@@ -531,7 +531,8 @@ void CTextDrawer::DispLineNumber(
 			&& foldMgr.FindCodeFoldAtLine(foldLayout->GetLogicLineNo())) {
 			const int boxWidth = std::max(5, std::min(9, nCharWidth - 2));
 			const int boxHeight = std::max(5, std::min(9, nLineHeight - 2));
-			const int left = pView->GetTextArea().GetLeftYohaku() + (nCharWidth - boxWidth) / 2;
+			const int gutterWidth = CTextArea::CODE_FOLD_GUTTER_COLUMNS * nCharWidth;
+			const int left = pView->GetTextArea().GetLeftYohaku() + (gutterWidth - boxWidth) / 2;
 			const int top = y + (nLineHeight - boxHeight) / 2;
 			POINT chevron[3];
 			const bool collapsed = foldMgr.IsCodeFoldCollapsedAtLine(foldLayout->GetLogicLineNo());

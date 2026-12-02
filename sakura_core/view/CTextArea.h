@@ -18,6 +18,8 @@ class CMySize;
 
 class CTextArea{
 public:
+	static constexpr int CODE_FOLD_GUTTER_COLUMNS = 2;
+
 	CTextArea(CEditView* pEditView);
 	virtual ~CTextArea();
 	void CopyTextAreaStatus(CTextArea* pDst) const;

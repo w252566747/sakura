@@ -39,7 +39,7 @@ void CEditView::SetBracketPairPos( bool flag )
 	const bool rainbowGuideEnabled = rainbowEnabled && rainbowOptions.m_bUnderLine;
 	const bool rainbowCurrentLevelEnabled = rainbowEnabled && IsRainbowCurrentLevelHighlightEnabled();
 	if (flag) SetCurrentRainbowBracketLevel(-1);
-	if( !nativePairEnabled && !rainbowPairEnabled && !rainbowGuideEnabled && !rainbowCurrentLevelEnabled ){
+	if( !nativePairEnabled && !rainbowEnabled && !rainbowCurrentLevelEnabled ){
 		if( flag ){
 			m_ptBracketPairPos_PHY.Set(CLogicInt(-1), CLogicInt(-1));
 			m_ptBracketCaretPos_PHY.Set(CLogicInt(-1), CLogicInt(-1));
@@ -79,10 +79,11 @@ void CEditView::SetBracketPairPos( bool flag )
 				// カーソルの前方文字位置
 				m_ptBracketCaretPos_PHY.x = GetCaret().GetCaretLogicPos().x - 1;
 			}
-			if( rainbowCurrentLevelEnabled || (!nativePairEnabled && (rainbowPairEnabled || rainbowGuideEnabled)) ){
+			if( rainbowEnabled ){
 				auto getRainbowBracket = [&](const CLogicPoint& pt, SRainbowBracketMark* mark, wchar_t* bracket) {
+					if (m_pcEditDoc->m_cLayoutMgr.IsDisplayHiddenLine(pt.y)) return false;
 					CLayoutPoint layoutPos;
-					m_pcEditDoc->m_cLayoutMgr.LogicToLayout( pt, &layoutPos );
+					m_pcEditDoc->m_cLayoutMgr.LogicToLayout( pt, &layoutPos, CLayoutInt(0), false );
 					const CLayout* layout = nullptr;
 					CLogicInt lineLength;
 					const wchar_t* line = m_pcEditDoc->m_cLayoutMgr.GetLineStr( layoutPos.GetY2(), &lineLength, &layout );
@@ -103,13 +104,15 @@ void CEditView::SetBracketPairPos( bool flag )
 				wchar_t caretBracket = 0;
 				const bool havePair = getRainbowBracket( m_ptBracketPairPos_PHY, &pairMark, &pairBracket );
 				const bool haveCaret = getRainbowBracket( m_ptBracketCaretPos_PHY, &caretMark, &caretBracket );
-				if( !havePair || !haveCaret ||
-					!IsMatchingRainbowBracketPair(pairMark, pairBracket, caretMark, caretBracket) ){
+				const bool matchingRainbowPair = havePair && haveCaret &&
+					IsMatchingRainbowBracketPair(pairMark, pairBracket, caretMark, caretBracket);
+				if( !matchingRainbowPair && !nativePairEnabled ){
 					m_ptBracketPairPos_PHY.Set(CLogicInt(-1), CLogicInt(-1));
 					m_ptBracketCaretPos_PHY.Set(CLogicInt(-1), CLogicInt(-1));
 					return;
 				}
-				if (rainbowCurrentLevelEnabled) SetCurrentRainbowBracketLevel(static_cast<int>(caretMark.level));
+				if (matchingRainbowPair && rainbowCurrentLevelEnabled)
+					SetCurrentRainbowBracketLevel(static_cast<int>(caretMark.level));
 			}
 			return;
 		}
@@ -141,7 +144,7 @@ void CEditView::DrawBracketPair( bool bDraw )
 	const bool rainbowPairEnabled = rainbowEnabled && rainbowOptions.m_bBoldFont;
 	const bool rainbowGuideEnabled = rainbowEnabled && rainbowOptions.m_bUnderLine;
 	const bool highlightPair = nativePairEnabled || rainbowPairEnabled;
-	if( !highlightPair && !rainbowGuideEnabled ){
+	if( !highlightPair && !rainbowEnabled ){
 		return;
 	}
 
@@ -175,9 +178,11 @@ void CEditView::DrawBracketPair( bool bDraw )
 		CLayoutPoint	ptColLine;
 
 		if( i == 0 ){
-			m_pcEditDoc->m_cLayoutMgr.LogicToLayout( m_ptBracketPairPos_PHY,  &ptColLine );
+			if (m_pcEditDoc->m_cLayoutMgr.IsDisplayHiddenLine(m_ptBracketPairPos_PHY.y)) continue;
+			m_pcEditDoc->m_cLayoutMgr.LogicToLayout( m_ptBracketPairPos_PHY, &ptColLine, CLayoutInt(0), false );
 		}else{
-			m_pcEditDoc->m_cLayoutMgr.LogicToLayout( m_ptBracketCaretPos_PHY, &ptColLine );
+			if (m_pcEditDoc->m_cLayoutMgr.IsDisplayHiddenLine(m_ptBracketCaretPos_PHY.y)) continue;
+			m_pcEditDoc->m_cLayoutMgr.LogicToLayout( m_ptBracketCaretPos_PHY, &ptColLine, CLayoutInt(0), false );
 		}
 
 		if ( ( ptColLine.x >= GetTextArea().GetViewLeftCol() ) && ( ptColLine.x <= GetTextArea().GetRightCol() )
@@ -261,7 +266,7 @@ void CEditView::DrawBracketPair( bool bDraw )
 					}
 
 					SetCurrentColor( gr, nColorIndex, nColorIndex, nColorIndexBg, false, 0,
-						hasRainbowBracketForeColor, rainbowBracketForeColor );
+						hasRainbowBracketForeColor, rainbowBracketForeColor, hasRainbowBracketForeColor );
 					bool bTrans = false;
 					// DEBUG_TRACE( L"DrawBracket %d %d " , ptColLine.y, ptColLine.x );
 					if( IsBkBitmap() &&
@@ -297,10 +302,11 @@ void CEditView::DrawBracketPair( bool bDraw )
 
 	// Draw a reversible dotted guide between the matching code brackets. The cached
 	// rainbow marks ensure strings and comments cannot become either endpoint.
-	if( rainbowGuideEnabled ){
+	if( rainbowEnabled ){
 		auto getBracketInfo = [&](const CLogicPoint& logicPos, CLayoutPoint* layoutPos,
 			SRainbowBracketMark* mark, wchar_t* bracket) {
-			m_pcEditDoc->m_cLayoutMgr.LogicToLayout( logicPos, layoutPos );
+			if (m_pcEditDoc->m_cLayoutMgr.IsDisplayHiddenLine(logicPos.y)) return false;
+			m_pcEditDoc->m_cLayoutMgr.LogicToLayout( logicPos, layoutPos, CLayoutInt(0), false );
 			const CLayout* layout = nullptr;
 			CLogicInt lineLength;
 			const wchar_t* line = m_pcEditDoc->m_cLayoutMgr.GetLineStr( layoutPos->GetY2(), &lineLength, &layout );
@@ -321,6 +327,48 @@ void CEditView::DrawBracketPair( bool bDraw )
 		if( getBracketInfo( m_ptBracketCaretPos_PHY, &caretLayout, &caretMark, &caretBracket ) &&
 			getBracketInfo( m_ptBracketPairPos_PHY, &pairLayout, &pairMark, &pairBracket ) &&
 			IsMatchingRainbowBracketPair(caretMark, caretBracket, pairMark, pairBracket) ){
+			if( pairLayout.GetX2() >= GetTextArea().GetViewLeftCol() &&
+				pairLayout.GetX2() <= GetTextArea().GetRightCol() &&
+				pairLayout.GetY2() >= GetTextArea().GetViewTopLine() &&
+				pairLayout.GetY2() <= GetTextArea().GetBottomLine() ){
+				const CLayout* pairLineLayout = nullptr;
+				CLogicInt pairLineLength;
+				const wchar_t* pairLine = m_pcEditDoc->m_cLayoutMgr.GetLineStr(
+					pairLayout.GetY2(), &pairLineLength, &pairLineLayout);
+				if( pairLine && pairLineLayout ){
+					const CLogicInt pairCharacterIndex = LineColumnToIndex(pairLineLayout, pairLayout.GetX2());
+					if( pairCharacterIndex >= 0 && pairCharacterIndex < pairLineLength ){
+						const CLayoutXInt pairCharacterWidth = m_pcEditDoc->m_cLayoutMgr.GetLayoutXOfChar(
+							pairLine, pairLineLength, pairCharacterIndex);
+						const int width = GetTextMetrics().GetCharPxWidth(pairCharacterWidth);
+						const int height = GetTextMetrics().GetHankakuDy();
+						if( width > 0 && height > 2 ){
+							const int left = GetTextArea().GetDocumentLeftClientPointX() +
+								GetTextMetrics().GetCharPxWidth(pairLayout.GetX2()) - 1;
+							const int top = GetTextArea().GetAreaTop() +
+								(Int)(pairLayout.GetY2() - GetTextArea().GetViewTopLine()) * height + 1;
+							const RECT box{ left, top, left + width + 2, top + height - 2 };
+							const int saved = ::SaveDC(gr);
+							if( saved ){
+								::IntersectClipRect(gr, GetTextArea().GetAreaLeft(), GetTextArea().GetAreaTop(),
+									GetTextArea().GetAreaRight(), GetTextArea().GetAreaBottom());
+								HPEN pen = ::CreatePen(PS_SOLID, DpiScaleX(2), RGB(0, 0, 0));
+								if( pen ){
+									HGDIOBJ oldPen = ::SelectObject(gr, pen);
+									HGDIOBJ oldBrush = ::SelectObject(gr, ::GetStockObject(NULL_BRUSH));
+									const int oldRop = ::SetROP2(gr, R2_NOTXORPEN);
+									::Rectangle(gr, box.left, box.top, box.right, box.bottom);
+									::SetROP2(gr, oldRop);
+									::SelectObject(gr, oldBrush);
+									::SelectObject(gr, oldPen);
+									::DeleteObject(pen);
+								}
+								::RestoreDC(gr, saved);
+							}
+						}
+					}
+				}
+			}
 			const bool caretOpens = caretBracket == L'(' || caretBracket == L'[' || caretBracket == L'{';
 			const bool pairOpens = pairBracket == L'(' || pairBracket == L'[' || pairBracket == L'{';
 			if( caretOpens != pairOpens ){
@@ -335,7 +383,7 @@ void CEditView::DrawBracketPair( bool bDraw )
 					const int bottom = (std::min)(GetTextArea().GetAreaBottom(), closeY);
 					const int x = GetTextArea().GetDocumentLeftClientPointX() +
 						GetTextMetrics().GetCharPxWidth(openLayout.GetX2()) + GetTextMetrics().GetHankakuDx() / 2;
-					if( top < bottom ){
+					if( rainbowGuideEnabled && top < bottom ){
 						const COLORREF guideColor = m_pTypeData->m_ColorInfoArr[
 							COLORIDX_RAINBOW_BRACKET1 + caretMark.level % CBracketNestingState::COLOR_COUNT
 						].m_sColorAttr.m_cTEXT;
@@ -552,8 +600,9 @@ bool CEditView::SearchBracketForward(
 			}// 03/01/08 ai End
 
 			if( level == 0 ){	//	見つかった！
+				if (m_pcEditDoc->m_cLayoutMgr.IsDisplayHiddenLine(ptPos.y)) return false;
 				ptPos.x = cPos - cline;
-				m_pcEditDoc->m_cLayoutMgr.LogicToLayout( ptPos, pptLayoutNew );
+				m_pcEditDoc->m_cLayoutMgr.LogicToLayout( ptPos, pptLayoutNew, CLayoutInt(0), false );
 				return true;
 				//	Happy Ending
 			}
@@ -643,8 +692,9 @@ bool CEditView::SearchBracketBackward(
 			}// 03/01/08 ai End
 
 			if( level == 0 ){	//	見つかった！
+				if (m_pcEditDoc->m_cLayoutMgr.IsDisplayHiddenLine(ptPos.y)) return false;
 				ptPos.x = pPos - cline;
-				m_pcEditDoc->m_cLayoutMgr.LogicToLayout( ptPos, pptLayoutNew );
+				m_pcEditDoc->m_cLayoutMgr.LogicToLayout( ptPos, pptLayoutNew, CLayoutInt(0), false );
 				return true;
 				//	Happy Ending
 			}

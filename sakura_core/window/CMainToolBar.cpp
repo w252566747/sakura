@@ -62,7 +62,6 @@ constexpr UINT TOOLBAR_MENU_CURL_SYNTAX = 0x7CF1;
 constexpr UINT TOOLBAR_MENU_RAINBOW = 0x7CF2;
 constexpr UINT TOOLBAR_MENU_MARKER = 0x7CF3;
 constexpr UINT TOOLBAR_MENU_FILTER = 0x7CF4;
-constexpr UINT MULTICURSOR_BUTTON = 0x7CDC;
 constexpr UINT CSV_MENU_AUTO = 1;
 constexpr UINT CSV_MENU_COMMA = 2;
 constexpr UINT CSV_MENU_TAB = 3;
@@ -122,6 +121,87 @@ HBITMAP CreateMarkerSwatchBitmap(COLORREF color, int width, int height)
 		}
 	}
 	return bitmap;
+}
+
+bool IsCustomDrawEnhancementButton(UINT command)
+{
+	return command == CURL_SYNTAX_BUTTON || command == RAINBOW_BRACKET_BUTTON ||
+		command == CODEFOLD_BUTTON || command == REALTIME_FILTER_BUTTON ||
+		(command >= WORDMARKER_BUTTON_BASE && command <= WORDMARKER_OVERFLOW_BUTTON);
+}
+
+void DrawCustomEnhancementButton(HWND toolbar, NMTBCUSTOMDRAW* customDraw)
+{
+	const UINT command = static_cast<UINT>(customDraw->nmcd.dwItemSpec);
+	const int index = static_cast<int>(::SendMessage(toolbar, TB_COMMANDTOINDEX, command, 0));
+	if (index < 0) return;
+
+	TBBUTTON button{};
+	if (!::SendMessage(toolbar, TB_GETBUTTON, index, reinterpret_cast<LPARAM>(&button))) return;
+
+	const RECT rect = customDraw->nmcd.rc;
+	const bool enabled = (::SendMessage(toolbar, TB_ISBUTTONENABLED, command, 0) & 0x01) != 0;
+	const bool checked = (::SendMessage(toolbar, TB_ISBUTTONCHECKED, command, 0) & 0x01) != 0;
+	const bool pressed = (customDraw->nmcd.uItemState & CDIS_SELECTED) != 0;
+	const bool hot = (customDraw->nmcd.uItemState & CDIS_HOT) != 0;
+	if (checked || hot || pressed) {
+		COLORREF background = checked ? RGB(255, 255, 255) : GetSysColor(COLOR_BTNFACE);
+		if (pressed) background = GetSysColor(COLOR_3DFACE);
+		HBRUSH brush = ::CreateSolidBrush(background);
+		if (brush) {
+			const int saved = ::SaveDC(customDraw->nmcd.hdc);
+			if (saved) {
+				HGDIOBJ oldBrush = ::SelectObject(customDraw->nmcd.hdc, brush);
+				HGDIOBJ oldPen = ::SelectObject(customDraw->nmcd.hdc, ::GetStockObject(NULL_PEN));
+				::RoundRect(customDraw->nmcd.hdc, rect.left + 1, rect.top + 1,
+					rect.right - 1, rect.bottom - 1, DpiScaleX(8), DpiScaleY(8));
+				::SelectObject(customDraw->nmcd.hdc, oldPen);
+				::SelectObject(customDraw->nmcd.hdc, oldBrush);
+				::RestoreDC(customDraw->nmcd.hdc, saved);
+			}
+			::DeleteObject(brush);
+		}
+	}
+
+	std::wstring label;
+	const LRESULT labelLength = ::SendMessageW(toolbar, TB_GETBUTTONTEXTW, command, 0);
+	if (labelLength > 0 && labelLength < 256) {
+		label.resize(static_cast<size_t>(labelLength) + 1);
+		const LRESULT copied = ::SendMessageW(toolbar, TB_GETBUTTONTEXTW, command,
+			reinterpret_cast<LPARAM>(label.data()));
+		label.resize(copied > 0 ? static_cast<size_t>(copied) : 0);
+	}
+
+	RECT textRect = rect;
+	const HIMAGELIST imageList = reinterpret_cast<HIMAGELIST>(
+		::SendMessage(toolbar, TB_GETIMAGELIST, 0, 0));
+	int imageWidth = 0;
+	int imageHeight = 0;
+	if (button.iBitmap >= 0 && imageList && ::ImageList_GetIconSize(imageList, &imageWidth, &imageHeight)) {
+		const int imageX = rect.left + DpiScaleX(5);
+		const int imageY = rect.top + ((rect.bottom - rect.top) - imageHeight) / 2;
+		const UINT drawStyle = enabled ? ILD_TRANSPARENT : ILD_BLEND50;
+		::ImageList_Draw(imageList, button.iBitmap, customDraw->nmcd.hdc, imageX, imageY, drawStyle);
+		textRect.left = imageX + imageWidth + DpiScaleX(4);
+		textRect.right -= DpiScaleX(4);
+	} else {
+		textRect.left += DpiScaleX(4);
+		textRect.right -= DpiScaleX(4);
+	}
+
+	if (!label.empty()) {
+		const HFONT font = reinterpret_cast<HFONT>(::SendMessage(toolbar, WM_GETFONT, 0, 0));
+		const int saved = ::SaveDC(customDraw->nmcd.hdc);
+		if (saved) {
+			if (font) ::SelectObject(customDraw->nmcd.hdc, font);
+			::SetBkMode(customDraw->nmcd.hdc, TRANSPARENT);
+			::SetTextColor(customDraw->nmcd.hdc,
+				enabled ? GetSysColor(COLOR_BTNTEXT) : GetSysColor(COLOR_GRAYTEXT));
+			::DrawTextW(customDraw->nmcd.hdc, label.c_str(), static_cast<int>(label.size()), &textRect,
+				DT_CENTER | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX);
+			::RestoreDC(customDraw->nmcd.hdc, saved);
+		}
+	}
 }
 }
 
@@ -186,6 +266,20 @@ LRESULT CALLBACK CMainToolBar::ToolBarWndProc(HWND hWnd, UINT msg, WPARAM wParam
 {
 	auto* self = reinterpret_cast<CMainToolBar*>(dwRefData);
 	switch (msg) {
+	case WM_NOTIFY:
+		if (self && hWnd == self->m_pOwner->GetHwnd() && lParam != 0) {
+			auto* header = reinterpret_cast<NMHDR*>(lParam);
+			if (header->hwndFrom == self->m_hwndEnhancementToolBar && header->code == NM_CUSTOMDRAW) {
+				auto* customDraw = reinterpret_cast<NMTBCUSTOMDRAW*>(lParam);
+				if (customDraw->nmcd.dwDrawStage == CDDS_PREPAINT) return CDRF_NOTIFYITEMDRAW;
+				if (customDraw->nmcd.dwDrawStage == CDDS_ITEMPREPAINT &&
+					IsCustomDrawEnhancementButton(static_cast<UINT>(customDraw->nmcd.dwItemSpec))) {
+					DrawCustomEnhancementButton(self->m_hwndEnhancementToolBar, customDraw);
+					return CDRF_SKIPDEFAULT;
+				}
+			}
+		}
+		break;
 	case WM_COMMAND:
 		if (self && HIWORD(wParam) == 0) {
 			const UINT command = LOWORD(wParam);
@@ -215,10 +309,6 @@ LRESULT CALLBACK CMainToolBar::ToolBarWndProc(HWND hWnd, UINT msg, WPARAM wParam
 					document->OnChangeSetting(true);
 					self->RefreshCurlSyntaxControl();
 				}
-				return 0;
-			}
-			if (command == MULTICURSOR_BUTTON) {
-				self->ShowMultiCursorMenu();
 				return 0;
 			}
 			if (command == CSV_TABLE_COMMAND) {
@@ -1081,18 +1171,16 @@ void CMainToolBar::RefreshCurlSyntaxControl()
 		labels.push_back(L'\0');
 		labels.append(L"折りたたみ");
 		labels.push_back(L'\0');
-		labels.append(L"マルチカーソル");
+		labels.append(L"フィルター");
 		labels.push_back(L'\0');
 		labels.append(L"前へ");
 		labels.push_back(L'\0');
 		labels.append(L"次へ");
 		labels.push_back(L'\0');
-		labels.append(L"フィルター");
-		labels.push_back(L'\0');
 		labels.push_back(L'\0');
 		const int stringBase = static_cast<int>(::SendMessageW(m_hwndEnhancementToolBar,
 			TB_ADDSTRINGW, 0, reinterpret_cast<LPARAM>(labels.c_str())));
-		TBBUTTON buttons[10]{};
+		TBBUTTON buttons[9]{};
 		buttons[0].iBitmap = DpiScaleX(3);
 		buttons[0].fsStyle = BTNS_SEP;
 		buttons[1].iBitmap = I_IMAGENONE;
@@ -1111,9 +1199,9 @@ void CMainToolBar::RefreshCurlSyntaxControl()
 		buttons[3].fsStyle = BTNS_BUTTON | BTNS_AUTOSIZE | BTNS_SHOWTEXT;
 		buttons[3].iString = stringBase + 2;
 		buttons[4].iBitmap = I_IMAGENONE;
-		buttons[4].idCommand = MULTICURSOR_BUTTON;
+		buttons[4].idCommand = REALTIME_FILTER_BUTTON;
 		buttons[4].fsState = TBSTATE_ENABLED;
-		buttons[4].fsStyle = BTNS_BUTTON | BTNS_AUTOSIZE | BTNS_SHOWTEXT;
+		buttons[4].fsStyle = BTNS_CHECK | BTNS_AUTOSIZE | BTNS_SHOWTEXT;
 		buttons[4].iString = stringBase + 3;
 		buttons[5].iBitmap = DpiScaleX(3);
 		buttons[5].fsStyle = BTNS_SEP;
@@ -1127,16 +1215,11 @@ void CMainToolBar::RefreshCurlSyntaxControl()
 		buttons[7].fsState = 0;
 		buttons[7].fsStyle = BTNS_BUTTON | BTNS_AUTOSIZE | BTNS_SHOWTEXT;
 		buttons[7].iString = stringBase + 5;
-		buttons[8].iBitmap = I_IMAGENONE;
-		buttons[8].idCommand = REALTIME_FILTER_BUTTON;
-		buttons[8].fsState = TBSTATE_ENABLED;
-		buttons[8].fsStyle = BTNS_CHECK | BTNS_AUTOSIZE | BTNS_SHOWTEXT;
-		buttons[8].iString = stringBase + 6;
-		buttons[9].iBitmap = DpiScaleX(3);
-		buttons[9].idCommand = WORDMARKER_SPACER_BUTTON;
-		buttons[9].fsStyle = BTNS_SEP;
-		::SendMessage(m_hwndEnhancementToolBar, TB_ADDBUTTONS, 10, reinterpret_cast<LPARAM>(buttons));
-		m_nEnhancementMarkerStart = 10;
+		buttons[8].iBitmap = DpiScaleX(3);
+		buttons[8].idCommand = WORDMARKER_SPACER_BUTTON;
+		buttons[8].fsStyle = BTNS_SEP;
+		::SendMessage(m_hwndEnhancementToolBar, TB_ADDBUTTONS, 9, reinterpret_cast<LPARAM>(buttons));
+		m_nEnhancementMarkerStart = 9;
 		::SendMessage(m_hwndEnhancementToolBar, TB_AUTOSIZE, 0, 0);
 	}
 	if (!m_hwndEnhancementToolBar) return;
@@ -1147,7 +1230,6 @@ void CMainToolBar::RefreshCurlSyntaxControl()
 	setGroupVisibility(CURL_SYNTAX_BUTTON, enhancementtoolbar::Group::CurlSyntax);
 	setGroupVisibility(RAINBOW_BRACKET_BUTTON, enhancementtoolbar::Group::RainbowBracket);
 	setGroupVisibility(CODEFOLD_BUTTON, enhancementtoolbar::Group::CodeFolding);
-	setGroupVisibility(MULTICURSOR_BUTTON, enhancementtoolbar::Group::MultiCursor);
 	setGroupVisibility(WORDMARKER_PREVIOUS_BUTTON, enhancementtoolbar::Group::MarkerNavigation);
 	setGroupVisibility(WORDMARKER_NEXT_BUTTON, enhancementtoolbar::Group::MarkerNavigation);
 	setGroupVisibility(REALTIME_FILTER_BUTTON, enhancementtoolbar::Group::RealtimeFilter);
@@ -1159,13 +1241,10 @@ void CMainToolBar::RefreshCurlSyntaxControl()
 	const bool markerFeatureEnabled = enhancementtoolbar::IsEnabled(enhancementtoolbar::Group::MarkerNavigation);
 	const bool filterFeatureEnabled = enhancementtoolbar::IsEnabled(enhancementtoolbar::Group::RealtimeFilter);
 	const bool foldFeatureEnabled = enhancementtoolbar::IsEnabled(enhancementtoolbar::Group::CodeFolding);
-	const bool multiCursorFeatureEnabled = enhancementtoolbar::IsEnabled(enhancementtoolbar::Group::MultiCursor);
 	const bool rainbowEnabled = rainbowFeatureEnabled && document
 		&& document->m_cDocType.GetDocumentAttribute().m_ColorInfoArr[COLORIDX_RAINBOW_BRACKET_ENABLE].m_bDisp;
 	::SendMessage(m_hwndEnhancementToolBar, TB_ENABLEBUTTON, CODEFOLD_BUTTON,
 		foldFeatureEnabled && document && document->m_cLayoutMgr.IsCodeFoldSupported());
-	::SendMessage(m_hwndEnhancementToolBar, TB_ENABLEBUTTON, MULTICURSOR_BUTTON,
-		multiCursorFeatureEnabled && document != nullptr);
 	::SendMessage(m_hwndEnhancementToolBar, TB_ENABLEBUTTON, CURL_SYNTAX_BUTTON, curlFeatureEnabled);
 	if (!m_bCurlSyntaxControlInitialized || supported != m_bCurlSyntaxSupported || enabled != m_bCurlSyntaxEnabled) {
 		m_bCurlSyntaxControlInitialized = true;
@@ -1197,7 +1276,6 @@ void CMainToolBar::ShowEnhancementToolbarMenu(POINT clientPoint)
 	addItem(TOOLBAR_MENU_FILTER, enhancementtoolbar::Group::RealtimeFilter, L"フィルターを表示");
 	::AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
 	addItem(0x7CD9, enhancementtoolbar::Group::CodeFolding, L"コード折りたたみを表示");
-	addItem(0x7CDA, enhancementtoolbar::Group::MultiCursor, L"マルチカーソルを表示");
 	::ClientToScreen(m_hwndEnhancementToolBar, &clientPoint);
 	const UINT command = ::TrackPopupMenu(menu, TPM_RETURNCMD | TPM_RIGHTBUTTON,
 		clientPoint.x, clientPoint.y, 0, m_pOwner->GetHwnd(), nullptr);
@@ -1209,7 +1287,6 @@ void CMainToolBar::ShowEnhancementToolbarMenu(POINT clientPoint)
 	case TOOLBAR_MENU_MARKER: group = enhancementtoolbar::Group::MarkerNavigation; break;
 	case TOOLBAR_MENU_FILTER: group = enhancementtoolbar::Group::RealtimeFilter; break;
 	case 0x7CD9: group = enhancementtoolbar::Group::CodeFolding; break;
-	case 0x7CDA: group = enhancementtoolbar::Group::MultiCursor; break;
 	default: return;
 	}
 	enhancementtoolbar::SetVisible(group, !enhancementtoolbar::IsVisible(group));
@@ -1220,31 +1297,6 @@ void CMainToolBar::ShowEnhancementToolbarMenu(POINT clientPoint)
 	CShareData_IO::SaveShareData();
 	RefreshCurlSyntaxControl();
 	LayoutMarkerControls();
-}
-
-void CMainToolBar::ShowMultiCursorMenu()
-{
-	HMENU menu = ::CreatePopupMenu();
-	if (!menu) return;
-	::AppendMenuW(menu, MF_STRING, F_MULTICURSOR_SELECT_NEXT, L"次の同一単語を選択");
-	::AppendMenuW(menu, MF_STRING, F_MULTICURSOR_SELECT_ALL, L"同一単語をすべて選択");
-	::AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
-	::AppendMenuW(menu, MF_STRING, F_MULTICURSOR_ADD_UP, L"上にカーソルを追加");
-	::AppendMenuW(menu, MF_STRING, F_MULTICURSOR_ADD_DOWN, L"下にカーソルを追加");
-	::AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
-	::AppendMenuW(menu, MF_STRING, F_MULTICURSOR_CLEAR, L"追加カーソルをすべて解除");
-	RECT button{};
-	POINT point{};
-	if (::SendMessage(m_hwndEnhancementToolBar, TB_GETRECT, MULTICURSOR_BUTTON, reinterpret_cast<LPARAM>(&button))) {
-		point = { button.left, button.bottom };
-	} else {
-		::GetCursorPos(&point);
-	}
-	::ClientToScreen(m_hwndEnhancementToolBar, &point);
-	const UINT command = ::TrackPopupMenu(menu, TPM_RETURNCMD | TPM_RIGHTBUTTON,
-		point.x, point.y, 0, m_pOwner->GetHwnd(), nullptr);
-	::DestroyMenu(menu);
-	if (command != 0) m_pOwner->OnCommand(0, static_cast<WORD>(command), nullptr);
 }
 
 void CMainToolBar::ShowCSVOptionsMenu()
@@ -1327,8 +1379,6 @@ bool CMainToolBar::GetEnhancementTooltipText(HWND hwndTooltip, UINT_PTR idFrom, 
 		text = L"括弧の色分けを切り替えます（タイプ別設定）";
 	} else if (id == CODEFOLD_BUTTON) {
 		text = L"現在のブロックを折りたたむ／展開する";
-	} else if (id == MULTICURSOR_BUTTON) {
-		text = L"同一単語選択、上下行への追加などのマルチカーソル操作";
 	} else if (id == REALTIME_FILTER_BUTTON) {
 		text = L"文書を変更せず、条件に一致する行だけを表示します";
 	} else if (id == WORDMARKER_PREVIOUS_BUTTON) {

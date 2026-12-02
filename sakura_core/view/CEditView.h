@@ -259,7 +259,8 @@ public:
 	CColor3Setting GetColorIndex( const CLayout* pcLayout, CLayoutYInt nLineNum, int nIndex, SColorStrategyInfo* pInfo, bool bPrev = false );	/* 指定位置のColorIndexの取得 02/12/13 ai */
 	void SetCurrentColor( CGraphics& gr, EColorIndexType, EColorIndexType, EColorIndexType,
 		bool hasDirectBackColor = false, COLORREF directBackColor = 0,
-		bool hasDirectForeColor = false, COLORREF directForeColor = 0);
+		bool hasDirectForeColor = false, COLORREF directForeColor = 0,
+		bool forceBoldFont = false);
 	COLORREF GetTextColorByColorInfo2(const ColorInfo& info, const ColorInfo& info2);
 	COLORREF GetBackColorByColorInfo2(const ColorInfo& info, const ColorInfo& info2);
 

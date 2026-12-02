@@ -280,24 +280,11 @@ const CLayout* CLayoutMgr::SearchLineByLayoutY(CLayoutInt nLineLayout) const
 
 bool CLayoutMgr::IsCodeFoldSupported() const
 {
-	if (!enhancementtoolbar::IsEnabled(enhancementtoolbar::Group::CodeFolding) || !m_pTypeConfig) return false;
-	auto lower = [](std::wstring value) {
-		std::transform(value.begin(), value.end(), value.begin(), [](wchar_t ch) { return static_cast<wchar_t>(std::towlower(ch)); });
-		return value;
-	};
-	const std::wstring name = lower(m_pTypeConfig->m_szTypeName);
-	const std::wstring exts = lower(m_pTypeConfig->m_szTypeExts);
-	return name.find(L"curl") != std::wstring::npos || exts.find(L"scurl") != std::wstring::npos
-		|| name.find(L"c/c++") != std::wstring::npos || name.find(L"c++") != std::wstring::npos
-		|| name.find(L"java") != std::wstring::npos || name.find(L"javascript") != std::wstring::npos
-		|| name.find(L"json") != std::wstring::npos || name.find(L"xml") != std::wstring::npos
-		|| name.find(L"html") != std::wstring::npos || name.find(L"sql") != std::wstring::npos
-		|| exts.find(L".cpp") != std::wstring::npos || exts.find(L"cpp") != std::wstring::npos
-		|| exts.find(L".java") != std::wstring::npos || exts.find(L"java") != std::wstring::npos
-		|| exts.find(L".js") != std::wstring::npos || exts.find(L"js") != std::wstring::npos
-		|| exts.find(L"json") != std::wstring::npos || exts.find(L"xml") != std::wstring::npos
-		|| exts.find(L"html") != std::wstring::npos || exts.find(L"sql") != std::wstring::npos
-		|| exts.find(L"plsql") != std::wstring::npos;
+	// The parser has language-specific handling for known types and a C-like
+	// brace fallback for every other text type. Keep the command available so
+	// plain-text documents and custom document types can use that fallback.
+	return enhancementtoolbar::IsEnabled(enhancementtoolbar::Group::CodeFolding)
+		&& m_pTypeConfig != nullptr && m_pcDocLineMgr != nullptr;
 }
 
 bool CLayoutMgr::EnsureCodeFoldRegions() const
@@ -428,15 +415,17 @@ bool CLayoutMgr::IsCodeFoldActive() const
 size_t CLayoutMgr::GetCodeFoldHiddenLineCount(CLogicInt logicLine) const
 {
 	const auto* region = FindCodeFoldAtLine(logicLine);
-	return region && region->lastLine > region->firstLine ? region->lastLine - region->firstLine : 0;
+	return region && region->lastLine > region->firstLine + 1
+		? region->lastLine - region->firstLine - 1 : 0;
 }
 
 void CLayoutMgr::RebuildFoldHiddenRanges()
 {
 	m_vFoldHiddenLogicalLines.clear();
 	for (const auto& region : m_vCollapsedCodeFolds) {
-		if (region.lastLine <= region.firstLine || region.lastLine > static_cast<size_t>(std::numeric_limits<Int>::max())) continue;
-		m_vFoldHiddenLogicalLines.push_back({ CLogicInt(region.firstLine + 1), CLogicInt(region.lastLine) });
+		if (region.lastLine <= region.firstLine + 1 || region.lastLine > static_cast<size_t>(std::numeric_limits<Int>::max())) continue;
+		// Keep the closing-delimiter line visible when the block is collapsed.
+		m_vFoldHiddenLogicalLines.push_back({ CLogicInt(region.firstLine + 1), CLogicInt(region.lastLine - 1) });
 	}
 	std::sort(m_vFoldHiddenLogicalLines.begin(), m_vFoldHiddenLogicalLines.end(), [](const FoldLineRange& a, const FoldLineRange& b) {
 		return a.first < b.first || (a.first == b.first && a.last < b.last);

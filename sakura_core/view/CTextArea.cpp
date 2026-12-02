@@ -162,7 +162,7 @@ bool CTextArea::DetectWidthOfLineNumberArea( bool bRedraw )
 	int				nViewAlignLeftNew;
 	const bool bFoldGutter = !pView->m_bMiniMap && pView->m_pcEditDoc
 		&& pView->m_pcEditDoc->m_cLayoutMgr.IsCodeFoldSupported();
-	const int nFoldGutterCols = bFoldGutter ? 1 : 0;
+	const int nFoldGutterCols = bFoldGutter ? CODE_FOLD_GUTTER_COLUMNS : 0;
 
 	if( pView->m_pTypeData->m_ColorInfoArr[COLORIDX_GYOU].m_bDisp && !pView->m_bMiniMap ){
 		/* 行番号表示に必要な桁数を計算 */

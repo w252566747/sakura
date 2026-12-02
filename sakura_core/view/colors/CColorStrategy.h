@@ -80,6 +80,7 @@ struct CColor3Setting {
 	COLORREF directMarkerBackColor = 0;
 	bool hasDirectTextForeColor = false;
 	COLORREF directTextForeColor = 0;
+	bool forceBoldFont = false;
 };
 
 struct SColorStrategyInfo{
