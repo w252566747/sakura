@@ -22,6 +22,9 @@ from pywinauto import Application, Desktop, mouse
 
 
 USER32 = ctypes.WinDLL("user32", use_last_error=True)
+_SEND_MESSAGE = USER32.SendMessageW
+_SEND_MESSAGE.argtypes = [wintypes.HWND, wintypes.UINT, wintypes.WPARAM, wintypes.LPARAM]
+_SEND_MESSAGE.restype = ctypes.c_ssize_t
 _GET_MENU_STRING = USER32.GetMenuStringW
 _GET_MENU_STRING.argtypes = [
     wintypes.HMENU,
@@ -265,14 +268,26 @@ def main() -> int:
         rainbow_state_after = toolbar_state(rainbow_toolbar, 0x7CFD)
         if not (rainbow_state_after & 0x01):
             raise AssertionError(f"rainbow-bracket button did not enter checked state: 0x{rainbow_state_after:02x}")
-        item = rainbow_toolbar.button(rainbow_index).rectangle()
+        item_rect = wintypes.RECT()
+        if not _SEND_MESSAGE(rainbow_toolbar.handle, 0x41D, rainbow_index, ctypes.addressof(item_rect)):
+            raise AssertionError("TB_GETITEMRECT failed for the rainbow-bracket button")
         toolbar_left, toolbar_top, _, _ = win32gui.GetWindowRect(rainbow_toolbar.handle)
         mouse.move(coords=(toolbar_left - 12, toolbar_top - 12))
         time.sleep(0.1)
-        item_capture = ImageGrab.grab(bbox=(
-            toolbar_left + item.left, toolbar_top + item.top,
-            toolbar_left + item.right, toolbar_top + item.bottom,
-        )).convert("RGB")
+        screen_capture = ImageGrab.grab().convert("RGB")
+        item_box = (
+            toolbar_left + item_rect.left, toolbar_top + item_rect.top,
+            toolbar_left + item_rect.right, toolbar_top + item_rect.bottom,
+        )
+        if (item_box[0] < 0 or item_box[1] < 0 or
+                item_box[2] > screen_capture.width or item_box[3] > screen_capture.height):
+            raise AssertionError(
+                f"rainbow button screen rectangle is outside the captured display: "
+                f"box={item_box!r}, screen={screen_capture.size!r}, "
+                f"toolbar={(toolbar_left, toolbar_top)!r}, "
+                f"item={(item_rect.left, item_rect.top, item_rect.right, item_rect.bottom)!r}"
+            )
+        item_capture = screen_capture.crop(item_box)
         item_capture.save(output / "01-rainbow-selected-button.png")
         center_pixel = item_capture.getpixel((4, item_capture.height // 2))
         corner_pixel = item_capture.getpixel((2, 2))
