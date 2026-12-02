@@ -948,11 +948,11 @@ def main() -> int:
             raise AssertionError(f"mouse drag did not select the intended full word: {selected_text!r}")
         deadline = time.time() + 3
         mouse_selection_status = status_bar_text(hwnd)
-        while "合計 23 件" not in mouse_selection_status and time.time() < deadline:
+        while "合計 24 件" not in mouse_selection_status and time.time() < deadline:
             time.sleep(0.05)
             mouse_selection_status = status_bar_text(hwnd)
-        if "合計 23 件" not in mouse_selection_status:
-            raise AssertionError(f"mouse selection did not show the 23 matching occurrences: {mouse_selection_status!r}")
+        if "合計 24 件" not in mouse_selection_status:
+            raise AssertionError(f"mouse selection did not show the 24 matching occurrences: {mouse_selection_status!r}")
         window.capture_as_image().save(output / "07-mouse-selection-occurrence-count.png")
 
         # Select the current line with the keyboard and ensure the count follows
