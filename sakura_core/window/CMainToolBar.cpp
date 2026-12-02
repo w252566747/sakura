@@ -430,11 +430,42 @@ LRESULT CALLBACK CMainToolBar::ToolBarWndProc(HWND hWnd, UINT msg, WPARAM wParam
 		break;
 	}
 	const LRESULT result = ::DefSubclassProc(hWnd, msg, wParam, lParam);
+	if (self && hWnd == self->m_hwndEnhancementToolBar && msg == WM_PAINT)
+		self->DrawEnhancementToolbarTextButtons();
 	if (self && hWnd != self->m_hwndEnhancementToolBar &&
 		(msg == WM_SIZE || msg == WM_WINDOWPOSCHANGED || msg == WM_SHOWWINDOW)) {
 		self->LayoutMarkerControls();
 	}
 	return result;
+}
+
+void CMainToolBar::DrawEnhancementToolbarTextButtons()
+{
+	if (!::IsWindow(m_hwndEnhancementToolBar)) return;
+	HDC dc = ::GetDC(m_hwndEnhancementToolBar);
+	if (!dc) return;
+	const int hotIndex = static_cast<int>(::SendMessage(m_hwndEnhancementToolBar, TB_GETHOTITEM, 0, 0));
+	for (const UINT command : { RAINBOW_BRACKET_BUTTON, CODEFOLD_BUTTON, REALTIME_FILTER_BUTTON }) {
+		const int index = static_cast<int>(::SendMessage(m_hwndEnhancementToolBar, TB_COMMANDTOINDEX, command, 0));
+		if (index < 0) continue;
+		RECT rect{};
+		if (!::SendMessage(m_hwndEnhancementToolBar, TB_GETITEMRECT, index, reinterpret_cast<LPARAM>(&rect))) continue;
+		HBRUSH background = ::CreateSolidBrush(GetSysColor(COLOR_BTNFACE));
+		if (background) {
+			::FillRect(dc, &rect, background);
+			::DeleteObject(background);
+		}
+		NMTBCUSTOMDRAW customDraw{};
+		customDraw.nmcd.hdc = dc;
+		customDraw.nmcd.rc = rect;
+		customDraw.nmcd.dwItemSpec = command;
+		TBBUTTON button{};
+		if (::SendMessage(m_hwndEnhancementToolBar, TB_GETBUTTON, index, reinterpret_cast<LPARAM>(&button)) &&
+			(button.fsState & TBSTATE_PRESSED) != 0) customDraw.nmcd.uItemState |= CDIS_SELECTED;
+		if (hotIndex == index) customDraw.nmcd.uItemState |= CDIS_HOT;
+		DrawCustomEnhancementButton(m_hwndEnhancementToolBar, &customDraw);
+	}
+	::ReleaseDC(m_hwndEnhancementToolBar, dc);
 }
 
 /* ツールバー作成

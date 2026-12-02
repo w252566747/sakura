@@ -51,6 +51,7 @@ private:
 	static LRESULT CALLBACK ToolBarWndProc( HWND hWnd, UINT msg, WPARAM wParam, LPARAM lParam, UINT_PTR uIdSubclass, DWORD_PTR dwRefData );
 	void RefreshMarkerControls();
 	void RefreshCurlSyntaxControl();
+	void DrawEnhancementToolbarTextButtons();
 	void UpdateMarkerVisibility();
 	void LayoutMarkerControls();
 	void ShowEnhancementToolbarMenu(POINT clientPoint);

@@ -25,6 +25,8 @@ def check_toolbar_wiring() -> None:
     assert "HandleEnhancementToolbarNotify(header, &customDrawResult)" in toolbar
     assert "customDraw->nmcd.dwItemSpec < static_cast<UINT_PTR>(buttonCount)" in toolbar
     assert "buttonDraw.nmcd.dwItemSpec = command" in toolbar
+    assert "self->DrawEnhancementToolbarTextButtons();" in toolbar
+    assert "TB_GETITEMRECT, index" in toolbar
     assert "CDRF_NOTIFYITEMDRAW" in toolbar and "CDRF_SKIPDEFAULT" in toolbar
     assert "::RoundRect(customDraw->nmcd.hdc" in toolbar
     assert "checked ? RGB(255, 255, 255)" in toolbar
