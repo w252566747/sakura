@@ -208,6 +208,38 @@ void DrawCustomEnhancementButton(HWND toolbar, NMTBCUSTOMDRAW* customDraw)
 }
 }
 
+bool CMainToolBar::HandleEnhancementToolbarNotify(NMHDR* header, LRESULT* result)
+{
+	if (!header || !result || header->hwndFrom != m_hwndEnhancementToolBar ||
+		header->code != NM_CUSTOMDRAW || !::IsWindow(m_hwndEnhancementToolBar)) return false;
+
+	auto* customDraw = reinterpret_cast<NMTBCUSTOMDRAW*>(header);
+	if (customDraw->nmcd.dwDrawStage == CDDS_PREPAINT) {
+		*result = CDRF_NOTIFYITEMDRAW;
+		return true;
+	}
+	if (customDraw->nmcd.dwDrawStage != CDDS_ITEMPREPAINT) return false;
+
+	UINT command = static_cast<UINT>(customDraw->nmcd.dwItemSpec);
+	if (!IsCustomDrawEnhancementButton(command)) {
+		const LRESULT buttonCount = ::SendMessage(m_hwndEnhancementToolBar, TB_BUTTONCOUNT, 0, 0);
+		if (customDraw->nmcd.dwItemSpec < static_cast<UINT_PTR>(buttonCount)) {
+			TBBUTTON button{};
+			if (::SendMessage(m_hwndEnhancementToolBar, TB_GETBUTTON,
+				static_cast<WPARAM>(customDraw->nmcd.dwItemSpec), reinterpret_cast<LPARAM>(&button))) {
+				command = button.idCommand;
+			}
+		}
+	}
+	if (!IsCustomDrawEnhancementButton(command)) return false;
+
+	NMTBCUSTOMDRAW buttonDraw = *customDraw;
+	buttonDraw.nmcd.dwItemSpec = command;
+	DrawCustomEnhancementButton(m_hwndEnhancementToolBar, &buttonDraw);
+	*result = CDRF_SKIPDEFAULT;
+	return true;
+}
+
 CMainToolBar::CMainToolBar(CEditWnd* pOwner)
 : m_pOwner(pOwner)
 {
@@ -272,29 +304,8 @@ LRESULT CALLBACK CMainToolBar::ToolBarWndProc(HWND hWnd, UINT msg, WPARAM wParam
 	case WM_NOTIFY:
 		if (self && hWnd == self->m_pOwner->GetHwnd() && lParam != 0) {
 			auto* header = reinterpret_cast<NMHDR*>(lParam);
-			if (header->hwndFrom == self->m_hwndEnhancementToolBar && header->code == NM_CUSTOMDRAW) {
-				auto* customDraw = reinterpret_cast<NMTBCUSTOMDRAW*>(lParam);
-				if (customDraw->nmcd.dwDrawStage == CDDS_PREPAINT) return CDRF_NOTIFYITEMDRAW;
-				if (customDraw->nmcd.dwDrawStage == CDDS_ITEMPREPAINT) {
-					UINT command = static_cast<UINT>(customDraw->nmcd.dwItemSpec);
-					if (!IsCustomDrawEnhancementButton(command)) {
-						const LRESULT buttonCount = ::SendMessage(self->m_hwndEnhancementToolBar, TB_BUTTONCOUNT, 0, 0);
-						if (customDraw->nmcd.dwItemSpec < static_cast<UINT_PTR>(buttonCount)) {
-							TBBUTTON button{};
-							if (::SendMessage(self->m_hwndEnhancementToolBar, TB_GETBUTTON,
-								static_cast<WPARAM>(customDraw->nmcd.dwItemSpec), reinterpret_cast<LPARAM>(&button))) {
-								command = button.idCommand;
-							}
-						}
-					}
-					if (IsCustomDrawEnhancementButton(command)) {
-						NMTBCUSTOMDRAW buttonDraw = *customDraw;
-						buttonDraw.nmcd.dwItemSpec = command;
-						DrawCustomEnhancementButton(self->m_hwndEnhancementToolBar, &buttonDraw);
-						return CDRF_SKIPDEFAULT;
-					}
-				}
-			}
+			LRESULT customDrawResult = 0;
+			if (self->HandleEnhancementToolbarNotify(header, &customDrawResult)) return customDrawResult;
 		}
 		break;
 	case WM_COMMAND:

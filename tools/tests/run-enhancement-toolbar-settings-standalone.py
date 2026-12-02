@@ -21,7 +21,8 @@ def check_toolbar_wiring() -> None:
     assert "IDC_REALTIME_FILTER_MARK         0x7CF2" in resource_ids
     assert "ShowEnhancementToolbarMenu(point)" in toolbar
     assert "TB_HIDEBUTTON" in toolbar
-    assert "header->code == NM_CUSTOMDRAW" in toolbar
+    assert "header->code != NM_CUSTOMDRAW" in toolbar
+    assert "HandleEnhancementToolbarNotify(header, &customDrawResult)" in toolbar
     assert "customDraw->nmcd.dwItemSpec < static_cast<UINT_PTR>(buttonCount)" in toolbar
     assert "buttonDraw.nmcd.dwItemSpec = command" in toolbar
     assert "CDRF_NOTIFYITEMDRAW" in toolbar and "CDRF_SKIPDEFAULT" in toolbar
@@ -74,7 +75,9 @@ def check_runtime_feature_wiring() -> None:
     assert "~static_cast<std::uint32_t>(Group::CodeFolding)" in settings
     assert 'L"EnhancementFeatures", L"EnabledMask"' in settings_io and "SetFeatureEnabled" in settings_io
     assert 'L"EnhancementFeatures", L"DefaultsVersion"' in settings_io
+    assert 'enhancementFeatureDefaultsVersion == L"2"' in settings_io
     assert "if (!hasCurrentEnhancementFeatureDefaults)" in settings_io
+    assert "HandleEnhancementToolbarNotify(pnmh, &toolbarNotifyResult)" in edit_window
     assert "RefreshCurlSyntaxRealtime" in edit_window and "RefreshScrollBarMarkerFeature" in edit_window
     assert "ToggleRealtimeFilter();" in edit_window and "ToggleCSVTableMode();" in edit_window
     assert "enhancementtoolbar::IsEnabled(enhancementtoolbar::Group::CSVTable)" in edit_window

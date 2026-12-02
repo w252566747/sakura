@@ -147,7 +147,7 @@ bool CShareData_IO::ShareData_IO_2( bool bRead )
 		std::wstring enhancementFeatureDefaultsVersion;
 		const bool hasCurrentEnhancementFeatureDefaults =
 			cProfile.GetProfileData(L"EnhancementFeatures", L"DefaultsVersion", enhancementFeatureDefaultsVersion) &&
-			enhancementFeatureDefaultsVersion == L"1";
+			enhancementFeatureDefaultsVersion == L"2";
 		if (!hasCurrentEnhancementFeatureDefaults) {
 			const auto codeFoldingBit = static_cast<std::uint32_t>(enhancementtoolbar::Group::CodeFolding);
 			enhancementtoolbar::SetEnabledMask(enhancementtoolbar::GetEnabledMask() & ~codeFoldingBit);
@@ -325,7 +325,7 @@ bool CShareData_IO::ShareData_IO_2( bool bRead )
 			std::to_wstring(enhancementtoolbar::GetVisibilityMask()));
 		cProfile.SetProfileData(L"EnhancementFeatures", L"EnabledMask",
 			std::to_wstring(enhancementtoolbar::GetEnabledMask()));
-		cProfile.SetProfileData(L"EnhancementFeatures", L"DefaultsVersion", L"1");
+		cProfile.SetProfileData(L"EnhancementFeatures", L"DefaultsVersion", L"2");
 		const auto& markers = CWordMarker::Instance().Entries();
 		for (size_t i = 0; i < markers.size() && i < 32; ++i) {
 			cProfile.SetProfileData(L"WordMarker", std::to_wstring(i),

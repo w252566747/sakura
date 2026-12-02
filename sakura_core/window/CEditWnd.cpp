@@ -3968,6 +3968,11 @@ LRESULT CEditWnd::DispatchEvent(
 	case WM_NOTIFY:
 		pnmh = (LPNMHDR) lParam;
 		if (!pnmh) return 0L;
+		{
+			LRESULT toolbarNotifyResult = 0;
+			if (m_cToolbar.HandleEnhancementToolbarNotify(pnmh, &toolbarNotifyResult))
+				return toolbarNotifyResult;
+		}
 		if (m_bRealtimeFilterMode && m_hwndRealtimeFilterList &&
 			pnmh->hwndFrom == m_hwndRealtimeFilterList && pnmh->code == LVN_GETDISPINFOW) {
 			auto* display = reinterpret_cast<NMLVDISPINFOW*>(lParam);
