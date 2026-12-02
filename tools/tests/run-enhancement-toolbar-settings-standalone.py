@@ -12,6 +12,13 @@ ROOT = Path(__file__).resolve().parents[2]
 def check_toolbar_wiring() -> None:
     toolbar = (ROOT / "sakura_core/window/CMainToolBar.cpp").read_text(encoding="utf-8-sig")
     settings_io = (ROOT / "sakura_core/env/CShareData_IO.cpp").read_text(encoding="utf-8-sig")
+    returned_menu_calls = re.findall(r"::TrackPopupMenu\(menu, ([^,]+)", toolbar)
+    assert returned_menu_calls
+    assert all("TPM_RETURNCMD" in flags and "TPM_NONOTIFY" in flags for flags in returned_menu_calls)
+    resource_ids = (ROOT / "src/main/resources/sakura_rc.h").read_text(encoding="utf-8-sig")
+    assert "TOOLBAR_MENU_CURL_SYNTAX = 0x7CF1" in toolbar
+    assert "IDC_REALTIME_FILTER_RUN          0x7CF1" in resource_ids
+    assert "IDC_REALTIME_FILTER_MARK         0x7CF2" in resource_ids
     assert "ShowEnhancementToolbarMenu(point)" in toolbar
     assert "TB_HIDEBUTTON" in toolbar
     assert "header->code == NM_CUSTOMDRAW" in toolbar
@@ -61,8 +68,11 @@ def check_runtime_feature_wiring() -> None:
     view_scroll = (ROOT / "sakura_core/view/CEditView_Scroll.cpp").read_text(encoding="utf-8-sig")
     commander = (ROOT / "sakura_core/cmd/CViewCommander_Edit.cpp").read_text(encoding="utf-8-sig")
     syntax_service = (ROOT / "sakura_core/curl/CurlSyntaxCheckService.cpp").read_text(encoding="utf-8-sig")
-    assert "DEFAULT_ENABLED_MASK = KNOWN_VISIBILITY_MASK" in settings
+    assert "DEFAULT_ENABLED_MASK = KNOWN_ENABLED_MASK &" in settings
+    assert "~static_cast<std::uint32_t>(Group::CodeFolding)" in settings
     assert 'L"EnhancementFeatures", L"EnabledMask"' in settings_io and "SetFeatureEnabled" in settings_io
+    assert 'L"EnhancementFeatures", L"DefaultsVersion"' in settings_io
+    assert "if (!hasCurrentEnhancementFeatureDefaults)" in settings_io
     assert "RefreshCurlSyntaxRealtime" in edit_window and "RefreshScrollBarMarkerFeature" in edit_window
     assert "ToggleRealtimeFilter();" in edit_window and "ToggleCSVTableMode();" in edit_window
     assert "enhancementtoolbar::IsEnabled(enhancementtoolbar::Group::CSVTable)" in edit_window
@@ -138,6 +148,7 @@ int main() {
   assert(enhancementtoolbar::IsVisible(Group::CurlSyntax));
   assert(enhancementtoolbar::GetEnabledMask() == enhancementtoolbar::DEFAULT_ENABLED_MASK);
   assert(enhancementtoolbar::IsEnabled(Group::CSVTable));
+  assert(!enhancementtoolbar::IsEnabled(Group::CodeFolding));
   enhancementtoolbar::SetEnabledMask(0u);
   assert(!enhancementtoolbar::IsEnabled(Group::CSVTable));
   enhancementtoolbar::SetEnabledMask(0xffffffffu);

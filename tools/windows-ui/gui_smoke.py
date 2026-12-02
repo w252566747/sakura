@@ -252,6 +252,56 @@ def main() -> int:
             raise AssertionError("Sakura window screenshot is blank or uniform")
         record("launch_and_window_capture", width=launch_image.width, height=launch_image.height)
 
+        # Exercise the selected-state custom drawing before any other UI interaction.
+        rainbow_control = toolbar_button(window, 0x7CFD)  # RAINBOW_BRACKET_BUTTON
+        if rainbow_control is None:
+            raise AssertionError("rainbow-bracket toolbar button was not found by command ID")
+        rainbow_toolbar, rainbow_index = rainbow_control
+        rainbow_state_before = toolbar_state(rainbow_toolbar, 0x7CFD)
+        rainbow_was_checked = bool(rainbow_state_before & 0x01)
+        if not rainbow_was_checked:
+            click_toolbar_button(rainbow_toolbar, rainbow_index)
+        time.sleep(0.25)
+        rainbow_state_after = toolbar_state(rainbow_toolbar, 0x7CFD)
+        if not (rainbow_state_after & 0x01):
+            raise AssertionError(f"rainbow-bracket button did not enter checked state: 0x{rainbow_state_after:02x}")
+        item = rainbow_toolbar.button(rainbow_index).rectangle()
+        toolbar_left, toolbar_top, _, _ = win32gui.GetWindowRect(rainbow_toolbar.handle)
+        mouse.move(coords=(toolbar_left - 12, toolbar_top - 12))
+        time.sleep(0.1)
+        item_capture = ImageGrab.grab(bbox=(
+            toolbar_left + item.left, toolbar_top + item.top,
+            toolbar_left + item.right, toolbar_top + item.bottom,
+        )).convert("RGB")
+        item_capture.save(output / "01-rainbow-selected-button.png")
+        center_pixel = item_capture.getpixel((4, item_capture.height // 2))
+        corner_pixel = item_capture.getpixel((2, 2))
+        if min(center_pixel) < 248:
+            raise AssertionError(f"selected rainbow button has no white interior: {center_pixel!r}")
+        if max(corner_pixel) > min(center_pixel) - 5:
+            raise AssertionError(f"selected rainbow button has no visible rounded corner: {corner_pixel!r} vs {center_pixel!r}")
+        dark_pixels = [
+            (x, y)
+            for y in range(item_capture.height)
+            for x in range(item_capture.width)
+            if max(item_capture.getpixel((x, y))) < 120
+        ]
+        if not dark_pixels:
+            raise AssertionError("selected rainbow button label was not drawn")
+        text_left = min(x for x, _ in dark_pixels)
+        text_right = max(x for x, _ in dark_pixels)
+        text_center = (text_left + text_right + 1) / 2
+        if abs(text_center - item_capture.width / 2) > 3:
+            raise AssertionError(
+                f"rainbow button label is not centered: text center={text_center:.1f}, "
+                f"button center={item_capture.width / 2:.1f}"
+            )
+        if not rainbow_was_checked:
+            click_toolbar_button(rainbow_toolbar, rainbow_index)
+        record("rainbow_button_selected_custom_draw", image="01-rainbow-selected-button.png",
+               interior_rgb=list(center_pixel), corner_rgb=list(corner_pixel),
+               label_center=text_center, button_width=item_capture.width)
+
         # The filename area of the native title bar must expose the two copy
         # commands while preserving the standard system menu.
         titlebar_left, titlebar_top, _, _ = win32gui.GetWindowRect(hwnd)
@@ -292,6 +342,9 @@ def main() -> int:
         ]
         if not all(control.is_visible() for control in feature_controls):
             raise AssertionError("the enhancement settings page is missing a remaining toolbar or feature checkbox")
+        fold_feature = settings.child_window(control_id=1761, class_name="Button").wrapper_object()
+        if int(fold_feature.get_check_state()) != 0:
+            raise AssertionError("code folding is enabled by default; the feature checkbox must start unchecked")
         if settings.child_window(control_id=1753, class_name="Button").exists(timeout=0):
             raise AssertionError("the obsolete CSV toolbar visibility checkbox is still present")
         curl_enabled_before = int(curl_feature.get_check_state())

@@ -364,7 +364,7 @@ LRESULT CALLBACK CMainToolBar::ToolBarWndProc(HWND hWnd, UINT msg, WPARAM wParam
 					::AppendMenuW(menu, MF_STRING | (currentLevelEnabled ? MF_CHECKED : 0), RAINBOW_CURRENT_LEVEL_MENU,
 						L"現在の階層を強調");
 					::ClientToScreen(hWnd, &point);
-					const UINT command = ::TrackPopupMenu(menu, TPM_RETURNCMD | TPM_RIGHTBUTTON,
+					const UINT command = ::TrackPopupMenu(menu, TPM_RETURNCMD | TPM_NONOTIFY | TPM_RIGHTBUTTON,
 						point.x, point.y, 0, self->m_pOwner->GetHwnd(), nullptr);
 					::DestroyMenu(menu);
 					if (command == RAINBOW_UNMATCHED_MENU) {
@@ -1280,7 +1280,8 @@ void CMainToolBar::ShowEnhancementToolbarMenu(POINT clientPoint)
 	::AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
 	addItem(0x7CD9, enhancementtoolbar::Group::CodeFolding, L"コード折りたたみを表示");
 	::ClientToScreen(m_hwndEnhancementToolBar, &clientPoint);
-	const UINT command = ::TrackPopupMenu(menu, TPM_RETURNCMD | TPM_RIGHTBUTTON,
+	// These private menu IDs overlap filter-dialog control IDs; process only the returned ID below.
+	const UINT command = ::TrackPopupMenu(menu, TPM_RETURNCMD | TPM_NONOTIFY | TPM_RIGHTBUTTON,
 		clientPoint.x, clientPoint.y, 0, m_pOwner->GetHwnd(), nullptr);
 	::DestroyMenu(menu);
 	enhancementtoolbar::Group group{};
@@ -1593,7 +1594,7 @@ void CMainToolBar::HandleMarkerControl(UINT controlId)
 			RECT rc{};
 			::SendMessage(m_hwndEnhancementToolBar, TB_GETRECT, WORDMARKER_OVERFLOW_BUTTON, reinterpret_cast<LPARAM>(&rc));
 			::MapWindowPoints(m_hwndEnhancementToolBar, nullptr, reinterpret_cast<POINT*>(&rc), 2);
-			const UINT selected = ::TrackPopupMenu(menu, TPM_RETURNCMD | TPM_RIGHTBUTTON, rc.left, rc.bottom, 0, m_pOwner->GetHwnd(), nullptr);
+			const UINT selected = ::TrackPopupMenu(menu, TPM_RETURNCMD | TPM_NONOTIFY | TPM_RIGHTBUTTON, rc.left, rc.bottom, 0, m_pOwner->GetHwnd(), nullptr);
 			::DestroyMenu(menu);
 			if (selected >= WORDMARKER_MENU_REMOVE_BASE && selected < WORDMARKER_MENU_REMOVE_BASE + 32) {
 				const size_t index = selected - WORDMARKER_MENU_REMOVE_BASE;

@@ -144,6 +144,14 @@ bool CShareData_IO::ShareData_IO_2( bool bRead )
 					enhancementtoolbar::SetEnabledMask(static_cast<std::uint32_t>(parsedMask));
 			} catch (...) { }
 		}
+		std::wstring enhancementFeatureDefaultsVersion;
+		const bool hasCurrentEnhancementFeatureDefaults =
+			cProfile.GetProfileData(L"EnhancementFeatures", L"DefaultsVersion", enhancementFeatureDefaultsVersion) &&
+			enhancementFeatureDefaultsVersion == L"1";
+		if (!hasCurrentEnhancementFeatureDefaults) {
+			const auto codeFoldingBit = static_cast<std::uint32_t>(enhancementtoolbar::Group::CodeFolding);
+			enhancementtoolbar::SetEnabledMask(enhancementtoolbar::GetEnabledMask() & ~codeFoldingBit);
+		}
 		curlsyntax::SetFeatureEnabled(enhancementtoolbar::IsEnabled(enhancementtoolbar::Group::CurlSyntax));
 		std::wstring maxMultiCursorCount;
 		if (cProfile.GetProfileData(L"MultiCursor", L"MaxCount", maxMultiCursorCount)) {
@@ -317,6 +325,7 @@ bool CShareData_IO::ShareData_IO_2( bool bRead )
 			std::to_wstring(enhancementtoolbar::GetVisibilityMask()));
 		cProfile.SetProfileData(L"EnhancementFeatures", L"EnabledMask",
 			std::to_wstring(enhancementtoolbar::GetEnabledMask()));
+		cProfile.SetProfileData(L"EnhancementFeatures", L"DefaultsVersion", L"1");
 		const auto& markers = CWordMarker::Instance().Entries();
 		for (size_t i = 0; i < markers.size() && i < 32; ++i) {
 			cProfile.SetProfileData(L"WordMarker", std::to_wstring(i),

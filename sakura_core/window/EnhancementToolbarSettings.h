@@ -17,8 +17,9 @@ namespace enhancementtoolbar {
 
 	inline constexpr std::uint32_t DEFAULT_VISIBILITY_MASK = (1u << 7) - 1u;
 	inline constexpr std::uint32_t KNOWN_VISIBILITY_MASK = DEFAULT_VISIBILITY_MASK;
-	inline constexpr std::uint32_t DEFAULT_ENABLED_MASK = KNOWN_VISIBILITY_MASK;
 	inline constexpr std::uint32_t KNOWN_ENABLED_MASK = KNOWN_VISIBILITY_MASK;
+	inline constexpr std::uint32_t DEFAULT_ENABLED_MASK = KNOWN_ENABLED_MASK &
+		~static_cast<std::uint32_t>(Group::CodeFolding);
 
 	inline std::uint32_t& VisibilityMaskStorage() noexcept
 	{
