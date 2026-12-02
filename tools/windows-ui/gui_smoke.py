@@ -1223,7 +1223,7 @@ def main() -> int:
         )).sum)
         if gutter_change < 1000:
             raise AssertionError(f"clicking the visible fold gutter did not collapse the block: {gutter_change}")
-        window.click_input(coords=(5, 92))
+        window.click_input(coords=(38, 92))
         time.sleep(0.3)
         gutter_expanded = window.capture_as_image()
         gutter_restore_change = sum(ImageStat.Stat(ImageChops.difference(
@@ -1231,7 +1231,7 @@ def main() -> int:
             gutter_expanded.convert("RGB").crop((0, 80, 700, 300)),
         )).sum)
         if gutter_restore_change > gutter_change:
-            raise AssertionError("clicking the expanded fold gutter did not restore the block")
+            raise AssertionError("clicking the right edge of the fold gutter did not restore the block")
         if fold_sample.read_bytes() != fold_original:
             raise AssertionError("gutter folding changed the source file")
         click_toolbar_button(fold_toolbar, fold_index)
