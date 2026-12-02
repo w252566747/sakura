@@ -59,6 +59,15 @@ def menu_item_text(menu: int, index: int) -> str:
     return buffer.value
 
 
+def click_system_menu_command(hwnd: int, command_id: int) -> None:
+    menu = win32gui.GetSystemMenu(hwnd, False)
+    for index in range(win32gui.GetMenuItemCount(menu)):
+        if win32gui.GetMenuItemID(menu, index) == command_id:
+            click_menu_position(hwnd, menu, index)
+            return
+    raise AssertionError(f"system menu command 0x{command_id:04x} was not found")
+
+
 def main() -> int:
     parser = argparse.ArgumentParser()
     parser.add_argument("--exe", required=True, type=Path)
@@ -242,6 +251,32 @@ def main() -> int:
         if max(ImageStat.Stat(launch_image.convert("RGB")).stddev) < 2:
             raise AssertionError("Sakura window screenshot is blank or uniform")
         record("launch_and_window_capture", width=launch_image.width, height=launch_image.height)
+
+        # The filename area of the native title bar must expose the two copy
+        # commands while preserving the standard system menu.
+        titlebar_left, titlebar_top, _, _ = win32gui.GetWindowRect(hwnd)
+        mouse.click(button="right", coords=(titlebar_left + 120, titlebar_top + 12))
+        time.sleep(0.2)
+        system_menu = win32gui.GetSystemMenu(hwnd, False)
+        menu_labels = [
+            menu_item_text(system_menu, index)
+            for index in range(win32gui.GetMenuItemCount(system_menu))
+        ]
+        if not any("ファイル名をコピー" in label for label in menu_labels):
+            raise AssertionError(f"title-bar system menu is missing filename copy: {menu_labels!r}")
+        if not any("フルパスをコピー" in label for label in menu_labels):
+            raise AssertionError(f"title-bar system menu is missing full-path copy: {menu_labels!r}")
+        click_system_menu_command(hwnd, 0x1F00)
+        if clipboard_text() != sample.name:
+            raise AssertionError(f"filename copy returned {clipboard_text()!r}, expected {sample.name!r}")
+        mouse.click(button="right", coords=(titlebar_left + 120, titlebar_top + 12))
+        time.sleep(0.2)
+        click_system_menu_command(hwnd, 0x1F10)
+        if clipboard_text() != str(sample.resolve()):
+            raise AssertionError(
+                f"full-path copy returned {clipboard_text()!r}, expected {str(sample.resolve())!r}"
+            )
+        record("titlebar_filename_and_full_path_copy", filename=sample.name, full_path=str(sample.resolve()))
 
         # Exercise the newly added common-settings page in the real editor.
         # Ctrl+Tab follows the native property-sheet page order to its final tab.

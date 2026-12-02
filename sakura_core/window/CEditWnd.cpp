@@ -85,6 +85,10 @@
 #define		YOHAKU_X		4		/* ウィンドウ内の枠と紙の隙間最小値 */
 #define		YOHAKU_Y		4		/* ウィンドウ内の枠と紙の隙間最小値 */
 
+// タイトルバーのシステムメニューからファイル名・パスをコピーするコマンド
+static constexpr UINT SC_COPY_DOCUMENT_FILENAME = 0x1F00;
+static constexpr UINT SC_COPY_DOCUMENT_FULL_PATH = 0x1F10;
+
 static constexpr std::size_t CSV_BATCH_EDIT_MAX_SOURCE_CHARS = 8u * 1024u * 1024u;
 static constexpr std::size_t CSV_BATCH_EDIT_MAX_RECORDS = 100000u;
 static INT_PTR CALLBACK RealtimeFilterDialogProc(HWND hwnd, UINT message, WPARAM wParam, LPARAM lParam)
@@ -3852,6 +3856,12 @@ LRESULT CEditWnd::DispatchEvent(
 		return DefWindowProc( hwnd, uMsg, wParam, lParam );
 	//To here 2003.05.31 MIK
 	case WM_SYSCOMMAND:
+		if ((wParam & 0xFFF0) == SC_COPY_DOCUMENT_FILENAME) {
+			return GetActiveView().GetCommander().HandleCommand(F_COPYFNAME, true, 0, 0, 0, 0);
+		}
+		if ((wParam & 0xFFF0) == SC_COPY_DOCUMENT_FULL_PATH) {
+			return GetActiveView().GetCommander().HandleCommand(F_COPYPATH, true, 0, 0, 0, 0);
+		}
 		// タブまとめ表示では閉じる動作はオプション指定に従う	// 2006.02.13 ryoji
 		//	Feb. 11, 2007 genta 動作を選べるように(MDI風と従来動作)
 		// 2007.02.22 ryoji Alt+F4 のデフォルト機能でモード毎の動作が得られるようになった
@@ -4216,6 +4226,18 @@ LRESULT CEditWnd::DispatchEvent(
 		OnCommand( HIWORD(wParam), LOWORD(wParam), (HWND) lParam );
 		return 0L;
 	case WM_INITMENUPOPUP:
+		if ((HMENU)wParam == ::GetSystemMenu(hwnd, FALSE)) {
+			HMENU hSystemMenu = (HMENU)wParam;
+			if (::GetMenuState(hSystemMenu, SC_COPY_DOCUMENT_FILENAME, MF_BYCOMMAND) == -1) {
+				::AppendMenuW(hSystemMenu, MF_SEPARATOR, 0, nullptr);
+				::AppendMenuW(hSystemMenu, MF_STRING, SC_COPY_DOCUMENT_FILENAME, L"ファイル名をコピー");
+				::AppendMenuW(hSystemMenu, MF_STRING, SC_COPY_DOCUMENT_FULL_PATH, L"フルパスをコピー");
+			}
+			const bool hasFilePath = GetDocument()->m_cDocFile.GetFilePathClass().IsValidPath();
+			const UINT pathItemState = MF_BYCOMMAND | (hasFilePath ? MF_ENABLED : MF_GRAYED);
+			::EnableMenuItem(hSystemMenu, SC_COPY_DOCUMENT_FILENAME, pathItemState);
+			::EnableMenuItem(hSystemMenu, SC_COPY_DOCUMENT_FULL_PATH, pathItemState);
+		}
 		InitMenu( (HMENU)wParam, (UINT)LOWORD( lParam ), (BOOL)HIWORD( lParam ) );
 		return 0L;
 	case WM_DROPFILES:
@@ -5255,6 +5277,10 @@ void CEditWnd::InitMenu( HMENU hMenu, UINT uPos, BOOL fSystemMenu )
 	cMenuItems = ::GetMenuItemCount( hMenu );
 	for (nPos = 0; nPos < cMenuItems; nPos++) {
 		EFunctionCode	id = (EFunctionCode)::GetMenuItemID(hMenu, nPos);
+		if (static_cast<UINT>(id) == SC_COPY_DOCUMENT_FILENAME ||
+			static_cast<UINT>(id) == SC_COPY_DOCUMENT_FULL_PATH) {
+			continue;
+		}
 		/* 機能が利用可能か調べる */
 		//	Jan.  8, 2006 genta 機能が有効な場合には明示的に再設定しないようにする．
 		if( ! IsFuncEnable( GetDocument(), m_pShareData, id ) ){
