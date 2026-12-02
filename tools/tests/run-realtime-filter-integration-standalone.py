@@ -56,12 +56,13 @@ close_filter = source.split("if (wID == IDC_REALTIME_FILTER_CLOSE", 1)[1].split(
 require(close_filter, "m_cToolbar.UpdateToolbar()", "refresh toolbar state immediately when the dialog closes")
 if "CloseRealtimeFilter(" in close_filter or "SetRealtimeFilterVisibleRanges({}, false)" in close_filter:
     raise SystemExit("closing the criteria dialog must preserve the applied filtered view")
-require(source, "return document && document->m_cLayoutMgr.IsRealtimeFilterActive();",
-	"keep the filter button checked while filtered results are applied")
+require(source, "return m_bRealtimeFilterButtonOn;",
+	"keep the filter button checked until the explicit Clear action")
 invalidate_filter = source.split("void CEditWnd::InvalidateRealtimeFilterResults", 1)[1].split("void CEditWnd::ContinueRealtimeFilterScan", 1)[0]
 require(invalidate_filter, "m_cToolbar.UpdateToolbar()", "turn the filter button off when Clear restores the source")
 toggle_filter = source.split("void CEditWnd::ToggleRealtimeFilter()", 1)[1].split("void CEditWnd::", 1)[0]
 require(toggle_filter, "::ShowWindow(m_hwndRealtimeFilterBar, SW_SHOW)", "reopen the criteria window from the toolbar")
+require(toggle_filter, "m_bRealtimeFilterButtonOn = true", "light the filter control when filtering is first opened")
 require(toggle_filter, "SWP_NOMOVE | SWP_NOSIZE | SWP_SHOWWINDOW", "raise the existing criteria window without resetting it")
 if "CloseRealtimeFilter();" in toggle_filter:
     raise SystemExit("toolbar click still exits filter mode")
@@ -71,6 +72,7 @@ require(filter_template, '"クリア"', "label the condition reset action as Cle
 require(filter_template, '"該当行マーク"', "provide a filter-match bookmark action")
 require(source, "case IDC_REALTIME_FILTER_MARK:", "handle filter-match bookmark action")
 clear_filter = source.split("case IDC_REALTIME_FILTER_CLEAR:", 1)[1].split("case IDC_REALTIME_FILTER_RUN:", 1)[0]
+require(clear_filter, "m_bRealtimeFilterButtonOn = false", "turn off the filter control only from Clear")
 require(clear_filter, "InvalidateRealtimeFilterResults()", "clear applied results only from the explicit Clear action")
 require(source, "CBookmarkGetter(line).IsBookmarked()", "inspect bookmark state for matching rows")
 require(source, "CBookmarkSetter(line).SetBookmark(setBookmarks)", "toggle matching-row bookmarks on or off")

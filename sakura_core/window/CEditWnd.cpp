@@ -486,6 +486,7 @@ void CEditWnd::ToggleRealtimeFilter()
 		DarkMode::setChildCtrlsSubclassAndTheme(m_hwndRealtimeFilterBar);
 	}
 	m_bRealtimeFilterMode = true;
+	m_bRealtimeFilterButtonOn = true;
 	::ShowWindow(m_hwndRealtimeFilterBar, SW_SHOW);
 	if (m_hwndRealtimeFilterList) ::ShowWindow(m_hwndRealtimeFilterList, SW_HIDE);
 	for (int id = IDC_REALTIME_FILTER_INCLUDE_LABEL; id <= IDC_REALTIME_FILTER_MARK; ++id) {
@@ -518,8 +519,7 @@ void CEditWnd::ToggleRealtimeFilter()
 
 bool CEditWnd::IsRealtimeFilterEnabled() const noexcept
 {
-	const CEditDoc* document = GetDocument();
-	return document && document->m_cLayoutMgr.IsRealtimeFilterActive();
+	return m_bRealtimeFilterButtonOn;
 }
 
 void CEditWnd::NotifyRealtimeFilterDocumentLoading(CEditDoc* document)
@@ -607,6 +607,7 @@ void CEditWnd::CloseRealtimeFilter(bool refreshLayout)
 {
 	if (!m_bRealtimeFilterMode) return;
 	m_bRealtimeFilterMode = false;
+	m_bRealtimeFilterButtonOn = false;
 	m_bRealtimeFilterDocumentLoading = false;
 	m_bRealtimeFilterScanActive = false;
 	::KillTimer(GetHwnd(), IDT_REALTIME_FILTER_SCAN);
@@ -5004,6 +5005,7 @@ void CEditWnd::OnCommand( WORD wNotifyCode, WORD wID , HWND hwndCtl )
 	if (hwndCtl && wNotifyCode == BN_CLICKED) {
 		switch (wID) {
 		case IDC_REALTIME_FILTER_CLEAR:
+			m_bRealtimeFilterButtonOn = false;
 			::SetWindowTextW(m_hwndRealtimeFilterInclude, L"");
 			::SetWindowTextW(m_hwndRealtimeFilterExclude, L"");
 			::SendMessageW(m_hwndRealtimeFilterLogic, CB_SETCURSEL, 0, 0);

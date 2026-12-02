@@ -570,6 +570,7 @@ private:
 	std::size_t m_nRealtimeFilterScannedLines = 0;
 	std::size_t m_nRealtimeFilterTotalLines = 0;
 	bool m_bRealtimeFilterMode = false;
+	bool m_bRealtimeFilterButtonOn = false;
 	bool m_bRealtimeFilterDocumentLoading = false;
 	bool m_bRealtimeFilterBatchInFlight = false;
 	bool m_bRealtimeFilterHasPendingBatch = false;
