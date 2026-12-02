@@ -3797,23 +3797,6 @@ LRESULT CEditWnd::DispatchEvent(
 
 	case WM_ACTIVATEAPP:
 		m_bIsActiveApp = (wParam != 0);	// 自アプリがアクティブかどうか
-		if (m_bIsActiveApp) {
-			// A modifier can remain set in this thread's keyboard queue when the
-			// window is activated by a shortcut and its key-up is delivered elsewhere.
-			// Reconcile only stale Control state; never clear a physically held key.
-			BYTE keyboardState[256]{};
-			if (::GetKeyboardState(keyboardState)) {
-				bool keyboardStateChanged = false;
-				for (const int key : { VK_CONTROL, VK_LCONTROL, VK_RCONTROL }) {
-					if ((keyboardState[key] & 0x80) != 0 &&
-						(::GetAsyncKeyState(key) & 0x8000) == 0) {
-						keyboardState[key] &= 0x7F;
-						keyboardStateChanged = true;
-					}
-				}
-				if (keyboardStateChanged) ::SetKeyboardState(keyboardState);
-			}
-		}
 
 		// アクティブ化なら編集ウィンドウリストの先頭に移動する		// 2007.04.08 ryoji WM_SETFOCUS から移動
 		if( m_bIsActiveApp ){

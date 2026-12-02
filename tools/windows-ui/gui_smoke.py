@@ -222,13 +222,29 @@ def main() -> int:
         window.set_focus()
         if not window.is_visible() or not window.is_enabled():
             raise AssertionError("main Sakura window is not visible and enabled")
-        control_thread_down = bool(win32api.GetKeyState(win32con.VK_CONTROL) & 0x8000)
-        control_physical_down = bool(win32api.GetAsyncKeyState(win32con.VK_CONTROL) & 0x8000)
-        if control_thread_down and not control_physical_down:
-            raise AssertionError("Sakura retained a stale Ctrl-down state immediately after startup")
-        record("startup_control_key_state", thread_down=control_thread_down,
-               physical_down=control_physical_down)
+        # GetKeyState here reads the TEST thread, not Sakura's input queue.
+        # Retain session observations without claiming to inspect the editor.
+        # The keyboard_edit_and_save scenario below verifies actual typing.
+        control_session_down = bool(win32api.GetAsyncKeyState(win32con.VK_CONTROL) & 0x8000)
+        record("startup_control_session_observation", session_down=control_session_down,
+               editor_thread_state="not_measured")
         hwnd = window.handle
+        # Before sending ANY modifier shortcut, send an ordinary virtual X key.
+        # A stuck Control key turns this into Cut rather than inserting text.
+        # Save/Undo through native commands so they cannot release a stuck Ctrl
+        # and accidentally hide the startup defect being measured.
+        window.type_keys("x", vk_packet=False)
+        win32gui.SendMessage(hwnd, win32con.WM_COMMAND, 30121, 0)  # F_FILESAVE_QUIET
+        deadline = time.time() + 5
+        while sample.read_bytes() != b"x" + original and time.time() < deadline:
+            time.sleep(0.1)
+        if sample.read_bytes() != b"x" + original:
+            raise AssertionError("ordinary X after startup was not inserted at the initial caret; check stuck modifiers")
+        win32gui.SendMessage(hwnd, win32con.WM_COMMAND, 30210, 0)  # F_UNDO
+        win32gui.SendMessage(hwnd, win32con.WM_COMMAND, 30121, 0)
+        if sample.read_bytes() != original:
+            raise AssertionError("could not restore startup typing probe with Undo")
+        record("startup_plain_key_without_modifier_shortcuts", inserted="x", restored=True)
         evidence["window_title"] = window.window_text()
         evidence["window_handle"] = hwnd
         width = max(640, int(screen_width * 0.92))

@@ -96,12 +96,17 @@ require(source, "textfilter::ParseTerms(value)", "use the tested parser for UI c
 require(source, "m_bRealtimeFilterScanActive = false;", "clear scan-active state on error paths")
 require(source, "::SetFocus(m_hwndRealtimeFilterInclude);", "restore condition editing after a completed search")
 
-# A stale Ctrl-down state must be reconciled when Sakura receives activation.
+# Flow's cross-computer modifier issue is external to Sakura. Activation must
+# not rewrite keyboard state or synthesize key transitions as a workaround.
 activate_app = source.split("case WM_ACTIVATEAPP:", 1)[1].split("case WM_ENABLE:", 1)[0]
-require(activate_app, "GetKeyboardState(keyboardState)", "read the thread keyboard state on activation")
-require(activate_app, "GetAsyncKeyState(key)", "compare against the physical keyboard state")
-require(activate_app, "SetKeyboardState(keyboardState)", "clear stale modifier state")
-require(activate_app, "if (m_bIsActiveApp)", "leave keyboard state unchanged when deactivating")
+for keyboard_api in ("GetKeyboardState(", "GetAsyncKeyState(", "SetKeyboardState(",
+                     "SendInput(", "keybd_event("):
+    if keyboard_api in activate_app:
+        raise SystemExit(f"activation must not manipulate modifier state: {keyboard_api}")
+require(activate_app, "m_bIsActiveApp = (wParam != 0)", "track native activation state")
+require(activate_app, "ClearMouseState();", "retain normal mouse-state cleanup")
+require(activate_app, "UpdateCaption();", "retain activation caption update")
+require(activate_app, "Timer_ONOFF( m_bIsActiveApp )", "retain activation timers")
 
 # Results are version-tagged and cancellation invalidates queued messages.
 require(source, "result->documentVersion != GetDocument()->m_uCurlSyntaxVersion", "reject stale document results")
