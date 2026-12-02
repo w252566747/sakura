@@ -1223,7 +1223,7 @@ def main() -> int:
         )).sum)
         if gutter_change < 1000:
             raise AssertionError(f"clicking the visible fold gutter did not collapse the block: {gutter_change}")
-        window.click_input(coords=(38, 92))
+        window.click_input(coords=(22, 92))
         time.sleep(0.3)
         gutter_expanded = window.capture_as_image()
         gutter_restore_change = sum(ImageStat.Stat(ImageChops.difference(
