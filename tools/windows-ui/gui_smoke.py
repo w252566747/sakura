@@ -760,14 +760,45 @@ def main() -> int:
             raise AssertionError(f"copy after editing in filter mode failed: {copied_match!r}")
         # Paste the copied row into a separate document and ensure the source
         # file remains untouched until Ctrl+S is explicitly invoked.
-        window.set_focus()
-        window.type_keys("^n")
-        time.sleep(0.5)
-        paste_window = app.top_window()
-        paste_window.wait("visible enabled", timeout=10)
+        # Sakura opens a new document in a separate editor process. Dispatch
+        # the native command, then find that new top-level window globally;
+        # the Application object is attached only to the original process.
+        desktop = Desktop(backend="win32")
+        existing_windows = {
+            candidate.handle for candidate in desktop.windows()
+            if candidate.is_visible() and candidate.is_enabled()
+        }
+        win32gui.SendMessage(window.handle, win32con.WM_COMMAND, 30101, 0)  # F_FILENEW
+        deadline = time.time() + 10
+        new_window_handle = None
+        while time.time() < deadline:
+            for candidate in desktop.windows():
+                if (candidate.handle not in existing_windows and candidate.is_visible()
+                        and candidate.is_enabled()
+                        and candidate.class_name() == window.class_name()
+                        and sample.name.casefold() not in candidate.window_text().casefold()):
+                    new_window_handle = candidate.handle
+                    break
+            if new_window_handle is not None:
+                break
+            time.sleep(0.1)
+        if new_window_handle is None:
+            raise AssertionError("F_FILENEW did not open a separate Sakura editor window")
+        paste_window = desktop.window(handle=new_window_handle)
         paste_window.set_focus()
-        paste_window.type_keys("^v")
-        copy_entire_document(paste_window.handle, paste_window)
+        new_editor_views: list[int] = []
+        def collect_new_editor_view(hwnd: int, _context: object) -> bool:
+            if win32gui.GetClassName(hwnd).startswith("SakuraView") and win32gui.IsWindowVisible(hwnd):
+                new_editor_views.append(hwnd)
+            return True
+
+        win32gui.EnumChildWindows(paste_window.handle, collect_new_editor_view, None)
+        if not new_editor_views:
+            raise AssertionError("new Sakura document did not expose a visible editor control")
+        new_editor_control = desktop.window(handle=new_editor_views[0])
+        new_editor_control.set_focus()
+        new_editor_control.type_keys("^v")
+        copy_entire_document(paste_window.handle, new_editor_control)
         pasted_text = wait_clipboard_text(copied_match)
         if pasted_text != copied_match:
             raise AssertionError(f"pasting the filtered result into a new document failed: {pasted_text!r}")
