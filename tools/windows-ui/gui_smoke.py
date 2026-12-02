@@ -323,6 +323,18 @@ def main() -> int:
                interior_rgb=list(center_pixel), corner_rgb=list(corner_pixel),
                label_center=text_center, button_width=item_capture.width)
 
+        # Check the migrated feature default before titlebar checks can fail.
+        window.menu_select("Option->Common Settings")
+        settings = app.window(title="Common Setting")
+        settings.wait("visible enabled", timeout=15)
+        fold_feature = select_settings_control(settings, 1761, "Button")
+        settings.capture_as_image().save(output / "02-settings-extension.png")
+        if int(fold_feature.get_check_state()) != 0:
+            raise AssertionError("code folding is enabled by default; the feature checkbox must start unchecked")
+        settings.child_window(control_id=2).click()
+        settings.wait_not("visible", timeout=10)
+        record("code_folding_default_disabled", feature_checkbox_id=1761, checked=False)
+
         # The filename area of the native title bar must expose the two copy
         # commands while preserving the standard system menu.
         titlebar_left, titlebar_top, _, _ = win32gui.GetWindowRect(hwnd)
