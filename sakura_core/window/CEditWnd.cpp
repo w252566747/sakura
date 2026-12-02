@@ -89,6 +89,20 @@
 static constexpr UINT SC_COPY_DOCUMENT_FILENAME = 0x1F00;
 static constexpr UINT SC_COPY_DOCUMENT_FULL_PATH = 0x1F10;
 
+static void EnsureTitleBarCopyMenu(HWND hwnd, bool hasFilePath)
+{
+	HMENU hSystemMenu = ::GetSystemMenu(hwnd, FALSE);
+	if (!hSystemMenu) return;
+	if (::GetMenuState(hSystemMenu, SC_COPY_DOCUMENT_FILENAME, MF_BYCOMMAND) == -1) {
+		::AppendMenuW(hSystemMenu, MF_SEPARATOR, 0, nullptr);
+		::AppendMenuW(hSystemMenu, MF_STRING, SC_COPY_DOCUMENT_FILENAME, L"ファイル名をコピー");
+		::AppendMenuW(hSystemMenu, MF_STRING, SC_COPY_DOCUMENT_FULL_PATH, L"フルパスをコピー");
+	}
+	const UINT pathItemState = MF_BYCOMMAND | (hasFilePath ? MF_ENABLED : MF_GRAYED);
+	::EnableMenuItem(hSystemMenu, SC_COPY_DOCUMENT_FILENAME, pathItemState);
+	::EnableMenuItem(hSystemMenu, SC_COPY_DOCUMENT_FULL_PATH, pathItemState);
+}
+
 static constexpr std::size_t CSV_BATCH_EDIT_MAX_SOURCE_CHARS = 8u * 1024u * 1024u;
 static constexpr std::size_t CSV_BATCH_EDIT_MAX_RECORDS = 100000u;
 static INT_PTR CALLBACK RealtimeFilterDialogProc(HWND hwnd, UINT message, WPARAM wParam, LPARAM lParam)
@@ -3673,6 +3687,12 @@ LRESULT CEditWnd::DispatchEvent(
 	case WM_MENUCHAR:
 		/* メニューアクセスキー押下時の処理(WM_MENUCHAR処理) */
 		return m_cMenuDrawer.OnMenuChar( hwnd, uMsg, wParam, lParam );
+	case WM_NCRBUTTONUP:
+		if (wParam == HTCAPTION) {
+			EnsureTitleBarCopyMenu(hwnd,
+				GetDocument() && GetDocument()->m_cDocFile.GetFilePathClass().IsValidPath());
+		}
+		return ::DefWindowProc(hwnd, uMsg, wParam, lParam);
 
 	// 2007.09.09 Moca 互換BMPによる画面バッファ
 	case WM_SHOWWINDOW:
@@ -4225,18 +4245,16 @@ LRESULT CEditWnd::DispatchEvent(
 	case WM_COMMAND:
 		OnCommand( HIWORD(wParam), LOWORD(wParam), (HWND) lParam );
 		return 0L;
+	case WM_INITMENU:
+		if ((HMENU)wParam == ::GetSystemMenu(hwnd, FALSE)) {
+			EnsureTitleBarCopyMenu(hwnd,
+				GetDocument() && GetDocument()->m_cDocFile.GetFilePathClass().IsValidPath());
+		}
+		return ::DefWindowProc(hwnd, uMsg, wParam, lParam);
 	case WM_INITMENUPOPUP:
 		if ((HMENU)wParam == ::GetSystemMenu(hwnd, FALSE)) {
-			HMENU hSystemMenu = (HMENU)wParam;
-			if (::GetMenuState(hSystemMenu, SC_COPY_DOCUMENT_FILENAME, MF_BYCOMMAND) == -1) {
-				::AppendMenuW(hSystemMenu, MF_SEPARATOR, 0, nullptr);
-				::AppendMenuW(hSystemMenu, MF_STRING, SC_COPY_DOCUMENT_FILENAME, L"ファイル名をコピー");
-				::AppendMenuW(hSystemMenu, MF_STRING, SC_COPY_DOCUMENT_FULL_PATH, L"フルパスをコピー");
-			}
-			const bool hasFilePath = GetDocument()->m_cDocFile.GetFilePathClass().IsValidPath();
-			const UINT pathItemState = MF_BYCOMMAND | (hasFilePath ? MF_ENABLED : MF_GRAYED);
-			::EnableMenuItem(hSystemMenu, SC_COPY_DOCUMENT_FILENAME, pathItemState);
-			::EnableMenuItem(hSystemMenu, SC_COPY_DOCUMENT_FULL_PATH, pathItemState);
+			EnsureTitleBarCopyMenu(hwnd,
+				GetDocument() && GetDocument()->m_cDocFile.GetFilePathClass().IsValidPath());
 		}
 		InitMenu( (HMENU)wParam, (UINT)LOWORD( lParam ), (BOOL)HIWORD( lParam ) );
 		return 0L;
