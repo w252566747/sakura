@@ -1356,6 +1356,20 @@ def main() -> int:
         if multicursor_control is not None:
             raise AssertionError("multi-cursor toolbar button should be removed")
         record("multi_cursor_toolbar_button_removed")
+        # Folding is intentionally disabled by default; enable it explicitly
+        # here so this integration case tests folding with rainbow brackets.
+        window.menu_select("Option->Common Settings")
+        settings = app.window(title="Common Setting")
+        settings.wait("visible enabled", timeout=15)
+        fold_feature = select_settings_control(settings, 1761, "Button")
+        if int(fold_feature.get_check_state()) == 0:
+            fold_feature.click_input()
+        if int(fold_feature.get_check_state()) != 1:
+            raise AssertionError("could not enable code folding for the folding/rainbow interaction test")
+        settings.child_window(control_id=1).click()
+        settings.wait_not("visible", timeout=10)
+        window.set_focus()
+        time.sleep(0.3)
         window.maximize()
         window.click_input(coords=(90, 92))
         fold_control = toolbar_button(window, 31575)  # F_CODEFOLD_TOGGLE
@@ -1425,6 +1439,16 @@ def main() -> int:
         if fold_restore_change > fold_change:
             raise AssertionError("code-fold expand action did not restore the editor while rainbow brackets were enabled")
         click_toolbar_button(rainbow_toolbar, rainbow_index)
+        window.menu_select("Option->Common Settings")
+        settings = app.window(title="Common Setting")
+        settings.wait("visible enabled", timeout=15)
+        fold_feature = select_settings_control(settings, 1761, "Button")
+        if int(fold_feature.get_check_state()) != 0:
+            fold_feature.click_input()
+        if int(fold_feature.get_check_state()) != 0:
+            raise AssertionError("could not restore code folding to its disabled default after interaction test")
+        settings.child_window(control_id=1).click()
+        settings.wait_not("visible", timeout=10)
         record("code_fold_collapse_expand_and_source_preservation",
                collapsed_pixel_delta=fold_change, expanded_pixel_delta=fold_restore_change,
                folded_with_rainbow_pixel_delta=interaction_change, expanded_while_rainbow_enabled=True,
