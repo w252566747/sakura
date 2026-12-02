@@ -1182,11 +1182,6 @@ def main() -> int:
         app.wait_for_process_exit(timeout=20)
         record("close_curl_test_application")
 
-        multicursor_control = toolbar_button(window, 0x7CDC)  # retired toolbar command ID
-        if multicursor_control is not None:
-            raise AssertionError("multi-cursor toolbar button should be removed")
-        record("multi_cursor_toolbar_button_removed")
-
         fold_sample = output / "gui-smoke-fold.cpp"
         fold_original = (
             "int main() {\r\n"
@@ -1207,6 +1202,10 @@ def main() -> int:
             window = app.top_window()
         if fold_sample.name.casefold() not in window.window_text().casefold():
             raise AssertionError(f"Sakura did not open the code-fold fixture: {window.window_text()!r}")
+        multicursor_control = toolbar_button(window, 0x7CDC)  # retired toolbar command ID
+        if multicursor_control is not None:
+            raise AssertionError("multi-cursor toolbar button should be removed")
+        record("multi_cursor_toolbar_button_removed")
         window.maximize()
         window.click_input(coords=(90, 92))
         fold_control = toolbar_button(window, 31575)  # F_CODEFOLD_TOGGLE
