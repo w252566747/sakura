@@ -122,6 +122,87 @@ HBITMAP CreateMarkerSwatchBitmap(COLORREF color, int width, int height)
 	}
 	return bitmap;
 }
+
+bool IsCustomDrawEnhancementButton(UINT command)
+{
+	return command == CURL_SYNTAX_BUTTON || command == RAINBOW_BRACKET_BUTTON ||
+		command == CODEFOLD_BUTTON || command == REALTIME_FILTER_BUTTON ||
+		(command >= WORDMARKER_BUTTON_BASE && command <= WORDMARKER_OVERFLOW_BUTTON);
+}
+
+void DrawCustomEnhancementButton(HWND toolbar, NMTBCUSTOMDRAW* customDraw)
+{
+	const UINT command = static_cast<UINT>(customDraw->nmcd.dwItemSpec);
+	const int index = static_cast<int>(::SendMessage(toolbar, TB_COMMANDTOINDEX, command, 0));
+	if (index < 0) return;
+
+	TBBUTTON button{};
+	if (!::SendMessage(toolbar, TB_GETBUTTON, index, reinterpret_cast<LPARAM>(&button))) return;
+
+	const RECT rect = customDraw->nmcd.rc;
+	const bool enabled = (::SendMessage(toolbar, TB_ISBUTTONENABLED, command, 0) & 0x01) != 0;
+	const bool checked = (::SendMessage(toolbar, TB_ISBUTTONCHECKED, command, 0) & 0x01) != 0;
+	const bool pressed = (customDraw->nmcd.uItemState & CDIS_SELECTED) != 0;
+	const bool hot = (customDraw->nmcd.uItemState & CDIS_HOT) != 0;
+	if (checked || hot || pressed) {
+		COLORREF background = checked ? RGB(255, 255, 255) : GetSysColor(COLOR_BTNFACE);
+		if (pressed) background = GetSysColor(COLOR_3DFACE);
+		HBRUSH brush = ::CreateSolidBrush(background);
+		if (brush) {
+			const int saved = ::SaveDC(customDraw->nmcd.hdc);
+			if (saved) {
+				HGDIOBJ oldBrush = ::SelectObject(customDraw->nmcd.hdc, brush);
+				HGDIOBJ oldPen = ::SelectObject(customDraw->nmcd.hdc, ::GetStockObject(NULL_PEN));
+				::RoundRect(customDraw->nmcd.hdc, rect.left + 1, rect.top + 1,
+					rect.right - 1, rect.bottom - 1, DpiScaleX(8), DpiScaleY(8));
+				::SelectObject(customDraw->nmcd.hdc, oldPen);
+				::SelectObject(customDraw->nmcd.hdc, oldBrush);
+				::RestoreDC(customDraw->nmcd.hdc, saved);
+			}
+			::DeleteObject(brush);
+		}
+	}
+
+	std::wstring label;
+	const LRESULT labelLength = ::SendMessageW(toolbar, TB_GETBUTTONTEXTW, command, 0);
+	if (labelLength > 0 && labelLength < 256) {
+		label.resize(static_cast<size_t>(labelLength) + 1);
+		const LRESULT copied = ::SendMessageW(toolbar, TB_GETBUTTONTEXTW, command,
+			reinterpret_cast<LPARAM>(label.data()));
+		label.resize(copied > 0 ? static_cast<size_t>(copied) : 0);
+	}
+
+	RECT textRect = rect;
+	const HIMAGELIST imageList = reinterpret_cast<HIMAGELIST>(
+		::SendMessage(toolbar, TB_GETIMAGELIST, 0, 0));
+	int imageWidth = 0;
+	int imageHeight = 0;
+	if (button.iBitmap >= 0 && imageList && ::ImageList_GetIconSize(imageList, &imageWidth, &imageHeight)) {
+		const int imageX = rect.left + DpiScaleX(5);
+		const int imageY = rect.top + ((rect.bottom - rect.top) - imageHeight) / 2;
+		const UINT drawStyle = enabled ? ILD_TRANSPARENT : ILD_BLEND50;
+		::ImageList_Draw(imageList, button.iBitmap, customDraw->nmcd.hdc, imageX, imageY, drawStyle);
+		textRect.left = imageX + imageWidth + DpiScaleX(4);
+		textRect.right -= DpiScaleX(4);
+	} else {
+		textRect.left += DpiScaleX(4);
+		textRect.right -= DpiScaleX(4);
+	}
+
+	if (!label.empty()) {
+		const HFONT font = reinterpret_cast<HFONT>(::SendMessage(toolbar, WM_GETFONT, 0, 0));
+		const int saved = ::SaveDC(customDraw->nmcd.hdc);
+		if (saved) {
+			if (font) ::SelectObject(customDraw->nmcd.hdc, font);
+			::SetBkMode(customDraw->nmcd.hdc, TRANSPARENT);
+			::SetTextColor(customDraw->nmcd.hdc,
+				enabled ? GetSysColor(COLOR_BTNTEXT) : GetSysColor(COLOR_GRAYTEXT));
+			::DrawTextW(customDraw->nmcd.hdc, label.c_str(), static_cast<int>(label.size()), &textRect,
+				DT_CENTER | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX);
+			::RestoreDC(customDraw->nmcd.hdc, saved);
+		}
+	}
+}
 }
 
 CMainToolBar::CMainToolBar(CEditWnd* pOwner)
@@ -185,6 +266,20 @@ LRESULT CALLBACK CMainToolBar::ToolBarWndProc(HWND hWnd, UINT msg, WPARAM wParam
 {
 	auto* self = reinterpret_cast<CMainToolBar*>(dwRefData);
 	switch (msg) {
+	case WM_NOTIFY:
+		if (self && hWnd == self->m_pOwner->GetHwnd() && lParam != 0) {
+			auto* header = reinterpret_cast<NMHDR*>(lParam);
+			if (header->hwndFrom == self->m_hwndEnhancementToolBar && header->code == NM_CUSTOMDRAW) {
+				auto* customDraw = reinterpret_cast<NMTBCUSTOMDRAW*>(lParam);
+				if (customDraw->nmcd.dwDrawStage == CDDS_PREPAINT) return CDRF_NOTIFYITEMDRAW;
+				if (customDraw->nmcd.dwDrawStage == CDDS_ITEMPREPAINT &&
+					IsCustomDrawEnhancementButton(static_cast<UINT>(customDraw->nmcd.dwItemSpec))) {
+					DrawCustomEnhancementButton(self->m_hwndEnhancementToolBar, customDraw);
+					return CDRF_SKIPDEFAULT;
+				}
+			}
+		}
+		break;
 	case WM_COMMAND:
 		if (self && HIWORD(wParam) == 0) {
 			const UINT command = LOWORD(wParam);
@@ -1076,11 +1171,11 @@ void CMainToolBar::RefreshCurlSyntaxControl()
 		labels.push_back(L'\0');
 		labels.append(L"折りたたみ");
 		labels.push_back(L'\0');
+		labels.append(L"フィルター");
+		labels.push_back(L'\0');
 		labels.append(L"前へ");
 		labels.push_back(L'\0');
 		labels.append(L"次へ");
-		labels.push_back(L'\0');
-		labels.append(L"フィルター");
 		labels.push_back(L'\0');
 		labels.push_back(L'\0');
 		const int stringBase = static_cast<int>(::SendMessageW(m_hwndEnhancementToolBar,
@@ -1103,22 +1198,22 @@ void CMainToolBar::RefreshCurlSyntaxControl()
 		buttons[3].fsState = TBSTATE_ENABLED;
 		buttons[3].fsStyle = BTNS_BUTTON | BTNS_AUTOSIZE | BTNS_SHOWTEXT;
 		buttons[3].iString = stringBase + 2;
-		buttons[4].iBitmap = DpiScaleX(3);
-		buttons[4].fsStyle = BTNS_SEP;
-		buttons[5].iBitmap = 0;
-		buttons[5].idCommand = WORDMARKER_PREVIOUS_BUTTON;
-		buttons[5].fsState = 0;
-		buttons[5].fsStyle = BTNS_BUTTON | BTNS_AUTOSIZE | BTNS_SHOWTEXT;
-		buttons[5].iString = stringBase + 3;
-		buttons[6].iBitmap = 1;
-		buttons[6].idCommand = WORDMARKER_NEXT_BUTTON;
+		buttons[4].iBitmap = I_IMAGENONE;
+		buttons[4].idCommand = REALTIME_FILTER_BUTTON;
+		buttons[4].fsState = TBSTATE_ENABLED;
+		buttons[4].fsStyle = BTNS_CHECK | BTNS_AUTOSIZE | BTNS_SHOWTEXT;
+		buttons[4].iString = stringBase + 3;
+		buttons[5].iBitmap = DpiScaleX(3);
+		buttons[5].fsStyle = BTNS_SEP;
+		buttons[6].iBitmap = 0;
+		buttons[6].idCommand = WORDMARKER_PREVIOUS_BUTTON;
 		buttons[6].fsState = 0;
 		buttons[6].fsStyle = BTNS_BUTTON | BTNS_AUTOSIZE | BTNS_SHOWTEXT;
 		buttons[6].iString = stringBase + 4;
-		buttons[7].iBitmap = I_IMAGENONE;
-		buttons[7].idCommand = REALTIME_FILTER_BUTTON;
-		buttons[7].fsState = TBSTATE_ENABLED;
-		buttons[7].fsStyle = BTNS_CHECK | BTNS_AUTOSIZE | BTNS_SHOWTEXT;
+		buttons[7].iBitmap = 1;
+		buttons[7].idCommand = WORDMARKER_NEXT_BUTTON;
+		buttons[7].fsState = 0;
+		buttons[7].fsStyle = BTNS_BUTTON | BTNS_AUTOSIZE | BTNS_SHOWTEXT;
 		buttons[7].iString = stringBase + 5;
 		buttons[8].iBitmap = DpiScaleX(3);
 		buttons[8].idCommand = WORDMARKER_SPACER_BUTTON;

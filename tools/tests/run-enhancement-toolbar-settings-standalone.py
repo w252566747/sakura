@@ -14,10 +14,26 @@ def check_toolbar_wiring() -> None:
     settings_io = (ROOT / "sakura_core/env/CShareData_IO.cpp").read_text(encoding="utf-8-sig")
     assert "ShowEnhancementToolbarMenu(point)" in toolbar
     assert "TB_HIDEBUTTON" in toolbar
+    assert "header->code == NM_CUSTOMDRAW" in toolbar
+    assert "CDRF_NOTIFYITEMDRAW" in toolbar and "CDRF_SKIPDEFAULT" in toolbar
+    assert "::RoundRect(customDraw->nmcd.hdc" in toolbar
+    assert "checked ? RGB(255, 255, 255)" in toolbar
+    assert "DT_CENTER | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX" in toolbar
+    draw_filter = toolbar.split("bool IsCustomDrawEnhancementButton(UINT command)", 1)[1].split("\n}", 1)[0]
+    for command in ("CURL_SYNTAX_BUTTON", "RAINBOW_BRACKET_BUTTON", "CODEFOLD_BUTTON",
+                    "REALTIME_FILTER_BUTTON", "WORDMARKER_BUTTON_BASE"):
+        assert command in draw_filter
+    assert "WORDMARKER_PREVIOUS_BUTTON" not in draw_filter
+    assert "WORDMARKER_NEXT_BUTTON" not in draw_filter
+    assert "WORDMARKER_OVERFLOW_BUTTON" in draw_filter
     for group in ("CurlSyntax", "RainbowBracket", "MarkerNavigation", "RealtimeFilter",
                   "CodeFolding"):
         assert f"enhancementtoolbar::Group::{group}" in toolbar
     assert "buttons[3].idCommand = CODEFOLD_BUTTON" in toolbar
+    assert "buttons[4].idCommand = REALTIME_FILTER_BUTTON" in toolbar
+    assert "buttons[6].idCommand = WORDMARKER_PREVIOUS_BUTTON" in toolbar
+    assert toolbar.index('labels.append(L"折りたたみ")') < toolbar.index('labels.append(L"フィルター")')
+    assert toolbar.index('labels.append(L"フィルター")') < toolbar.index('labels.append(L"前へ")')
     assert "MULTICURSOR_BUTTON" not in toolbar
     assert "ShowMultiCursorMenu" not in toolbar
     commander = (ROOT / "sakura_core/cmd/CViewCommander.cpp").read_text(encoding="utf-8-sig")
