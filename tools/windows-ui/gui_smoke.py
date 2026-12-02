@@ -195,7 +195,7 @@ def main() -> int:
             win32clipboard.EmptyClipboard()
         finally:
             win32clipboard.CloseClipboard()
-        control.type_keys("^c")
+        win32gui.SendMessage(owner_hwnd, win32con.WM_COMMAND, 30602, 0)  # F_COPY
 
     app: Application | None = None
     try:
@@ -333,14 +333,14 @@ def main() -> int:
             win32clipboard.SetClipboardText(expected_edited_document, win32con.CF_UNICODETEXT)
         finally:
             win32clipboard.CloseClipboard()
-        editor_control.type_keys("^v")
+        win32gui.SendMessage(window.handle, win32con.WM_COMMAND, 30604, 0)  # F_PASTE
         win32gui.SendMessage(window.handle, win32con.WM_COMMAND, 30401, 0)  # F_SELECTALL
         win32clipboard.OpenClipboard()
         try:
             win32clipboard.EmptyClipboard()
         finally:
             win32clipboard.CloseClipboard()
-        editor_control.type_keys("^c")
+        win32gui.SendMessage(window.handle, win32con.WM_COMMAND, 30602, 0)  # F_COPY
         edited_document = ""
         clipboard_deadline = time.time() + 2
         while not edited_document and time.time() < clipboard_deadline:
@@ -797,7 +797,7 @@ def main() -> int:
             raise AssertionError("new Sakura document did not expose a visible editor control")
         new_editor_control = desktop.window(handle=new_editor_views[0])
         new_editor_control.set_focus()
-        new_editor_control.type_keys("^v")
+        win32gui.SendMessage(paste_window.handle, win32con.WM_COMMAND, 30604, 0)  # F_PASTE
         copy_entire_document(paste_window.handle, new_editor_control)
         pasted_text = wait_clipboard_text(copied_match)
         if pasted_text != copied_match:
