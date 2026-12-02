@@ -4961,21 +4961,38 @@ void CEditWnd::OnCommand( WORD wNotifyCode, WORD wID , HWND hwndCtl )
 		case IDC_REALTIME_FILTER_RUN:
 			StartRealtimeFilterScan();
 			return;
-		case IDC_REALTIME_FILTER_MARK:
+		case IDC_REALTIME_FILTER_MARK: {
 			if (!m_bRealtimeFilterScanComplete || !GetDocument()) {
 				SendStatusMessage(L"先に［検索実行］を完了してください。");
 				return;
 			}
+			bool hasMatchedLine = false;
+			bool allMatchedLinesBookmarked = true;
+			for (const std::size_t lineIndex : m_vRealtimeFilterMatches) {
+				if (lineIndex > static_cast<std::size_t>(std::numeric_limits<Int>::max())) continue;
+				if (const CDocLine* line = GetDocument()->m_cDocLineMgr.GetLine(
+					CLogicInt(static_cast<Int>(lineIndex)))) {
+					hasMatchedLine = true;
+					if (!CBookmarkGetter(line).IsBookmarked()) allMatchedLinesBookmarked = false;
+				}
+			}
+			if (!hasMatchedLine) {
+				SendStatusMessage(L"該当する行がありません。");
+				return;
+			}
+			const bool setBookmarks = !allMatchedLinesBookmarked;
 			for (const std::size_t lineIndex : m_vRealtimeFilterMatches) {
 				if (lineIndex > static_cast<std::size_t>(std::numeric_limits<Int>::max())) continue;
 				if (CDocLine* line = GetDocument()->m_cDocLineMgr.GetLine(
 					CLogicInt(static_cast<Int>(lineIndex)))) {
-					CBookmarkSetter(line).SetBookmark(true);
+					CBookmarkSetter(line).SetBookmark(setBookmarks);
 				}
 			}
 			Views_Redraw();
-			SendStatusMessage((L"該当行 " + std::to_wstring(m_vRealtimeFilterMatches.size()) + L" 行にマークしました。").c_str());
+			SendStatusMessage((L"該当行 " + std::to_wstring(m_vRealtimeFilterMatches.size()) + L" 行のマークを" +
+				(setBookmarks ? L"設定しました。" : L"解除しました。")).c_str());
 			return;
+		}
 		case IDC_REALTIME_FILTER_CANCEL:
 			if (!m_bRealtimeFilterScanActive) return;
 			::KillTimer(GetHwnd(), IDT_REALTIME_FILTER_SCAN);

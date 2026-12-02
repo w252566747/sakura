@@ -81,8 +81,9 @@ void CEditView::SetBracketPairPos( bool flag )
 			}
 			if( rainbowEnabled ){
 				auto getRainbowBracket = [&](const CLogicPoint& pt, SRainbowBracketMark* mark, wchar_t* bracket) {
+					if (m_pcEditDoc->m_cLayoutMgr.IsDisplayHiddenLine(pt.y)) return false;
 					CLayoutPoint layoutPos;
-					m_pcEditDoc->m_cLayoutMgr.LogicToLayout( pt, &layoutPos );
+					m_pcEditDoc->m_cLayoutMgr.LogicToLayout( pt, &layoutPos, CLayoutInt(0), false );
 					const CLayout* layout = nullptr;
 					CLogicInt lineLength;
 					const wchar_t* line = m_pcEditDoc->m_cLayoutMgr.GetLineStr( layoutPos.GetY2(), &lineLength, &layout );
@@ -177,9 +178,11 @@ void CEditView::DrawBracketPair( bool bDraw )
 		CLayoutPoint	ptColLine;
 
 		if( i == 0 ){
-			m_pcEditDoc->m_cLayoutMgr.LogicToLayout( m_ptBracketPairPos_PHY,  &ptColLine );
+			if (m_pcEditDoc->m_cLayoutMgr.IsDisplayHiddenLine(m_ptBracketPairPos_PHY.y)) continue;
+			m_pcEditDoc->m_cLayoutMgr.LogicToLayout( m_ptBracketPairPos_PHY, &ptColLine, CLayoutInt(0), false );
 		}else{
-			m_pcEditDoc->m_cLayoutMgr.LogicToLayout( m_ptBracketCaretPos_PHY, &ptColLine );
+			if (m_pcEditDoc->m_cLayoutMgr.IsDisplayHiddenLine(m_ptBracketCaretPos_PHY.y)) continue;
+			m_pcEditDoc->m_cLayoutMgr.LogicToLayout( m_ptBracketCaretPos_PHY, &ptColLine, CLayoutInt(0), false );
 		}
 
 		if ( ( ptColLine.x >= GetTextArea().GetViewLeftCol() ) && ( ptColLine.x <= GetTextArea().GetRightCol() )
@@ -302,7 +305,8 @@ void CEditView::DrawBracketPair( bool bDraw )
 	if( rainbowEnabled ){
 		auto getBracketInfo = [&](const CLogicPoint& logicPos, CLayoutPoint* layoutPos,
 			SRainbowBracketMark* mark, wchar_t* bracket) {
-			m_pcEditDoc->m_cLayoutMgr.LogicToLayout( logicPos, layoutPos );
+			if (m_pcEditDoc->m_cLayoutMgr.IsDisplayHiddenLine(logicPos.y)) return false;
+			m_pcEditDoc->m_cLayoutMgr.LogicToLayout( logicPos, layoutPos, CLayoutInt(0), false );
 			const CLayout* layout = nullptr;
 			CLogicInt lineLength;
 			const wchar_t* line = m_pcEditDoc->m_cLayoutMgr.GetLineStr( layoutPos->GetY2(), &lineLength, &layout );
@@ -344,18 +348,15 @@ void CEditView::DrawBracketPair( bool bDraw )
 							const int top = GetTextArea().GetAreaTop() +
 								(Int)(pairLayout.GetY2() - GetTextArea().GetViewTopLine()) * height + 1;
 							const RECT box{ left, top, left + width + 2, top + height - 2 };
-							const COLORREF boxColor = m_pTypeData->m_ColorInfoArr[
-								COLORIDX_RAINBOW_BRACKET1 + pairMark.level % CBracketNestingState::COLOR_COUNT
-							].m_sColorAttr.m_cTEXT;
 							const int saved = ::SaveDC(gr);
 							if( saved ){
 								::IntersectClipRect(gr, GetTextArea().GetAreaLeft(), GetTextArea().GetAreaTop(),
 									GetTextArea().GetAreaRight(), GetTextArea().GetAreaBottom());
-								HPEN pen = ::CreatePen(PS_SOLID, 1, boxColor);
+								HPEN pen = ::CreatePen(PS_SOLID, DpiScaleX(2), RGB(0, 0, 0));
 								if( pen ){
 									HGDIOBJ oldPen = ::SelectObject(gr, pen);
 									HGDIOBJ oldBrush = ::SelectObject(gr, ::GetStockObject(NULL_BRUSH));
-									const int oldRop = ::SetROP2(gr, R2_XORPEN);
+									const int oldRop = ::SetROP2(gr, R2_NOTXORPEN);
 									::Rectangle(gr, box.left, box.top, box.right, box.bottom);
 									::SetROP2(gr, oldRop);
 									::SelectObject(gr, oldBrush);
@@ -599,8 +600,9 @@ bool CEditView::SearchBracketForward(
 			}// 03/01/08 ai End
 
 			if( level == 0 ){	//	見つかった！
+				if (m_pcEditDoc->m_cLayoutMgr.IsDisplayHiddenLine(ptPos.y)) return false;
 				ptPos.x = cPos - cline;
-				m_pcEditDoc->m_cLayoutMgr.LogicToLayout( ptPos, pptLayoutNew );
+				m_pcEditDoc->m_cLayoutMgr.LogicToLayout( ptPos, pptLayoutNew, CLayoutInt(0), false );
 				return true;
 				//	Happy Ending
 			}
@@ -690,8 +692,9 @@ bool CEditView::SearchBracketBackward(
 			}// 03/01/08 ai End
 
 			if( level == 0 ){	//	見つかった！
+				if (m_pcEditDoc->m_cLayoutMgr.IsDisplayHiddenLine(ptPos.y)) return false;
 				ptPos.x = pPos - cline;
-				m_pcEditDoc->m_cLayoutMgr.LogicToLayout( ptPos, pptLayoutNew );
+				m_pcEditDoc->m_cLayoutMgr.LogicToLayout( ptPos, pptLayoutNew, CLayoutInt(0), false );
 				return true;
 				//	Happy Ending
 			}

@@ -17,6 +17,7 @@ def check_ui_and_persistence_wiring() -> None:
     color_header = (ROOT / "sakura_core/view/colors/CColorStrategy.h").read_text(encoding="utf-8-sig")
     paint = (ROOT / "sakura_core/view/CEditView_Paint.cpp").read_text(encoding="utf-8-sig")
     layout = (ROOT / "sakura_core/doc/layout/CLayoutMgr_DoLayout.cpp").read_text(encoding="utf-8-sig")
+    type_defaults = (ROOT / "sakura_core/doc/CDocTypeSetting.cpp").read_text(encoding="utf-8-sig")
     assert "RAINBOW_CURRENT_LEVEL_MENU" in toolbar and "現在の階層を強調" in toolbar
     assert "SetRainbowCurrentLevelHighlightEnabled(!currentLevelEnabled)" in toolbar
     assert "L\"HighlightCurrentLevel\"" in settings
@@ -28,9 +29,23 @@ def check_ui_and_persistence_wiring() -> None:
     assert "sFont.m_sFontAttr.m_bBoldFont = sFont.m_sFontAttr.m_bBoldFont || forceBoldFont" in paint
     assert "bool forceBoldFont = false;" in color_header
     assert "const bool matchingRainbowPair = havePair && haveCaret" in bracket_view
-    assert "COLORIDX_RAINBOW_BRACKET1 + pairMark.level" in bracket_view
     assert "::Rectangle(gr, box.left, box.top, box.right, box.bottom)" in bracket_view
-    assert "R2_XORPEN" in bracket_view
+    assert "::CreatePen(PS_SOLID, DpiScaleX(2), RGB(0, 0, 0))" in bracket_view
+    assert "R2_NOTXORPEN" in bracket_view
+    assert "ColorInfoIni{ STR_COLOR_RAINBOW_BRACKET_ENABLE,\t{ false," in type_defaults
+    assert bracket_view.count("IsDisplayHiddenLine(pt.y)") == 1
+    assert "IsDisplayHiddenLine(m_ptBracketPairPos_PHY.y)" in bracket_view
+    assert "IsDisplayHiddenLine(logicPos.y)" in bracket_view
+    assert "LogicToLayout( pt, &layoutPos, CLayoutInt(0), false )" in bracket_view
+    assert "LogicToLayout( logicPos, layoutPos, CLayoutInt(0), false )" in bracket_view
+    forward_search = bracket_view.split("bool CEditView::SearchBracketForward(", 1)[1].split(
+        "bool CEditView::SearchBracketBackward(", 1)[0]
+    backward_search = bracket_view.split("bool CEditView::SearchBracketBackward(", 1)[1]
+    for search in (forward_search, backward_search):
+        assert "IsDisplayHiddenLine(ptPos.y)" in search
+        assert "LogicToLayout( ptPos, pptLayoutNew, CLayoutInt(0), false )" in search
+    assert "if( *(p->sStr) == cline[ptPos.x] )" in bracket_view
+    assert "GetCharPrev( cline, ptPos.x, cline + ptPos.x )" in bracket_view
     assert "g_bRainbowUnmatchedHighlightEnabled = false" in view
     assert "SetRainbowUnmatchedHighlightEnabled(false)" in settings
     assert "HighlightUnmatched" in settings

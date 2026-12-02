@@ -79,7 +79,7 @@ void CEditView::OnLBUTTONDOWN( WPARAM fwKeys, int _xPos , int _yPos )
 	}
 	if (!m_bMiniMap && m_pcEditDoc && m_pcEditDoc->m_cLayoutMgr.IsCodeFoldSupported()
 		&& _xPos >= GetTextArea().GetLeftYohaku()
-		&& _xPos < GetTextArea().GetLeftYohaku() + GetTextMetrics().GetHankakuDx()
+		&& _xPos < GetTextArea().GetLeftYohaku() + CTextArea::CODE_FOLD_GUTTER_COLUMNS * GetTextMetrics().GetHankakuDx()
 		&& _yPos >= GetTextArea().GetAreaTop() && _yPos < GetTextArea().GetAreaBottom()) {
 		CLayoutPoint foldLayoutPos;
 		GetTextArea().ClientToLayout(ptMouse, &foldLayoutPos);
@@ -664,7 +664,7 @@ void CEditView::OnRBUTTONUP( WPARAM fwKeys, int xPos , int yPos )
 	}
 	if (!m_bMiniMap && m_pcEditDoc && m_pcEditDoc->m_cLayoutMgr.IsCodeFoldSupported()
 		&& xPos >= GetTextArea().GetLeftYohaku()
-		&& xPos < GetTextArea().GetLeftYohaku() + GetTextMetrics().GetHankakuDx()
+		&& xPos < GetTextArea().GetLeftYohaku() + CTextArea::CODE_FOLD_GUTTER_COLUMNS * GetTextMetrics().GetHankakuDx()
 		&& yPos >= GetTextArea().GetAreaTop() && yPos < GetTextArea().GetAreaBottom()) {
 		CLayoutPoint clickedLayout;
 		GetTextArea().ClientToLayout(CMyPoint(xPos, yPos), &clickedLayout);
@@ -1181,7 +1181,7 @@ void CEditView::OnMOUSEMOVE( [[maybe_unused]] WPARAM fwKeys, int xPos_, int yPos
 		const bool foldGutterHover = !m_bMiniMap && m_pcEditDoc
 			&& m_pcEditDoc->m_cLayoutMgr.IsCodeFoldSupported()
 			&& ptMouse.x >= GetTextArea().GetLeftYohaku()
-			&& ptMouse.x < GetTextArea().GetLeftYohaku() + GetTextMetrics().GetHankakuDx()
+			&& ptMouse.x < GetTextArea().GetLeftYohaku() + CTextArea::CODE_FOLD_GUTTER_COLUMNS * GetTextMetrics().GetHankakuDx()
 			&& ptMouse.y >= GetTextArea().GetAreaTop() && ptMouse.y < GetTextArea().GetAreaBottom();
 		GetEditWnd().UpdateCurlSyntaxHover(ptNew, syntaxTipPoint, foldGutterHover);
 

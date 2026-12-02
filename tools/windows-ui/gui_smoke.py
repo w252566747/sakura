@@ -626,12 +626,22 @@ def main() -> int:
         deadline = time.time() + 3
         while time.time() < deadline:
             mark_status = status_bar_text(window.handle)
-            if "該当行 1 行にマークしました" in mark_status:
+            if "該当行 1 行のマークを設定しました" in mark_status:
                 break
             time.sleep(0.05)
         else:
             raise AssertionError(f"該当行マーク did not mark the filtered source line: {mark_status!r}")
-        record("filter_matching_line_bookmark", status=mark_status, matches=1)
+        filter_dialog.child_window(handle=mark_button).click_input()
+        deadline = time.time() + 3
+        while time.time() < deadline:
+            unmark_status = status_bar_text(window.handle)
+            if "該当行 1 行のマークを解除しました" in unmark_status:
+                break
+            time.sleep(0.05)
+        else:
+            raise AssertionError(f"該当行マーク could not be canceled: {unmark_status!r}")
+        record("filter_matching_line_bookmark_toggle", set_status=mark_status,
+               clear_status=unmark_status, matches=1)
         # Closing the modeless criteria dialog leaves the filtered source view
         # active and gives the editor the full window for normal text work.
         close_dialog = win32gui.GetDlgItem(filter_hwnd, 0x7CED)
@@ -1171,8 +1181,8 @@ def main() -> int:
             raise AssertionError("code-fold toolbar button was not found")
         fold_toolbar, fold_index = fold_control
         fold_before = window.capture_as_image()
-        # The native +/− control is drawn in the first gutter cell on a fold header.
-        window.click_input(coords=(5, 92))
+        # The chevron sits in a wider two-column gutter; test the second column too.
+        window.click_input(coords=(15, 92))
         time.sleep(0.3)
         gutter_collapsed = window.capture_as_image()
         gutter_change = sum(ImageStat.Stat(ImageChops.difference(
@@ -1204,6 +1214,24 @@ def main() -> int:
             raise AssertionError(f"code-fold toolbar action did not visibly change the editor: {fold_change}")
         if fold_sample.read_bytes() != fold_original:
             raise AssertionError("collapsing a block changed the saved source text")
+        rainbow_control = toolbar_button(window, 0x7CFD)
+        if rainbow_control is None:
+            raise AssertionError("rainbow bracket toolbar button was not present beside the fold control")
+        rainbow_toolbar, rainbow_index = rainbow_control
+        if toolbar_state(rainbow_toolbar, 0x7CFD) & 0x01:
+            click_toolbar_button(rainbow_toolbar, rainbow_index)
+        click_toolbar_button(rainbow_toolbar, rainbow_index)
+        time.sleep(0.3)
+        folded_with_rainbow = window.capture_as_image()
+        interaction_change = sum(ImageStat.Stat(ImageChops.difference(
+            fold_collapsed.convert("RGB").crop((25, 80, 700, 300)),
+            folded_with_rainbow.convert("RGB").crop((25, 80, 700, 300)),
+        )).sum)
+        if interaction_change >= fold_change:
+            raise AssertionError(
+                "enabling rainbow brackets expanded or substantially changed the folded block: "
+                f"fold delta={fold_change}, interaction delta={interaction_change}"
+            )
         click_toolbar_button(fold_toolbar, fold_index)
         time.sleep(0.3)
         fold_expanded = window.capture_as_image()
@@ -1213,9 +1241,12 @@ def main() -> int:
             fold_expanded.convert("RGB").crop((25, 80, 700, 300)),
         )).sum)
         if fold_restore_change > fold_change:
-            raise AssertionError("code-fold expand action did not restore the original editor view")
+            raise AssertionError("code-fold expand action did not restore the editor while rainbow brackets were enabled")
+        click_toolbar_button(rainbow_toolbar, rainbow_index)
         record("code_fold_collapse_expand_and_source_preservation",
-               collapsed_pixel_delta=fold_change, expanded_pixel_delta=fold_restore_change)
+               collapsed_pixel_delta=fold_change, expanded_pixel_delta=fold_restore_change,
+               folded_with_rainbow_pixel_delta=interaction_change, expanded_while_rainbow_enabled=True,
+               wide_gutter_edge_click=True)
         window.close()
         app.wait_for_process_exit(timeout=20)
 
