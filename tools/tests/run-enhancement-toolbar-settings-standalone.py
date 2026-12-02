@@ -22,6 +22,8 @@ def check_toolbar_wiring() -> None:
     assert "ShowEnhancementToolbarMenu(point)" in toolbar
     assert "TB_HIDEBUTTON" in toolbar
     assert "header->code == NM_CUSTOMDRAW" in toolbar
+    assert "customDraw->nmcd.dwItemSpec < static_cast<UINT_PTR>(buttonCount)" in toolbar
+    assert "buttonDraw.nmcd.dwItemSpec = command" in toolbar
     assert "CDRF_NOTIFYITEMDRAW" in toolbar and "CDRF_SKIPDEFAULT" in toolbar
     assert "::RoundRect(customDraw->nmcd.hdc" in toolbar
     assert "checked ? RGB(255, 255, 255)" in toolbar
