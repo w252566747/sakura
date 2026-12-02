@@ -920,7 +920,9 @@ def main() -> int:
         settings.wait_not("visible", timeout=10)
 
         # Exercise actual mouse input against the editor's client area.
-        window.double_click_input(coords=(90, 223))
+        # The earlier filtered-paste scenarios add a duplicate token row, so
+        # the original hyphenated sample is now on row 11 instead of row 10.
+        window.double_click_input(coords=(90, 237))
         window.type_keys("^c")
         hyphen_word = clipboard_text()
         if hyphen_word != "GUI-SMOKE-HYPHEN":
