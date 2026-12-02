@@ -686,12 +686,18 @@ def main() -> int:
             time.sleep(0.05)
         if win32gui.IsWindowVisible(filter_hwnd):
             raise AssertionError("closing filter criteria did not return focus to the filtered editor")
+        filter_state_after_close = toolbar_state(filter_toolbar, 0x7CF6)
+        if not filter_state_after_close & 0x01:
+            raise AssertionError("filter toolbar turned off while filtered results were still applied")
         click_toolbar_button(filter_toolbar, filter_index)
         deadline = time.time() + 3
         while not win32gui.IsWindowVisible(filter_hwnd) and time.time() < deadline:
             time.sleep(0.05)
         if not win32gui.IsWindowVisible(filter_hwnd):
             raise AssertionError("toolbar click did not reopen the filter criteria dialog")
+        filter_state_after_reopen = toolbar_state(filter_toolbar, 0x7CF6)
+        if not filter_state_after_reopen & 0x01:
+            raise AssertionError("filter toolbar turned off when its criteria dialog reopened")
         if (app.window(handle=filter_edit_hwnd).window_text() != "GUI_SMOKE_SELECTABLE_TOKEN,line"
                 or not any("一致 1 行" in text and "表示 1 行" in text
                            for text in visible_child_texts(filter_dialog, "Static"))):
@@ -703,8 +709,12 @@ def main() -> int:
             time.sleep(0.05)
         if win32gui.IsWindowVisible(filter_hwnd):
             raise AssertionError("filter title-bar X did not close the criteria dialog")
+        if not toolbar_state(filter_toolbar, 0x7CF6) & 0x01:
+            raise AssertionError("filter toolbar turned off when title-bar X hid the dialog")
         record("filter_toolbar_reopens_without_reset", preserved_query="GUI_SMOKE_SELECTABLE_TOKEN,line",
-               preserved_matches=1, filtered_editor_persists=True)
+               preserved_matches=1, filtered_editor_persists=True,
+               checked_after_close=bool(filter_state_after_close & 0x01),
+               checked_after_reopen=bool(filter_state_after_reopen & 0x01))
         # Verify selection and copy against the filtered source view.
         win32clipboard.OpenClipboard()
         try:
@@ -904,6 +914,8 @@ def main() -> int:
             time.sleep(0.05)
         else:
             raise AssertionError(f"filter Clear did not restore the full source view: {clear_stats!r}")
+        if toolbar_state(filter_toolbar, 0x7CF6) & 0x01:
+            raise AssertionError("filter toolbar stayed checked after Clear restored the full source")
         filter_dialog.child_window(handle=close_dialog).click_input()
         if win32gui.IsWindowVisible(filter_hwnd):
             raise AssertionError("filter criteria dialog did not close after clearing")

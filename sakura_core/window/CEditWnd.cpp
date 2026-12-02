@@ -403,6 +403,7 @@ void CEditWnd::ToggleRealtimeFilter()
 			::SetWindowPos(m_hwndRealtimeFilterBar, HWND_TOP, 0, 0, 0, 0,
 				SWP_NOMOVE | SWP_NOSIZE | SWP_SHOWWINDOW);
 			::SetFocus(m_hwndRealtimeFilterInclude);
+			m_cToolbar.UpdateToolbar();
 		}
 		return;
 	}
@@ -513,6 +514,12 @@ void CEditWnd::ToggleRealtimeFilter()
 	::SetFocus(m_hwndRealtimeFilterInclude);
 	InvalidateRealtimeFilterResults();
 	m_cToolbar.UpdateToolbar();
+}
+
+bool CEditWnd::IsRealtimeFilterEnabled() const noexcept
+{
+	const CEditDoc* document = GetDocument();
+	return document && document->m_cLayoutMgr.IsRealtimeFilterActive();
 }
 
 void CEditWnd::NotifyRealtimeFilterDocumentLoading(CEditDoc* document)
@@ -678,6 +685,7 @@ void CEditWnd::InvalidateRealtimeFilterResults(bool keepAppendCache)
 		::SetWindowTextW(m_hwndRealtimeFilterStats, m_bRealtimeFilterDocumentLoading
 			? L"文書を読み込み中…" : L"条件を設定して［検索実行］を押してください。");
 	}
+	m_cToolbar.UpdateToolbar();
 	// Filtering is deliberately manual: edits only invalidate the result and
 	// restore all source rows. The worker starts from the Search button only.
 }
@@ -888,6 +896,7 @@ void CEditWnd::AcceptRealtimeFilterResult()
 			GetDocument()->m_cLayoutMgr.SetRealtimeFilterVisibleRanges({}, false);
 			SendStatusMessage(L"フィルター表示範囲を適用できるメモリがありません。");
 		}
+		m_cToolbar.UpdateToolbar();
 		GetActiveView().Redraw();
 		GetActiveView().AdjustScrollBars();
 	}
@@ -4977,6 +4986,7 @@ void CEditWnd::OnCommand( WORD wNotifyCode, WORD wID , HWND hwndCtl )
 	if (wID == IDC_REALTIME_FILTER_CLOSE && (wNotifyCode == BN_CLICKED || wNotifyCode == 0)) {
 		if (m_hwndRealtimeFilterBar) ::ShowWindow(m_hwndRealtimeFilterBar, SW_HIDE);
 		GetActiveView().SetFocus();
+		m_cToolbar.UpdateToolbar();
 		return;
 	}
 	if (hwndCtl && (wID == IDC_REALTIME_FILTER_INCLUDE || wID == IDC_REALTIME_FILTER_EXCLUDE)) {

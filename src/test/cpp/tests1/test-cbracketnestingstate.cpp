@@ -69,15 +69,30 @@ TEST(CBracketNestingState, UnmatchedClosersAreReportedAndNonBracketsIgnored)
 	EXPECT_EQ(state.Depth(), 0u);
 }
 
-TEST(CBracketNestingState, MatchingPairRequiresSameKindLevelAndMatchedEndpoints)
+TEST(CBracketNestingState, MatchingPairRequiresSameKindAndSharedPairId)
 {
-	const SRainbowBracketMark open{ 2, 1, false };
-	const SRainbowBracketMark close{ 8, 1, false };
+	const SRainbowBracketMark open{ 2, 1, false, 7 };
+	const SRainbowBracketMark close{ 8, 1, false, 7 };
+	const SRainbowBracketMark anotherSameLevelClose{ 12, 1, false, 9 };
 	EXPECT_TRUE(IsMatchingRainbowBracketPair(open, L'{', close, L'}'));
 	EXPECT_TRUE(IsMatchingRainbowBracketPair(close, L'}', open, L'{'));
 	EXPECT_FALSE(IsMatchingRainbowBracketPair(open, L'{', close, L')'));
-	EXPECT_FALSE(IsMatchingRainbowBracketPair(open, L'{', SRainbowBracketMark{ 8, 2, false }, L'}'));
+	EXPECT_FALSE(IsMatchingRainbowBracketPair(open, L'{', anotherSameLevelClose, L'}'));
 	EXPECT_FALSE(IsMatchingRainbowBracketPair(open, L'{', SRainbowBracketMark{ 8, 1, true }, L'}'));
+}
+
+TEST(CBracketMatchResolver, DistinguishesSameLevelSiblingPairs)
+{
+	std::vector<SRainbowBracketMark> marks(6);
+	const wchar_t brackets[] = { L'(', L'{', L'}', L'{', L'}', L')' };
+	CBracketMatchResolver resolver;
+	for (std::size_t i = 0; i < marks.size(); ++i) resolver.Consume(brackets[i], &marks[i]);
+	resolver.Finish();
+
+	EXPECT_EQ(marks[1].pairId, marks[2].pairId);
+	EXPECT_EQ(marks[3].pairId, marks[4].pairId);
+	EXPECT_NE(marks[1].pairId, marks[3].pairId);
+	EXPECT_FALSE(IsMatchingRainbowBracketPair(marks[1], L'{', marks[4], L'}'));
 }
 
 TEST(CBracketMatchResolver, MarksUnmatchedOpenersAtEndOfDocument)

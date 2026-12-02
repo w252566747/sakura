@@ -13,6 +13,8 @@ def check_ui_and_persistence_wiring() -> None:
     settings = (ROOT / "sakura_core/env/CShareData_IO.cpp").read_text(encoding="utf-8-sig")
     view = (ROOT / "sakura_core/view/CEditView.cpp").read_text(encoding="utf-8-sig")
     bracket_view = (ROOT / "sakura_core/view/CEditView_Paint_Bracket.cpp").read_text(encoding="utf-8-sig")
+    nesting = (ROOT / "sakura_core/doc/layout/BracketNestingState.h").read_text(encoding="utf-8-sig")
+    mouse_view = (ROOT / "sakura_core/view/CEditView_Mouse.cpp").read_text(encoding="utf-8-sig")
     colors = (ROOT / "sakura_core/view/colors/CColorStrategy.cpp").read_text(encoding="utf-8-sig")
     color_header = (ROOT / "sakura_core/view/colors/CColorStrategy.h").read_text(encoding="utf-8-sig")
     paint = (ROOT / "sakura_core/view/CEditView_Paint.cpp").read_text(encoding="utf-8-sig")
@@ -29,6 +31,15 @@ def check_ui_and_persistence_wiring() -> None:
     assert "sFont.m_sFontAttr.m_bBoldFont = sFont.m_sFontAttr.m_bBoldFont || forceBoldFont" in paint
     assert "bool forceBoldFont = false;" in color_header
     assert "const bool matchingRainbowPair = havePair && haveCaret" in bracket_view
+    assert "std::size_t pairId = 0;" in nesting
+    assert "firstMark.pairId != secondMark.pairId" in nesting
+    assert "opening.mark->pairId = pairId" in nesting
+    double_click = mouse_view.split("void CEditView::OnLBUTTONDBLCLK", 1)[1].split("// novice 2004/10/10", 1)[0]
+    assert "SearchBracket(caretLayout, &pairLayout, &bracketMode)" in double_click
+    assert "matchingClose(beforeCaret) == pairBracket" in double_click
+    assert "matchingClose(pairBracket) == atCaret" in double_click
+    assert "CLogicPoint(pairLogic.x + CLogicInt(1), pairLogic.y)" in double_click
+    assert "selection.SetSelectArea(CLayoutRange(selectionFrom, selectionTo))" in double_click
     assert "::Rectangle(gr, box.left, box.top, box.right, box.bottom)" in bracket_view
     assert "::CreatePen(PS_SOLID, DpiScaleX(2), RGB(0, 0, 0))" in bracket_view
     assert "R2_NOTXORPEN" in bracket_view
@@ -181,6 +192,16 @@ int main() {
   for (std::size_t i = 0; i < correct.size(); ++i) good.Consume(chars[i], &correct[i]);
   good.Finish();
   for (const auto& mark : correct) assert(!mark.unmatched);
+  assert(IsMatchingRainbowBracketPair(correct[0], L'(', correct[5], L')'));
+  assert(IsMatchingRainbowBracketPair(correct[1], L'[', correct[4], L']'));
+  assert(IsMatchingRainbowBracketPair(correct[2], L'{', correct[3], L'}'));
+  std::vector<SRainbowBracketMark> siblings(6);
+  const wchar_t siblingChars[] = { L'(', L'{', L'}', L'{', L'}', L')' };
+  CBracketMatchResolver siblingResolver;
+  for (std::size_t i = 0; i < siblings.size(); ++i) siblingResolver.Consume(siblingChars[i], &siblings[i]);
+  siblingResolver.Finish();
+  assert(siblings[1].pairId != siblings[3].pairId);
+  assert(!IsMatchingRainbowBracketPair(siblings[1], L'{', siblings[4], L'}'));
 
   std::vector<SRainbowBracketMark> malformed(4);
   const wchar_t badChars[] = { L'(', L'[', L')', L']' };

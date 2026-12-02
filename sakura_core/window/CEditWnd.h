@@ -326,7 +326,7 @@ public:
 	bool IsCSVValidationPanelVisible() const noexcept { return m_bCSVValidationListActive && m_bCurlSyntaxErrorListVisible; }
 	wchar_t GetCSVDelimiter() const noexcept { return m_chCSVDelimiter; }
 	bool IsCSVTableMode() const noexcept { return m_bCSVTableMode; }
-	bool IsRealtimeFilterEnabled() const noexcept { return m_bRealtimeFilterMode; }
+	bool IsRealtimeFilterEnabled() const noexcept;
 
 	//ビュー
 	const CEditView&	GetActiveView() const { return *m_pcEditView; }

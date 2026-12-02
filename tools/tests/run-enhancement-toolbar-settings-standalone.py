@@ -19,6 +19,8 @@ def check_toolbar_wiring() -> None:
     assert "::RoundRect(customDraw->nmcd.hdc" in toolbar
     assert "checked ? RGB(255, 255, 255)" in toolbar
     assert "DT_CENTER | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX" in toolbar
+    assert "const bool centeredTextOnly = command == RAINBOW_BRACKET_BUTTON" in toolbar
+    assert "if (!centeredTextOnly && button.iBitmap >= 0" in toolbar
     draw_filter = toolbar.split("bool IsCustomDrawEnhancementButton(UINT command)", 1)[1].split("\n}", 1)[0]
     for command in ("CURL_SYNTAX_BUTTON", "RAINBOW_BRACKET_BUTTON", "CODEFOLD_BUTTON",
                     "REALTIME_FILTER_BUTTON", "WORDMARKER_BUTTON_BASE"):

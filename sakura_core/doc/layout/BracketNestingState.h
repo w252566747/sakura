@@ -22,6 +22,7 @@ struct SRainbowBracketMark {
 	int position = 0;
 	unsigned char level = 0;
 	bool unmatched = false;
+	std::size_t pairId = 0;
 };
 
 inline bool IsRainbowBracketCharacter(wchar_t ch) noexcept
@@ -47,7 +48,8 @@ inline bool IsEscapedCurlBrace(std::wstring_view line, std::size_t position) noe
 inline bool IsMatchingRainbowBracketPair(const SRainbowBracketMark& firstMark, wchar_t firstBracket,
 	const SRainbowBracketMark& secondMark, wchar_t secondBracket) noexcept
 {
-	if (firstMark.unmatched || secondMark.unmatched || firstMark.level != secondMark.level) return false;
+	if (firstMark.unmatched || secondMark.unmatched || firstMark.pairId == 0 ||
+		firstMark.pairId != secondMark.pairId) return false;
 	return (firstBracket == L'(' && secondBracket == L')') || (firstBracket == L')' && secondBracket == L'(') ||
 		(firstBracket == L'[' && secondBracket == L']') || (firstBracket == L']' && secondBracket == L'[') ||
 		(firstBracket == L'{' && secondBracket == L'}') || (firstBracket == L'}' && secondBracket == L'{');
@@ -229,6 +231,7 @@ public:
 	{
 		if (!mark) return;
 		mark->unmatched = false;
+		mark->pairId = 0;
 		if (bracket == L'(' || bracket == L'[' || bracket == L'{') {
 			m_openings.push_back({ bracket, mark });
 			return;
@@ -238,11 +241,18 @@ public:
 			mark->unmatched = true;
 			return;
 		}
+		auto& opening = m_openings.back();
+		const std::size_t pairId = m_nextPairId++;
+		opening.mark->pairId = pairId;
+		mark->pairId = pairId;
 		m_openings.pop_back();
 	}
 	void Finish() noexcept
 	{
-		for (const auto& opening : m_openings) opening.mark->unmatched = true;
+		for (const auto& opening : m_openings) {
+			opening.mark->unmatched = true;
+			opening.mark->pairId = 0;
+		}
 		m_openings.clear();
 	}
 private:
@@ -253,6 +263,7 @@ private:
 			(open == L'{' && close == L'}');
 	}
 	std::vector<Opening> m_openings;
+	std::size_t m_nextPairId = 1;
 };
 
 struct SRainbowBracketCache {

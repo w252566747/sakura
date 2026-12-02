@@ -1790,6 +1790,69 @@ void CEditView::OnLBUTTONDBLCLK( WPARAM fwKeys, int _xPos , int _yPos )
 		}
 	}
 
+	// A double-click on the inner side of either delimiter selects only the
+	// contents of that matching pair. SearchBracket handles nesting and both
+	// caret positions (just after an opener or just before a closer).
+	if (!m_dwTripleClickCheck && m_pcEditDoc && !GetSelectionInfo().IsBoxSelecting()) {
+		const CLayoutPoint caretLayout = GetCaret().GetCaretLayoutPos();
+		CLayoutPoint pairLayout;
+		int bracketMode = 2;
+		if (SearchBracket(caretLayout, &pairLayout, &bracketMode)) {
+			CLogicPoint caretLogic;
+			CLogicPoint pairLogic;
+			m_pcEditDoc->m_cLayoutMgr.LayoutToLogic(caretLayout, &caretLogic);
+			m_pcEditDoc->m_cLayoutMgr.LayoutToLogic(pairLayout, &pairLogic);
+			CLogicInt lineLength;
+			const wchar_t* line = CDocLine::GetDocLineStrWithEOL_Safe(
+				m_pcEditDoc->m_cDocLineMgr.GetLine(caretLogic.y), &lineLength);
+			CLogicInt pairLineLength;
+			const wchar_t* pairLine = CDocLine::GetDocLineStrWithEOL_Safe(
+				m_pcEditDoc->m_cDocLineMgr.GetLine(pairLogic.y), &pairLineLength);
+			if (line && pairLine && pairLogic.x >= 0 && pairLogic.x < pairLineLength) {
+				const wchar_t beforeCaret = caretLogic.x > 0 ? line[caretLogic.x - 1] : L'\0';
+				const wchar_t atCaret = caretLogic.x < lineLength ? line[caretLogic.x] : L'\0';
+				const wchar_t pairBracket = pairLine[pairLogic.x];
+				auto matchingClose = [](wchar_t open) -> wchar_t {
+					switch (open) {
+					case L'(': return L')'; case L'[': return L']'; case L'{': return L'}';
+					case L'<': return L'>'; case L'｢': return L'｣'; case L'【': return L'】';
+					case L'『': return L'』'; case L'「': return L'」'; case L'＜': return L'＞';
+					case L'≪': return L'≫'; case L'《': return L'》'; case L'（': return L'）';
+					case L'〈': return L'〉'; case L'｛': return L'｝'; case L'〔': return L'〕';
+					case L'［': return L'］'; case L'“': return L'”'; case L'〝': return L'〟';
+					default: return L'\0';
+					}
+				};
+				const bool innerSideOfOpen = matchingClose(beforeCaret) == pairBracket;
+				const bool innerSideOfClose = matchingClose(pairBracket) == atCaret;
+				if (innerSideOfOpen || innerSideOfClose) {
+					CLayoutPoint selectionFrom;
+					CLayoutPoint selectionTo;
+					if (innerSideOfOpen) {
+						selectionFrom = caretLayout;
+						selectionTo = pairLayout;
+					} else {
+						m_pcEditDoc->m_cLayoutMgr.LogicToLayout(
+							CLogicPoint(pairLogic.x + CLogicInt(1), pairLogic.y), &selectionFrom);
+						selectionTo = caretLayout;
+					}
+					const bool nonEmptySelection = selectionFrom.y < selectionTo.y ||
+						(selectionFrom.y == selectionTo.y && selectionFrom.x < selectionTo.x);
+					if (nonEmptySelection) {
+						auto& selection = GetSelectionInfo();
+						selection.DisableSelectArea(true);
+						GetCaret().MoveCursor(selectionTo, true);
+						GetCaret().m_nCaretPosX_Prev = selectionTo.x;
+						selection.SetSelectArea(CLayoutRange(selectionFrom, selectionTo));
+						selection.DrawSelectArea();
+						Redraw();
+						return;
+					}
+				}
+			}
+		}
+	}
+
 // novice 2004/10/10
 	/* Shift,Ctrl,Altキーが押されていたか */
 	int	nIdx = getCtrlKeyState();

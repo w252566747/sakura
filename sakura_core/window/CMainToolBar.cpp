@@ -173,11 +173,14 @@ void DrawCustomEnhancementButton(HWND toolbar, NMTBCUSTOMDRAW* customDraw)
 	}
 
 	RECT textRect = rect;
+	const bool centeredTextOnly = command == RAINBOW_BRACKET_BUTTON ||
+		command == CODEFOLD_BUTTON || command == REALTIME_FILTER_BUTTON;
 	const HIMAGELIST imageList = reinterpret_cast<HIMAGELIST>(
 		::SendMessage(toolbar, TB_GETIMAGELIST, 0, 0));
 	int imageWidth = 0;
 	int imageHeight = 0;
-	if (button.iBitmap >= 0 && imageList && ::ImageList_GetIconSize(imageList, &imageWidth, &imageHeight)) {
+	if (!centeredTextOnly && button.iBitmap >= 0 && imageList &&
+		::ImageList_GetIconSize(imageList, &imageWidth, &imageHeight)) {
 		const int imageX = rect.left + DpiScaleX(5);
 		const int imageY = rect.top + ((rect.bottom - rect.top) - imageHeight) / 2;
 		const UINT drawStyle = enabled ? ILD_TRANSPARENT : ILD_BLEND50;
@@ -185,8 +188,8 @@ void DrawCustomEnhancementButton(HWND toolbar, NMTBCUSTOMDRAW* customDraw)
 		textRect.left = imageX + imageWidth + DpiScaleX(4);
 		textRect.right -= DpiScaleX(4);
 	} else {
-		textRect.left += DpiScaleX(4);
-		textRect.right -= DpiScaleX(4);
+		textRect.left += DpiScaleX(centeredTextOnly ? 2 : 4);
+		textRect.right -= DpiScaleX(centeredTextOnly ? 2 : 4);
 	}
 
 	if (!label.empty()) {
