@@ -56,6 +56,7 @@
 #include "config/system_constants.h"
 #include "config/app_constants.h"
 #include "apiwrap/DarkMode.h"
+#include "window/EnhancementToolbarSettings.h"
 
 #define ID_HOTKEY_TRAYMENU	0x1234
 
@@ -574,6 +575,15 @@ LRESULT CControlTray::DispatchEvent(
 	static bool			bLDClick = false;	/* 左ダブルクリックをしたか 03/02/20 ai */
 
 	switch ( uMsg ){
+	case MYWM_GET_ENHANCEMENT_TOOLBAR_VISIBILITY:
+		return static_cast<LRESULT>(enhancementtoolbar::GetVisibilityMask());
+	case MYWM_GET_ENHANCEMENT_FEATURES_ENABLED:
+		return static_cast<LRESULT>(enhancementtoolbar::GetEnabledMask());
+	case MYWM_SAVE_ENHANCEMENT_SETTINGS:
+		enhancementtoolbar::SetVisibilityMask(static_cast<std::uint32_t>(wParam));
+		enhancementtoolbar::SetEnabledMask(static_cast<std::uint32_t>(lParam));
+		CShareData_IO::SaveShareData();
+		return 0;
 	case WM_MENUCHAR:
 		/* メニューアクセスキー押下時の処理(WM_MENUCHAR処理) */
 		return m_cMenuDrawer.OnMenuChar( hwnd, uMsg, wParam, lParam );

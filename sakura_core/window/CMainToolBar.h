@@ -52,6 +52,7 @@ private:
 	static LRESULT CALLBACK ToolBarWndProc( HWND hWnd, UINT msg, WPARAM wParam, LPARAM lParam, UINT_PTR uIdSubclass, DWORD_PTR dwRefData );
 	void RefreshMarkerControls();
 	void RefreshCurlSyntaxControl();
+	void LoadEnhancementToolbarSettings();
 	void ApplyEnhancementToolbarVisibility(enhancementtoolbar::Group group, bool visible);
 	void DrawEnhancementToolbarTextButtons();
 	void UpdateMarkerVisibility();
@@ -80,6 +81,7 @@ private:
 	std::wstring	m_markerOverflowLabel;
 	COLORREF	m_markerAutoColor = 0;
 	bool		m_bCurlSyntaxControlInitialized = false;
+	bool		m_bEnhancementToolbarSettingsLoaded = false;
 	bool		m_bCurlSyntaxSupported = false;
 	bool		m_bCurlSyntaxEnabled = false;
 	std::vector<std::wstring>		m_markerButtonWords;

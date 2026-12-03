@@ -100,6 +100,17 @@ def check_toolbar_wiring() -> None:
     assert 'L"EnhancementToolbar", L"VisibilityMask"' in settings_io
     assert "enhancementtoolbar::SetVisibilityMask" in settings_io
     assert "enhancementtoolbar::GetVisibilityMask" in settings_io
+    assert "CShareData_IO::SaveShareData();" not in toolbar
+    assert "MYWM_SAVE_ENHANCEMENT_SETTINGS" in toolbar
+    assert "LoadEnhancementToolbarSettings();" in toolbar
+    tray = (ROOT / "sakura_core/_main/CControlTray.cpp").read_text(encoding="utf-8-sig")
+    assert "case MYWM_GET_ENHANCEMENT_TOOLBAR_VISIBILITY:" in tray
+    assert "case MYWM_GET_ENHANCEMENT_FEATURES_ENABLED:" in tray
+    save_settings = tray.split("case MYWM_SAVE_ENHANCEMENT_SETTINGS:", 1)[1].split(
+        "case WM_MENUCHAR:", 1)[0]
+    assert "enhancementtoolbar::SetVisibilityMask" in save_settings
+    assert "enhancementtoolbar::SetEnabledMask" in save_settings
+    assert "CShareData_IO::SaveShareData();" in save_settings
 
 
 def check_runtime_feature_wiring() -> None:

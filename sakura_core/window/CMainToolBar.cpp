@@ -24,8 +24,8 @@
 #include "view/CEditView.h"
 #include "doc/CEditDoc.h"
 #include "env/CDocTypeManager.h"
-#include "env/CShareData_IO.h"
 #include "func/Funccode.h"
+#include "config/system_constants.h"
 #include "window/EnhancementToolbarSettings.h"
 #include "view/colors/EColorIndexType.h"
 #include "view/colors/CWordMarker.h"
@@ -63,7 +63,7 @@ constexpr UINT TOOLBAR_MENU_RAINBOW = 0xE602;
 constexpr UINT TOOLBAR_MENU_MARKER = 0xE603;
 constexpr UINT TOOLBAR_MENU_FILTER = 0xE604;
 constexpr UINT TOOLBAR_MENU_CODEFOLD = 0xE605;
-constexpr UINT WM_APP_ENHANCEMENT_TOOLBAR_VISIBILITY_CHANGED = WM_APP + 1530;
+constexpr UINT WM_APP_ENHANCEMENT_TOOLBAR_VISIBILITY_CHANGED = WM_APP + 1533;
 constexpr UINT CSV_MENU_AUTO = 1;
 constexpr UINT CSV_MENU_COMMA = 2;
 constexpr UINT CSV_MENU_TAB = 3;
@@ -320,7 +320,12 @@ LRESULT CALLBACK CMainToolBar::ToolBarWndProc(HWND hWnd, UINT msg, WPARAM wParam
 						static_cast<std::uint32_t>(enhancementtoolbar::Group::CodeFolding));
 					if (auto* document = self->m_pOwner->GetActiveView().GetDocument())
 						document->m_cLayoutMgr.ResetCodeFolds();
-					CShareData_IO::SaveShareData();
+					const HWND tray = GetDllShareData().m_sHandles.m_hwndTray;
+					if (::IsWindow(tray)) {
+						::PostMessageW(tray, MYWM_SAVE_ENHANCEMENT_SETTINGS,
+							static_cast<WPARAM>(enhancementtoolbar::GetVisibilityMask()),
+							static_cast<LPARAM>(enhancementtoolbar::GetEnabledMask()));
+					}
 					self->RefreshCurlSyntaxControl();
 				}
 				// Route this enhancement-toolbar command directly. Relying on the
@@ -392,7 +397,12 @@ LRESULT CALLBACK CMainToolBar::ToolBarWndProc(HWND hWnd, UINT msg, WPARAM wParam
 			const auto group = static_cast<enhancementtoolbar::Group>(wParam);
 			if (lParam != FALSE && lParam != TRUE) return 0L;
 			self->ApplyEnhancementToolbarVisibility(group, lParam == TRUE);
-			CShareData_IO::SaveShareData();
+			const HWND tray = GetDllShareData().m_sHandles.m_hwndTray;
+			if (::IsWindow(tray)) {
+				::PostMessageW(tray, MYWM_SAVE_ENHANCEMENT_SETTINGS,
+					static_cast<WPARAM>(enhancementtoolbar::GetVisibilityMask()),
+					static_cast<LPARAM>(enhancementtoolbar::GetEnabledMask()));
+			}
 			return 0L;
 		}
 		break;
@@ -1228,6 +1238,7 @@ void CMainToolBar::RefreshMarkerControls()
 
 void CMainToolBar::RefreshCurlSyntaxControl()
 {
+	LoadEnhancementToolbarSettings();
 	if (!m_hwndToolBar || !::IsWindow(m_hwndToolBar)) return;
 	if (!::IsWindow(m_hwndEnhancementToolBar)) {
 		const LONG_PTR nativeStyle = ::GetWindowLongPtr(m_hwndToolBar, GWL_STYLE);
@@ -1340,6 +1351,18 @@ void CMainToolBar::RefreshCurlSyntaxControl()
 	for (const UINT command : { WORDMARKER_PREVIOUS_BUTTON, WORDMARKER_NEXT_BUTTON })
 		::SendMessage(m_hwndEnhancementToolBar, TB_ENABLEBUTTON, command, markerFeatureEnabled);
 	LayoutMarkerControls();
+}
+
+void CMainToolBar::LoadEnhancementToolbarSettings()
+{
+	if (m_bEnhancementToolbarSettingsLoaded || !m_pOwner) return;
+	const HWND tray = GetDllShareData().m_sHandles.m_hwndTray;
+	if (!::IsWindow(tray)) return;
+	enhancementtoolbar::SetVisibilityMask(static_cast<std::uint32_t>(
+		::SendMessageW(tray, MYWM_GET_ENHANCEMENT_TOOLBAR_VISIBILITY, 0, 0)));
+	enhancementtoolbar::SetEnabledMask(static_cast<std::uint32_t>(
+		::SendMessageW(tray, MYWM_GET_ENHANCEMENT_FEATURES_ENABLED, 0, 0)));
+	m_bEnhancementToolbarSettingsLoaded = true;
 }
 
 void CMainToolBar::ShowEnhancementToolbarMenu(POINT clientPoint)

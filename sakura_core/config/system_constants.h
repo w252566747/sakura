@@ -664,6 +664,11 @@ enum e_PM_CHANGESETTING_SELECT {
 #define MYWM_CSV_VALIDATION_RESULT (WM_APP+1525)
 #define MYWM_REALTIME_FILTER_RESULT (WM_APP+1526)
 
+//! Editor-process requests to read or save enhancement settings in the control process.
+#define MYWM_GET_ENHANCEMENT_TOOLBAR_VISIBILITY (WM_APP+1530)
+#define MYWM_GET_ENHANCEMENT_FEATURES_ENABLED (WM_APP+1531)
+#define MYWM_SAVE_ENHANCEMENT_SETTINGS (WM_APP+1532)
+
 //! タスクトレイからの通知メッセージ
 #define MYWM_NOTIFYICON		(WM_APP+100)
 
