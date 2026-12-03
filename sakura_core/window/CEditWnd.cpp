@@ -4263,6 +4263,11 @@ LRESULT CEditWnd::DispatchEvent(
 		}
 		return 0L;
 	case WM_COMMAND:
+		// Toolbar visibility menu commands are consumed by CMainToolBar. Keep
+		// them out of the editor command dispatcher even if common-controls
+		// forwards a selection despite TPM_RETURNCMD | TPM_NONOTIFY.
+		if (HIWORD(wParam) == 0 && lParam == 0 &&
+			LOWORD(wParam) >= 0xE601 && LOWORD(wParam) <= 0xE605) return 0L;
 		OnCommand( HIWORD(wParam), LOWORD(wParam), (HWND) lParam );
 		return 0L;
 	case WM_INITMENU:
