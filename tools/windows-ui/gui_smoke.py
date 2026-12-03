@@ -1,1813 +1,1424 @@
-#!/usr/bin/env python3
-"""Exercise a real Sakura Win32 window and retain screenshots and evidence."""
-
-from __future__ import annotations
-
-import argparse
-import ctypes
-from ctypes import wintypes
-import json
-import os
-import sys
-import time
-from pathlib import Path
-
-import win32api
-import win32clipboard
-import win32con
-import win32gui
-import win32process
-from PIL import ImageChops
-from PIL import ImageStat, ImageGrab
-from pywinauto import Application, Desktop, mouse
-
-
-USER32 = ctypes.WinDLL("user32", use_last_error=True)
-KERNEL32 = ctypes.WinDLL("kernel32", use_last_error=True)
-_GET_MENU_STRING = USER32.GetMenuStringW
-_GET_MENU_STRING.argtypes = [
-    wintypes.HMENU,
-    wintypes.UINT,
-    wintypes.LPWSTR,
-    ctypes.c_int,
-    wintypes.UINT,
-]
-_GET_MENU_STRING.restype = ctypes.c_int
-_GET_MENU_ITEM_RECT = USER32.GetMenuItemRect
-_GET_MENU_ITEM_RECT.argtypes = [
-    wintypes.HWND,
-    wintypes.HMENU,
-    wintypes.UINT,
-    ctypes.POINTER(wintypes.RECT),
-]
-_GET_MENU_ITEM_RECT.restype = wintypes.BOOL
-_OPEN_PROCESS = KERNEL32.OpenProcess
-_OPEN_PROCESS.argtypes = [wintypes.DWORD, wintypes.BOOL, wintypes.DWORD]
-_OPEN_PROCESS.restype = wintypes.HANDLE
-_GET_EXIT_CODE_PROCESS = KERNEL32.GetExitCodeProcess
-_GET_EXIT_CODE_PROCESS.argtypes = [wintypes.HANDLE, ctypes.POINTER(wintypes.DWORD)]
-_GET_EXIT_CODE_PROCESS.restype = wintypes.BOOL
-_CLOSE_HANDLE = KERNEL32.CloseHandle
-_CLOSE_HANDLE.argtypes = [wintypes.HANDLE]
-_CLOSE_HANDLE.restype = wintypes.BOOL
-
-
-def menu_item_rect(hwnd: int, menu: int, index: int) -> tuple[int, int, int, int]:
-    rect = wintypes.RECT()
-    if not _GET_MENU_ITEM_RECT(hwnd, menu, index, ctypes.byref(rect)):
-        raise ctypes.WinError(ctypes.get_last_error())
-    return rect.left, rect.top, rect.right, rect.bottom
-
-
-def click_menu_position(hwnd: int, menu: int, index: int) -> None:
-    left, top, right, bottom = menu_item_rect(hwnd, menu, index)
-    mouse.click(button="left", coords=((left + right) // 2, (top + bottom) // 2))
-
-
-def menu_item_text(menu: int, index: int) -> str:
-    buffer = ctypes.create_unicode_buffer(512)
-    _GET_MENU_STRING(menu, index, buffer, len(buffer), win32con.MF_BYPOSITION)
-    return buffer.value
-
-
-def process_exit_code(process: wintypes.HANDLE | None) -> int | None:
-    if not process:
-        return None
-    exit_code = wintypes.DWORD()
-    if not _GET_EXIT_CODE_PROCESS(process, ctypes.byref(exit_code)):
-        return None
-    return int(exit_code.value)
-
-
-def click_system_menu_command(hwnd: int, command_id: int) -> None:
-    menu = win32gui.GetSystemMenu(hwnd, False)
-    for index in range(win32gui.GetMenuItemCount(menu)):
-        if win32gui.GetMenuItemID(menu, index) == command_id:
-            click_menu_position(hwnd, menu, index)
-            return
-    raise AssertionError(f"system menu command 0x{command_id:04x} was not found")
-
-
-def main() -> int:
-    parser = argparse.ArgumentParser()
-    parser.add_argument("--exe", required=True, type=Path)
-    parser.add_argument("--output", required=True, type=Path)
-    args = parser.parse_args()
-
-    exe = args.exe.resolve()
-    output = args.output.resolve()
-    output.mkdir(parents=True, exist_ok=True)
-    sample = output / "gui-smoke.txt"
-    original_text = "\r\n".join(
-        [f"GUI_SMOKE_BASELINE line {line:02d}" for line in range(1, 9)]
-        + ["GUI_SMOKE_SELECTABLE_TOKEN line 09", "GUI-SMOKE-HYPHEN line 10"]
-        + [f"GUI_SMOKE_BASELINE line {line:02d}" for line in range(11, 26)]
-    ) + "\r\n"
-    original = original_text.encode("ascii")
-    sample.write_bytes(original)
-    evidence: dict[str, object] = {
-        "executable": str(exe),
-        "executable_bytes": exe.stat().st_size,
-        "python": sys.version,
-        "interactive_station": os.environ.get("SESSIONNAME", "unknown"),
-        "steps": [],
-    }
-    screen_width = win32api.GetSystemMetrics(0)
-    screen_height = win32api.GetSystemMetrics(1)
-    evidence["screen_resolution"] = [screen_width, screen_height]
-    steps: list[dict[str, object]] = evidence["steps"]  # type: ignore[assignment]
-
-    def record(name: str, **values: object) -> None:
-        steps.append({"step": name, "result": "passed", **values})
-
-    def select_settings_control(settings, control_id: int, class_name: str):
-        # Common Settings has 19 pages. Select each page through the native
-        # PropertySheet API so this works for both General and Enhancement
-        # controls without relying on timing-sensitive Ctrl+Tab keystrokes.
-        locator = settings.child_window(control_id=control_id, class_name=class_name)
-        for page_index in range(19):
-            settings.send_message(0x465, page_index, 0)  # PSM_SETCURSEL
-            deadline = time.time() + 1
-            while time.time() < deadline:
-                if locator.exists(timeout=0.1):
-                    control = locator.wrapper_object()
-                    if control.is_visible():
-                        return control
-                time.sleep(0.05)
-        visible_controls = [
-            (child.control_id(), child.class_name(), child.window_text())
-            for child in settings.descendants()
-            if child.is_visible()
-        ]
-        raise AssertionError(
-            f"could not find settings control {control_id} on any of 19 pages; "
-            f"visible controls={visible_controls}"
-        )
-
-    def visible_child_by_class(window, class_name: str) -> bool:
-        return any(
-            child.class_name() == class_name and child.is_visible()
-            for child in window.descendants()
-        )
-
-    def visible_child_texts(window, class_name: str) -> list[str]:
-        return [
-            child.window_text()
-            for child in window.descendants()
-            if child.class_name() == class_name and child.is_visible()
-        ]
-
-    def status_bar_text(parent_hwnd: int) -> str:
-        # Bind by the stable native HWND. Application.top_window() can retain
-        # stale search criteria after property sheets and popup menus close.
-        status = (
-            Desktop(backend="win32")
-            .window(handle=parent_hwnd)
-            .child_window(class_name="msctls_statusbar32")
-            .wrapper_object()
-        )
-        return " | ".join(status.texts())
-
-    def toolbar_button(window, command_id: int):
-        for child in window.descendants():
-            if child.class_name() != "ToolbarWindow32" or not child.is_visible():
-                continue
-            index = int(child.send_message(0x419, command_id))  # TB_COMMANDTOINDEX
-            if index >= 0:
-                return child, index
-        return None
-
-    def toolbar_state(toolbar, command_id: int) -> int:
-        return int(toolbar.send_message(0x412, command_id))  # TB_GETSTATE (WM_USER + 18)
-
-    def click_toolbar_button(toolbar, index: int) -> None:
-        # The generic ButtonWrapper exposes the toolbar HWND state, not fsState.
-        item = toolbar.button(index).rectangle()
-        owner = win32gui.GetWindowRect(toolbar.handle)
-        x = owner[0] + (item.left + item.right) // 2
-        y = owner[1] + (item.top + item.bottom) // 2
-        mouse.click(button="left", coords=(x, y))
-
-    def toggle_toolbar_visibility_menu(toolbar, item_index: int) -> None:
-        # Right-click a stable toolbar separator and click the actual native
-        # menu item. Sending keys through the editor wrapper can miss a popup
-        # menu and make the visibility check report a false failure.
-        item = toolbar.button(0).rectangle()
-        owner = win32gui.GetWindowRect(toolbar.handle)
-        x = owner[0] + (item.left + item.right) // 2
-        y = owner[1] + (item.top + item.bottom) // 2
-        mouse.click(button="right", coords=(x, y))
-        deadline = time.time() + 3
-        popup = 0
-        while time.time() < deadline:
-            popup = win32gui.FindWindow("#32768", None)
-            if popup and win32gui.IsWindowVisible(popup):
-                break
-            time.sleep(0.05)
-        if not popup or not win32gui.IsWindowVisible(popup):
-            raise AssertionError("toolbar right-click did not open the visibility menu")
-        popup_menu = int(win32gui.SendMessage(popup, 0x01E1, 0, 0))  # MN_GETHMENU
-        if not popup_menu:
-            raise AssertionError("toolbar visibility popup did not expose its native menu handle")
-        item_text = menu_item_text(popup_menu, item_index)
-        popup_rect = win32gui.GetWindowRect(popup)
-        # TrackPopupMenu is called with the enhancement toolbar as its owner,
-        # so use that same HWND when asking Windows for the menu item bounds.
-        item_rect = menu_item_rect(toolbar.handle, popup_menu, item_index)
-        if not (popup_rect[0] <= item_rect[0] < item_rect[2] <= popup_rect[2] and
-                popup_rect[1] <= item_rect[1] < item_rect[3] <= popup_rect[3]):
-            raise AssertionError(
-                f"toolbar menu item rectangle is outside its popup: item={item_rect!r}, "
-                f"popup={popup_rect!r}, text={item_text!r}"
-            )
-        click_menu_position(toolbar.handle, popup_menu, item_index)
-        deadline = time.time() + 3
-        while time.time() < deadline and win32gui.IsWindowVisible(popup):
-            time.sleep(0.05)
-        window_exists = bool(win32gui.IsWindow(hwnd))
-        window_visible = bool(win32gui.IsWindowVisible(hwnd)) if window_exists else False
-        if not window_exists or not window_visible:
-            process_id = app.process if app is not None else 0
-            process_running = app.is_process_running() if app is not None else False
-            exit_code = process_exit_code(process_handle) if process_id and not process_running else None
-            process_windows: list[dict[str, object]] = []
-
-            def collect_process_windows(candidate: int, _: object) -> bool:
-                _, candidate_pid = win32process.GetWindowThreadProcessId(candidate)
-                if candidate_pid == process_id:
-                    process_windows.append({
-                        "hwnd": candidate,
-                        "visible": bool(win32gui.IsWindowVisible(candidate)),
-                        "title": win32gui.GetWindowText(candidate),
-                        "class": win32gui.GetClassName(candidate),
-                    })
-                return True
-
-            win32gui.EnumWindows(collect_process_windows, None)
-            raise AssertionError(
-                f"Sakura main window became unavailable after toolbar menu click: "
-                f"exists={window_exists}, visible={window_visible}, "
-                f"menu_index={item_index}, menu_text={item_text!r}, hwnd={hwnd}, "
-                f"process_id={process_id}, process_running={process_running}, exit_code={exit_code}, "
-                f"process_windows={process_windows!r}"
-            )
-
-    def toolbar_button_rectangles(toolbar, commands: list[int]) -> dict[int, tuple[int, int, int, int]]:
-        rectangles: dict[int, tuple[int, int, int, int]] = {}
-        for command_id in commands:
-            control = toolbar_button(window, command_id)
-            if control is None:
-                continue
-            _, index = control
-            rect = toolbar.button(index).rectangle()
-            rectangles[command_id] = (rect.left, rect.top, rect.right, rect.bottom)
-        return rectangles
-
-    def clipboard_text() -> str:
-        win32clipboard.OpenClipboard()
-        try:
-            if win32clipboard.IsClipboardFormatAvailable(win32con.CF_UNICODETEXT):
-                return str(win32clipboard.GetClipboardData(win32con.CF_UNICODETEXT))
-            if win32clipboard.IsClipboardFormatAvailable(win32con.CF_TEXT):
-                value = win32clipboard.GetClipboardData(win32con.CF_TEXT)
-                if isinstance(value, bytes):
-                    return value.decode("mbcs", errors="replace")
-                return str(value)
-            return ""
-        finally:
-            win32clipboard.CloseClipboard()
-
-    def wait_clipboard_text(expected: str, timeout: float = 3.0) -> str:
-        deadline = time.time() + timeout
-        value = ""
-        while time.time() < deadline:
-            try:
-                value = clipboard_text()
-            except Exception:
-                value = ""
-            if value == expected:
-                return value
-            time.sleep(0.05)
-        return value
-
-    def copy_entire_document(owner_hwnd: int, control) -> None:
-        # Ctrl+A is unreliable in the hosted editor, and an uncleared clipboard
-        # can make a stale copy look like a passing assertion.
-        control.set_focus()
-        win32gui.SendMessage(owner_hwnd, win32con.WM_COMMAND, 30401, 0)  # F_SELECTALL
-        win32clipboard.OpenClipboard()
-        try:
-            win32clipboard.EmptyClipboard()
-        finally:
-            win32clipboard.CloseClipboard()
-        win32gui.SendMessage(owner_hwnd, win32con.WM_COMMAND, 30602, 0)  # F_COPY
-
-    app: Application | None = None
-    process_handle: wintypes.HANDLE | None = None
-    try:
-        app = Application(backend="win32").start(
-            f'"{exe}" "{sample}"', timeout=30
-        )
-        process_handle = _OPEN_PROCESS(0x1000 | 0x00100000, False, app.process)
-        window = app.top_window()
-        window.wait("visible enabled", timeout=45)
-        deadline = time.time() + 10
-        while sample.name.casefold() not in window.window_text().casefold() and time.time() < deadline:
-            time.sleep(0.2)
-            window = app.top_window()
-        if sample.name.casefold() not in window.window_text().casefold():
-            raise AssertionError(f"Sakura did not open the requested document: {window.window_text()!r}")
-        window.set_focus()
-        if not window.is_visible() or not window.is_enabled():
-            raise AssertionError("main Sakura window is not visible and enabled")
-        # GetKeyState here reads the TEST thread, not Sakura's input queue.
-        # Retain session observations without claiming to inspect the editor.
-        # The keyboard_edit_and_save scenario below verifies actual typing.
-        control_session_down = bool(win32api.GetAsyncKeyState(win32con.VK_CONTROL) & 0x8000)
-        record("startup_control_session_observation", session_down=control_session_down,
-               editor_thread_state="not_measured")
-        hwnd = window.handle
-        evidence["window_title"] = window.window_text()
-        evidence["window_handle"] = hwnd
-        width = max(640, int(screen_width * 0.92))
-        height = max(480, int(screen_height * 0.92))
-        window.move_window(x=0, y=0, width=width, height=height, repaint=True)
-        time.sleep(1)
-        resized_image = window.capture_as_image()
-        resized_image.save(output / "01-resized.png")
-        window.maximize()
-        time.sleep(0.5)
-        launch_image = window.capture_as_image()
-        launch_image.save(output / "01-launch.png")
-        if launch_image.width < 640 or launch_image.height < 400:
-            raise AssertionError("captured Sakura window is unexpectedly small")
-        if launch_image.width < screen_width * 0.85 or launch_image.height < screen_height * 0.85:
-            raise AssertionError(
-                f"maximized window capture is smaller than the active screen: "
-                f"capture={launch_image.size}, screen={(screen_width, screen_height)}"
-            )
-        if max(ImageStat.Stat(launch_image.convert("RGB")).stddev) < 2:
-            raise AssertionError("Sakura window screenshot is blank or uniform")
-        record("launch_and_window_capture", width=launch_image.width, height=launch_image.height)
-
-        # Exercise the selected-state custom drawing before any other UI interaction.
-        rainbow_control = toolbar_button(window, 0x7CFD)  # RAINBOW_BRACKET_BUTTON
-        if rainbow_control is None:
-            raise AssertionError("rainbow-bracket toolbar button was not found by command ID")
-        rainbow_toolbar, rainbow_index = rainbow_control
-        rainbow_state_before = toolbar_state(rainbow_toolbar, 0x7CFD)
-        rainbow_was_checked = bool(rainbow_state_before & 0x01)
-        if rainbow_was_checked:
-            raise AssertionError("rainbow bracket coloring is enabled by default")
-        if not rainbow_was_checked:
-            click_toolbar_button(rainbow_toolbar, rainbow_index)
-        time.sleep(0.25)
-        rainbow_state_after = toolbar_state(rainbow_toolbar, 0x7CFD)
-        if not (rainbow_state_after & 0x01):
-            raise AssertionError(f"rainbow-bracket button did not enter checked state: 0x{rainbow_state_after:02x}")
-        item = rainbow_toolbar.button(rainbow_index).rectangle()
-        toolbar_left, toolbar_top, toolbar_right, toolbar_bottom = win32gui.GetWindowRect(rainbow_toolbar.handle)
-        if (0 <= item.left < item.right <= toolbar_right - toolbar_left and
-                0 <= item.top < item.bottom <= toolbar_bottom - toolbar_top):
-            item_box = (
-                toolbar_left + item.left, toolbar_top + item.top,
-                toolbar_left + item.right, toolbar_top + item.bottom,
-            )
-        elif (toolbar_left <= item.left < item.right <= toolbar_right and
-                toolbar_top <= item.top < item.bottom <= toolbar_bottom):
-            item_box = (item.left, item.top, item.right, item.bottom)
-        else:
-            raise AssertionError(
-                f"pywinauto returned a rainbow button rectangle outside both screen and toolbar coordinates: "
-                f"item={(item.left, item.top, item.right, item.bottom)!r}, "
-                f"toolbar={(toolbar_left, toolbar_top, toolbar_right, toolbar_bottom)!r}"
-            )
-        mouse.move(coords=(toolbar_left - 12, toolbar_top - 12))
-        time.sleep(0.1)
-        screen_capture = ImageGrab.grab().convert("RGB")
-        if (item_box[0] < 0 or item_box[1] < 0 or
-                item_box[2] > screen_capture.width or item_box[3] > screen_capture.height):
-            raise AssertionError(
-                f"rainbow button screen rectangle is outside the captured display: "
-                f"box={item_box!r}, screen={screen_capture.size!r}, "
-                f"toolbar={(toolbar_left, toolbar_top)!r}, "
-                f"item={(item.left, item.top, item.right, item.bottom)!r}"
-            )
-        item_capture = screen_capture.crop(item_box)
-        item_capture.save(output / "01-rainbow-selected-button.png")
-        center_pixel = item_capture.getpixel((4, item_capture.height // 2))
-        perimeter_pixels = [
-            item_capture.getpixel((x, y))
-            for x, y in (
-                *((x, 1) for x in range(1, item_capture.width - 1)),
-                *((x, item_capture.height - 2) for x in range(1, item_capture.width - 1)),
-                *((1, y) for y in range(1, item_capture.height - 1)),
-                *((item_capture.width - 2, y) for y in range(1, item_capture.height - 1)),
-            )
-        ]
-        if min(center_pixel) >= 248:
-            raise AssertionError(f"selected rainbow button still has the old white selected fill: {center_pixel!r}")
-        if not any(max(abs(edge[channel] - center_pixel[channel]) for channel in range(3)) >= 12
-                   for edge in perimeter_pixels):
-            raise AssertionError("selected rainbow button has no visible sunken bevel")
-        dark_pixels = [
-            (x, y)
-            for y in range(item_capture.height)
-            for x in range(item_capture.width)
-            if 3 <= x < item_capture.width - 3
-            and 2 <= y < item_capture.height - 2
-            and max(item_capture.getpixel((x, y))) < 120
-        ]
-        if not dark_pixels:
-            raise AssertionError("selected rainbow button label was not drawn")
-        text_left = min(x for x, _ in dark_pixels)
-        text_right = max(x for x, _ in dark_pixels)
-        text_center = (text_left + text_right + 1) / 2
-        if abs(text_center - item_capture.width / 2) > 3:
-            raise AssertionError(
-                f"rainbow button label is not centered: text center={text_center:.1f}, "
-                f"button center={item_capture.width / 2:.1f}"
-            )
-        if not rainbow_was_checked:
-            click_toolbar_button(rainbow_toolbar, rainbow_index)
-        record("rainbow_button_selected_custom_draw", image="01-rainbow-selected-button.png",
-               interior_rgb=list(center_pixel), bevel_samples=len(perimeter_pixels),
-               label_center=text_center, button_width=item_capture.width)
-
-        visibility_commands = [0x7CFF, 0x7CFD, 0x7D23, 0x7CF6, 31575]
-        visibility_menu_indices = [0, 1, 2, 3, 5]  # Menu item 4 is the separator.
-        visibility_before = {command: toolbar_state(rainbow_toolbar, command) & 0x08
-                             for command in visibility_commands}
-        toolbar_rectangles_before = toolbar_button_rectangles(rainbow_toolbar, visibility_commands)
-        # The editor refreshes toolbar states every 300 ms while active. Keep
-        # sampling across several timer ticks to catch layout oscillation that
-        # a single resize or visibility-toggle check would miss.
-        for sample_index in range(8):
-            time.sleep(0.35)
-            toolbar_rectangles_during_refresh = toolbar_button_rectangles(rainbow_toolbar, visibility_commands)
-            if toolbar_rectangles_during_refresh != toolbar_rectangles_before:
-                raise AssertionError(
-                    "enhancement toolbar buttons moved during periodic toolbar refresh: "
-                    f"sample={sample_index + 1}, before={toolbar_rectangles_before!r}, "
-                    f"after={toolbar_rectangles_during_refresh!r}"
-                )
-        record("toolbar_layout_stable_during_periodic_updates", samples=8,
-               rectangles=toolbar_rectangles_before)
-        for menu_index, command in zip(visibility_menu_indices, visibility_commands):
-            toggle_toolbar_visibility_menu(rainbow_toolbar, menu_index)
-            hidden_after_toggle = toolbar_state(rainbow_toolbar, command) & 0x08
-            if hidden_after_toggle == visibility_before[command]:
-                raise AssertionError(f"toolbar visibility menu did not toggle command 0x{command:04x}")
-            toggle_toolbar_visibility_menu(rainbow_toolbar, menu_index)
-            if (toolbar_state(rainbow_toolbar, command) & 0x08) != visibility_before[command]:
-                raise AssertionError(f"toolbar visibility menu did not restore command 0x{command:04x}")
-        toolbar_rectangles_after = toolbar_button_rectangles(rainbow_toolbar, visibility_commands)
-        if toolbar_rectangles_after != toolbar_rectangles_before:
-            raise AssertionError(
-                "enhancement toolbar buttons moved after hide/show cycles: "
-                f"before={toolbar_rectangles_before!r}, after={toolbar_rectangles_after!r}"
-            )
-        record("toolbar_visibility_menu_no_crash_or_jumping",
-               command_ids=visibility_commands, rectangles=toolbar_rectangles_after)
-
-        # Check the migrated feature default before titlebar checks can fail.
-        window.menu_select("Option->Common Settings")
-        settings = app.window(title="Common Setting")
-        settings.wait("visible enabled", timeout=15)
-        fold_feature = select_settings_control(settings, 1761, "Button")
-        settings.capture_as_image().save(output / "02-settings-extension.png")
-        if int(fold_feature.get_check_state()) != 0:
-            raise AssertionError("code folding is enabled by default; the feature checkbox must start unchecked")
-        settings.child_window(control_id=2).click()
-        settings.wait_not("visible", timeout=10)
-        record("code_folding_default_disabled", feature_checkbox_id=1761, checked=False)
-
-        # The filename area of the native title bar must expose the two copy
-        # commands while preserving the standard system menu.
-        titlebar_left, titlebar_top, _, _ = win32gui.GetWindowRect(hwnd)
-        mouse.click(button="right", coords=(titlebar_left + 120, titlebar_top + 12))
-        time.sleep(0.2)
-        system_menu = win32gui.GetSystemMenu(hwnd, False)
-        menu_labels = [
-            menu_item_text(system_menu, index)
-            for index in range(win32gui.GetMenuItemCount(system_menu))
-        ]
-        if not any("ãƒ•ã‚¡ã‚¤ãƒ«åã‚’ã‚³ãƒ”ãƒ¼" in label for label in menu_labels):
-            raise AssertionError(f"title-bar system menu is missing filename copy: {menu_labels!r}")
-        if not any("ãƒ•ãƒ«ãƒ‘ã‚¹ã‚’ã‚³ãƒ”ãƒ¼" in label for label in menu_labels):
-            raise AssertionError(f"title-bar system menu is missing full-path copy: {menu_labels!r}")
-        click_system_menu_command(hwnd, 0x1F00)
-        if clipboard_text() != sample.name:
-            raise AssertionError(f"filename copy returned {clipboard_text()!r}, expected {sample.name!r}")
-        mouse.click(button="right", coords=(titlebar_left + 120, titlebar_top + 12))
-        time.sleep(0.2)
-        click_system_menu_command(hwnd, 0x1F10)
-        if clipboard_text() != str(sample.resolve()):
-            raise AssertionError(
-                f"full-path copy returned {clipboard_text()!r}, expected {str(sample.resolve())!r}"
-            )
-        record("titlebar_filename_and_full_path_copy", filename=sample.name, full_path=str(sample.resolve()))
-
-        # Exercise the newly added common-settings page in the real editor.
-        # Ctrl+Tab follows the native property-sheet page order to its final tab.
-        window.menu_select("Option->Common Settings")
-        settings = app.window(title="Common Setting")
-        settings.wait("visible enabled", timeout=15)
-        curl_feature = select_settings_control(settings, 1756, "Button")
-        settings.capture_as_image().save(output / "02-settings-extension.png")
-        settings_control_ids = [1749, 1750, 1751, 1752, 1754, *range(1756, 1763)]
-        feature_controls = [
-            settings.child_window(control_id=control_id, class_name="Button").wrapper_object()
-            for control_id in settings_control_ids
-        ]
-        if not all(control.is_visible() for control in feature_controls):
-            raise AssertionError("the enhancement settings page is missing a remaining toolbar or feature checkbox")
-        fold_feature = settings.child_window(control_id=1761, class_name="Button").wrapper_object()
-        if int(fold_feature.get_check_state()) != 0:
-            raise AssertionError("code folding is enabled by default; the feature checkbox must start unchecked")
-        if settings.child_window(control_id=1753, class_name="Button").exists(timeout=0):
-            raise AssertionError("the obsolete CSV toolbar visibility checkbox is still present")
-        curl_enabled_before = int(curl_feature.get_check_state())
-        curl_feature.click_input()
-        deadline = time.time() + 2
-        curl_enabled_after_click = int(curl_feature.get_check_state())
-        while curl_enabled_after_click == curl_enabled_before and time.time() < deadline:
-            time.sleep(0.05)
-            curl_enabled_after_click = int(curl_feature.get_check_state())
-        if curl_enabled_after_click == curl_enabled_before:
-            raise AssertionError(
-                "the Curl feature setting checkbox did not toggle after a real mouse click: "
-                f"state={curl_enabled_before}, visible={curl_feature.is_visible()}, "
-                f"enabled={curl_feature.is_enabled()}, rect={curl_feature.rectangle()}"
-            )
-        settings.child_window(control_id=1).click()
-        settings.wait_not("visible", timeout=10)
-
-        window.menu_select("Option->Common Settings")
-        settings = app.window(title="Common Setting")
-        settings.wait("visible enabled", timeout=15)
-        curl_feature = select_settings_control(settings, 1756, "Button")
-        curl_enabled_saved = int(curl_feature.get_check_state())
-        if curl_enabled_saved == curl_enabled_before:
-            raise AssertionError("the Curl feature setting did not persist after reopening Common Settings")
-        curl_enabled_before_restore = int(curl_feature.get_check_state())
-        curl_feature.click_input()
-        deadline = time.time() + 2
-        curl_enabled_restored = int(curl_feature.get_check_state())
-        while curl_enabled_restored != curl_enabled_before and time.time() < deadline:
-            time.sleep(0.05)
-            curl_enabled_restored = int(curl_feature.get_check_state())
-        if curl_enabled_restored != curl_enabled_before:
-            raise AssertionError(
-                "could not restore the original Curl feature setting after a real mouse click: "
-                f"initial={curl_enabled_before}, saved_on_reopen={curl_enabled_saved}, "
-                f"before_restore={curl_enabled_before_restore}, after_restore={curl_enabled_restored}, "
-                f"visible={curl_feature.is_visible()}, enabled={curl_feature.is_enabled()}, "
-                f"rect={curl_feature.rectangle()}"
-            )
-        settings.child_window(control_id=1).click()
-        settings.wait_not("visible", timeout=10)
-        record("common_settings_enhancement_page_toggle_save_reopen_restore",
-               visible_control_ids=settings_control_ids,
-               curl_enabled_before=bool(curl_enabled_before),
-               curl_enabled_after_reopen=bool(curl_enabled_saved))
-
-        # Measure plain typing after toolbar and folding defaults have been
-        # captured so this check cannot block their visual evidence.
-        # Save/Undo through native commands so they cannot release a stuck Ctrl.
-        window.set_focus()
-        window.type_keys("x", vk_packet=False)
-        win32gui.SendMessage(hwnd, win32con.WM_COMMAND, 30121, 0)  # F_FILESAVE_QUIET
-        deadline = time.time() + 5
-        while sample.read_bytes() != b"x" + original and time.time() < deadline:
-            time.sleep(0.1)
-        if sample.read_bytes() != b"x" + original:
-            raise AssertionError("ordinary X after startup was not inserted at the initial caret; check stuck modifiers")
-        win32gui.SendMessage(hwnd, win32con.WM_COMMAND, 30210, 0)  # F_UNDO
-        win32gui.SendMessage(hwnd, win32con.WM_COMMAND, 30121, 0)
-        if sample.read_bytes() != original:
-            raise AssertionError("could not restore startup typing probe with Undo")
-        record("startup_plain_key_without_modifier_shortcuts", inserted="x", restored=True)
-
-        initial_editor_views: list[int] = []
-        def collect_initial_editor_view(view_hwnd: int, _context: object) -> bool:
-            if win32gui.GetClassName(view_hwnd).startswith("SakuraView") and win32gui.IsWindowVisible(view_hwnd):
-                initial_editor_views.append(view_hwnd)
-            return True
-
-        win32gui.EnumChildWindows(window.handle, collect_initial_editor_view, None)
-        if not initial_editor_views:
-            raise AssertionError("visible SakuraView editor control was not found before filtering")
-        initial_editor_view = max(
-            initial_editor_views,
-            key=lambda view_hwnd: (win32gui.GetWindowRect(view_hwnd)[2] - win32gui.GetWindowRect(view_hwnd)[0])
-            * (win32gui.GetWindowRect(view_hwnd)[3] - win32gui.GetWindowRect(view_hwnd)[1]),
-        )
-        editor_control = app.window(handle=initial_editor_view)
-
-        # Leave an unsaved edit in the original document before opening the filter.
-        # Ctrl+End and Ctrl+A are unreliable in Sakura's custom editor control
-        # under the hosted GUI runner. Use Sakura's native Select All command,
-        # then verify the replacement via a fresh clipboard copy.
-        expected_edited_document = original_text + "GUI_SMOKE_FILTER_SAVE"
-        editor_control.set_focus()
-        win32gui.SendMessage(window.handle, win32con.WM_COMMAND, 30401, 0)  # F_SELECTALL
-        win32clipboard.OpenClipboard()
-        try:
-            win32clipboard.EmptyClipboard()
-            win32clipboard.SetClipboardText(expected_edited_document, win32con.CF_UNICODETEXT)
-        finally:
-            win32clipboard.CloseClipboard()
-        win32gui.SendMessage(window.handle, win32con.WM_COMMAND, 30604, 0)  # F_PASTE
-        win32gui.SendMessage(window.handle, win32con.WM_COMMAND, 30401, 0)  # F_SELECTALL
-        win32clipboard.OpenClipboard()
-        try:
-            win32clipboard.EmptyClipboard()
-        finally:
-            win32clipboard.CloseClipboard()
-        win32gui.SendMessage(window.handle, win32con.WM_COMMAND, 30602, 0)  # F_COPY
-        edited_document = ""
-        clipboard_deadline = time.time() + 2
-        while not edited_document and time.time() < clipboard_deadline:
-            time.sleep(0.05)
-            edited_document = clipboard_text()
-        if edited_document != expected_edited_document:
-            raise AssertionError(
-                "could not establish the unsaved full-document edit before filtering: "
-                f"expected suffix='GUI_SMOKE_FILTER_SAVE', length={len(expected_edited_document)}, "
-                f"copied length={len(edited_document)}, copied suffix={edited_document[-80:]!r}"
-            )
-        filter_saved = edited_document.encode("ascii")
-        if sample.read_bytes() != original:
-            raise AssertionError("the filter Ctrl+S scenario was saved before the filter was opened")
-
-        window.click_input(coords=(30, 38))
-        time.sleep(0.2)
-        menu_image = window.capture_as_image()
-        menu_image.save(output / "02-file-menu.png")
-        menu_delta = ImageStat.Stat(
-            ImageChops.difference(
-                launch_image.convert("RGB").crop((0, 25, 450, 420)),
-                menu_image.convert("RGB").crop((0, 25, 450, 420)),
-            )
-        ).sum
-        if sum(menu_delta) < 5000:
-            raise AssertionError("File menu click did not visibly open a menu")
-        window.type_keys("{ESC}")
-        filter_control = toolbar_button(window, 0x7CF6)  # REALTIME_FILTER_BUTTON
-        if filter_control is None:
-            raise AssertionError("real-time filter toolbar button was not found by command ID")
-        filter_toolbar, filter_index = filter_control
-        filter_state_before = toolbar_state(filter_toolbar, 0x7CF6)
-        if not (filter_state_before & 0x04):
-            raise AssertionError(
-                f"real-time filter toolbar button is disabled: TB_GETSTATE=0x{filter_state_before:02x}"
-            )
-        click_toolbar_button(filter_toolbar, filter_index)
-        filter_state_after = toolbar_state(filter_toolbar, 0x7CF6)
-        filter_hwnd = win32gui.FindWindow("#32770", "ãƒ•ã‚£ãƒ«ã‚¿ãƒ¼")
-        if not filter_hwnd or not win32gui.IsWindowVisible(filter_hwnd):
-            raise AssertionError("toolbar did not open the modeless ãƒ•ã‚£ãƒ«ã‚¿ãƒ¼ dialog")
-        search_hwnd = win32gui.FindWindow("#32770", "æ¤œç´¢")
-        filter_rect = win32gui.GetWindowRect(filter_hwnd)
-        filter_size = (filter_rect[2] - filter_rect[0], filter_rect[3] - filter_rect[1])
-        if filter_size[0] > 620 or filter_size[1] > 230:
-            raise AssertionError(f"filter dialog is still much larger than the search dialog: {filter_size!r}")
-        if search_hwnd and win32gui.IsWindowVisible(search_hwnd):
-            search_rect = win32gui.GetWindowRect(search_hwnd)
-            search_size = (search_rect[2] - search_rect[0], search_rect[3] - search_rect[1])
-            if abs(filter_size[0] - search_size[0]) > 12 or abs(filter_size[1] - search_size[1]) > 12:
-                raise AssertionError(f"filter dialog {filter_size!r} does not match search dialog {search_size!r}")
-        filter_dialog = app.window(handle=filter_hwnd)
-        run_button = win32gui.GetDlgItem(filter_hwnd, 0x7CF1)
-        cancel_button = win32gui.GetDlgItem(filter_hwnd, 0x7CF0)
-        if not run_button or not cancel_button:
-            raise AssertionError("filter run/cancel controls were not created in the dialog")
-        if win32gui.GetWindowText(run_button) != "æ¤œç´¢å®Ÿè¡Œ" or not win32gui.IsWindowVisible(run_button):
-            raise AssertionError("filter did not wait for an explicit Search click")
-        if win32gui.IsWindowVisible(cancel_button):
-            raise AssertionError("filter cancel control is visible while no scan is running")
-        run_rect = win32gui.GetWindowRect(run_button)
-        mouse.click(button="left", coords=((run_rect[0] + run_rect[2]) // 2, (run_rect[1] + run_rect[3]) // 2))
-        if win32gui.IsWindowVisible(cancel_button):
-            if win32gui.GetWindowText(cancel_button) != "å‡¦ç†ã‚’ä¸­æ­¢" or win32gui.IsWindowVisible(run_button):
-                raise AssertionError("running scan did not show only the cancel control")
-        elif win32gui.GetWindowText(run_button) != "æ¤œç´¢å®Ÿè¡Œ":
-            raise AssertionError("filter run/cancel state is inconsistent")
-        filter_deadline = time.time() + 3
-        while time.time() < filter_deadline and win32gui.IsWindowVisible(cancel_button):
-            time.sleep(0.05)
-        if win32gui.IsWindowVisible(cancel_button) or not win32gui.IsWindowVisible(run_button):
-            raise AssertionError("empty filter search did not return to the idle Clear state")
-        if toolbar_state(filter_toolbar, 0x7CF6) & 0x01:
-            raise AssertionError("empty filter search did not turn off the ãƒ•ã‚£ãƒ«ã‚¿ãƒ¼ toolbar button")
-        copy_entire_document(window.handle, window)
-        expected_empty_filter_document = filter_saved.decode("ascii")
-        copied_empty_filter_document = wait_clipboard_text(expected_empty_filter_document)
-        if copied_empty_filter_document != expected_empty_filter_document:
-            raise AssertionError(
-                "empty filter search did not restore the complete in-memory source document: "
-                f"expected length={len(expected_empty_filter_document)}, "
-                f"copied length={len(copied_empty_filter_document)}, "
-                f"copied suffix={copied_empty_filter_document[-80:]!r}"
-            )
-        window.set_focus()
-        record("empty_filter_search_equivalent_to_clear",
-               filter_button_checked=False, full_document_restored=True,
-               run_button_visible=True, cancel_button_visible=False)
-        filter_image = filter_dialog.capture_as_image()
-        filter_image.save(output / "03-filter-dialog.png")
-        filter_rect = win32gui.GetWindowRect(filter_hwnd)
-        filter_client = win32gui.GetClientRect(filter_hwnd)
-        dialog_origin = win32gui.ClientToScreen(filter_hwnd, (0, 0))
-        image_origin = (dialog_origin[0] - filter_rect[0], dialog_origin[1] - filter_rect[1])
-        panel_background_point = (image_origin[0] + filter_client[2] // 2,
-                                  image_origin[1] + filter_client[3] - 8)
-        panel_background = filter_image.getpixel(panel_background_point)[:3]
-        record("filter_dialog_background", rgb=panel_background)
-        layout_rows = {
-            "include": [0x7CE0, 0x7CE2],
-            "exclude": [0x7CE1, 0x7CE3],
-            "logic_context": [0x7CE9, 0x7CE4, 0x7CEE, 0x7CE7],
-            "options": [0x7CE5, 0x7CE6],
-            "autoscroll": [0x7CEF],
-            "status": [0x7CE8],
-            "actions": [0x7CF1, 0x7CEC, 0x7CF2, 0x7CED],
-        }
-        layout_evidence = {}
-        for row_name, control_ids in layout_rows.items():
-            rects = []
-            for control_id in control_ids:
-                control = win32gui.GetDlgItem(filter_hwnd, control_id)
-                if not control or not win32gui.IsWindowVisible(control):
-                    raise AssertionError(f"filter dialog control {control_id:#x} is missing or hidden")
-                left, top, right, bottom = win32gui.GetWindowRect(control)
-                left, top = win32gui.ScreenToClient(filter_hwnd, (left, top))
-                right, bottom = win32gui.ScreenToClient(filter_hwnd, (right, bottom))
-                rect = (left, top, right, bottom)
-                if left < 0 or top < 0 or right > filter_client[2] or bottom > filter_client[3] or right <= left or bottom <= top:
-                    raise AssertionError(f"filter dialog control has invalid geometry: {control_id:#x} {rect}; client={filter_client}; window={filter_rect}")
-                rects.append(rect)
-            layout_evidence[row_name] = [list(rect) for rect in rects]
-        record("realtime_filter_dialog_layout", client=list(filter_client), background_rgb=list(panel_background), rows=layout_evidence)
-        action_rects = layout_evidence["actions"]
-        for row_name in ("include", "exclude", "logic_context", "options"):
-            rects = layout_evidence[row_name]
-            if not all(rects[index][2] <= rects[index + 1][0] for index in range(len(rects) - 1)):
-                raise AssertionError(f"filter {row_name} controls overlap: {rects!r}")
-        if not all(rect[0] == action_rects[0][0] for rect in action_rects):
-            raise AssertionError("filter actions must share one right-aligned column")
-        if not all(action_rects[index][1] < action_rects[index + 1][1] for index in range(len(action_rects) - 1)):
-            raise AssertionError("filter actions must be ordered Search, Clear, Mark, Close from top to bottom")
-        if win32gui.GetWindowLong(filter_hwnd, win32con.GWL_EXSTYLE) & 0x00000080:
-            raise AssertionError("filter dialog still uses a small tool-window caption")
-        record("realtime_filter_dialog_matches_search_size", filter_size=list(filter_size),
-               search_size=list(search_size) if search_hwnd and win32gui.IsWindowVisible(search_hwnd) else None)
-        record("filter_export_buttons_removed", remaining_controls=[])
-        record("explicit_filter_search_button", idle_text="æ¤œç´¢å®Ÿè¡Œ", active_text="å‡¦ç†ã‚’ä¸­æ­¢",
-               after_empty_text=win32gui.GetWindowText(run_button), scan_not_started=True,
-               cancel_hidden=not bool(win32gui.IsWindowVisible(cancel_button)))
-        filter_edit_hwnd = win32gui.GetDlgItem(filter_hwnd, 0x7CE2)
-        exclude_edit_hwnd = win32gui.GetDlgItem(filter_hwnd, 0x7CE3)
-        source_status = status_bar_text(window.handle)
-        if toolbar_state(filter_toolbar, 0x7CF6) & 0x01:
-            raise AssertionError("empty-keyword Clear behavior did not leave the filter button off")
-        if not filter_edit_hwnd or not win32gui.IsWindowVisible(filter_edit_hwnd):
-            raise AssertionError("filter dialog did not expose the include-query edit")
-        include_style = win32gui.GetWindowLong(filter_edit_hwnd, win32con.GWL_STYLE)
-        exclude_style = win32gui.GetWindowLong(exclude_edit_hwnd, win32con.GWL_STYLE)
-        expected_include_cue = "è¤‡æ•°èªå¥ã¯ , åŒºåˆ‡ã‚Šã§å…¥åŠ›"
-        expected_exclude_cue = "é™¤å¤–èªå¥ã‚‚ã€Œ,ã€ã§åŒºåˆ‡ã£ã¦å…¥åŠ›"
-        if include_style & 0x0004 or exclude_style & 0x0004:
-            raise AssertionError("filter keyword inputs must be single-line controls for cue banners")
-        filter_query_edit = filter_dialog.child_window(handle=filter_edit_hwnd)
-        cue_empty_text = filter_query_edit.window_text()
-        if cue_empty_text:
-            raise AssertionError(f"empty include edit unexpectedly contains text: {cue_empty_text!r}")
-        cue_empty_image = filter_dialog.capture_as_image()
-        cue_empty_image.save(output / "04-filter-keyword-cue.png")
-        window_rect = win32gui.GetWindowRect(filter_hwnd)
-        edit_rect = win32gui.GetWindowRect(filter_edit_hwnd)
-        cue_crop_box = (edit_rect[0] - window_rect[0] + 4, edit_rect[1] - window_rect[1] + 4,
-                        edit_rect[2] - window_rect[0] - 4, edit_rect[3] - window_rect[1] - 4)
-        cue_empty_crop = cue_empty_image.convert("RGB").crop(cue_crop_box)
-        filter_query_edit.click_input()
-        filter_query_edit.type_keys("GUI_SMOKE_SELECTABLE_TOKEN,line", with_spaces=True)
-        cue_typed_text = filter_query_edit.window_text()
-        if cue_typed_text != "GUI_SMOKE_SELECTABLE_TOKEN,line":
-            raise AssertionError(f"comma-separated keywords were not entered as expected: {cue_typed_text!r}")
-        filter_query_edit.type_keys("^a")
-        filter_query_edit.type_keys("^c")
-        copied_filter_query = wait_clipboard_text("GUI_SMOKE_SELECTABLE_TOKEN,line")
-        filter_query_edit.type_keys("^a")
-        filter_query_edit.type_keys("^v")
-        if filter_query_edit.window_text() != "GUI_SMOKE_SELECTABLE_TOKEN,line":
-            raise AssertionError("copy/paste did not work in the filter query before searching")
-        cue_typed_crop = filter_dialog.capture_as_image().convert("RGB").crop(cue_crop_box)
-        cue_visual_delta = sum(ImageStat.Stat(ImageChops.difference(cue_empty_crop, cue_typed_crop)).sum)
-        if cue_visual_delta < 1000:
-            raise AssertionError("typing into the filter edit did not visibly replace the empty cue banner")
-        record("filter_query_copy_paste_before_search", copied=copied_filter_query,
-               cue_hint=expected_include_cue,
-               exclude_hint=expected_exclude_cue, edit_is_single_line=True, typed_keywords=cue_typed_text,
-               empty_to_typed_pixel_delta=cue_visual_delta)
-        if "26 Ln" not in source_status:
-            raise AssertionError(
-                "the original 26-line editor was not visible after opening the filter toolbar: "
-                f"status={source_status!r}, screenshot={filter_image.size}"
-            )
-        source_view_before_filter = window.capture_as_image()
-        filter_query_edit.click_input()
-        # Both comma-separated terms occur in the same source line; with the
-        # default AND mode the expected result is exactly that one line.
-        if win32gui.GetWindowText(run_button) != "æ¤œç´¢å®Ÿè¡Œ" or win32gui.IsWindowVisible(cancel_button):
-            raise AssertionError("editing filter conditions started a scan without an explicit click")
-        run_rect = win32gui.GetWindowRect(run_button)
-        mouse.click(button="left", coords=((run_rect[0] + run_rect[2]) // 2, (run_rect[1] + run_rect[3]) // 2))
-        if win32gui.IsWindowVisible(cancel_button):
-            if win32gui.GetWindowText(cancel_button) != "å‡¦ç†ã‚’ä¸­æ­¢" or win32gui.IsWindowVisible(run_button):
-                raise AssertionError("running scan did not show only the cancel control")
-        elif win32gui.GetWindowText(run_button) != "æ¤œç´¢å®Ÿè¡Œ":
-            raise AssertionError("manual Search control state is inconsistent")
-        deadline = time.time() + 10
-        stats_texts: list[str] = []
-        while time.time() < deadline:
-            stats_texts = visible_child_texts(filter_dialog, "Static")
-            if (any("ä¸€è‡´ 1 è¡Œ" in text and "è¡¨ç¤º 1 è¡Œ" in text for text in stats_texts)
-                    and win32gui.GetWindowText(run_button) == "æ¤œç´¢å®Ÿè¡Œ"
-                    and not win32gui.IsWindowVisible(cancel_button)
-                    and (toolbar_state(filter_toolbar, 0x7CF6) & 0x01)):
-                break
-            time.sleep(0.2)
-        else:
-            raise AssertionError(f"manual filter execution did not finish with one match: {stats_texts!r}")
-        source_view_after_filter = window.capture_as_image()
-        editor_top = min(source_view_before_filter.height - 1, 210)
-        editor_delta = sum(ImageStat.Stat(ImageChops.difference(
-            source_view_before_filter.convert("RGB").crop((0, editor_top, source_view_before_filter.width, source_view_before_filter.height)),
-            source_view_after_filter.convert("RGB").crop((0, editor_top, source_view_after_filter.width, source_view_after_filter.height)),
-        )).sum)
-        if editor_delta < 5000:
-            raise AssertionError("filter query did not visibly hide the nonmatching source lines")
-
-        logic_hwnd = win32gui.GetDlgItem(filter_hwnd, 0x7CE4)
-
-        def rerun_filter_and_wait(expected_count: int) -> list[str]:
-            filter_dialog.set_focus()
-            app.window(handle=run_button).click_input()
-            deadline = time.time() + 10
-            texts: list[str] = []
-            while time.time() < deadline:
-                texts = visible_child_texts(filter_dialog, "Static")
-                if (any(f"ä¸€è‡´ {expected_count} è¡Œ" in text and f"è¡¨ç¤º {expected_count} è¡Œ" in text for text in texts)
-                        and win32gui.GetWindowText(run_button) == "æ¤œç´¢å®Ÿè¡Œ"
-                        and not win32gui.IsWindowVisible(cancel_button)):
-                    return texts
-                time.sleep(0.1)
-            raise AssertionError(
-                f"filter search did not finish with {expected_count} matches: {texts!r}; "
-                f"include={app.window(handle=filter_edit_hwnd).window_text()!r}; "
-                f"exclude={app.window(handle=exclude_edit_hwnd).window_text()!r}; "
-                f"logic={win32gui.SendMessage(logic_hwnd, win32con.CB_GETCURSEL, 0, 0)}; "
-                f"run_visible={win32gui.IsWindowVisible(run_button)}; "
-                f"run_enabled={win32gui.IsWindowEnabled(run_button)}; "
-                f"cancel_visible={win32gui.IsWindowVisible(cancel_button)}"
-            )
-
-        def set_filter_text(control: int, control_id: int, text: str) -> None:
-            # Exercise the same focused edit path a user uses after a search.
-            edit = app.window(handle=control)
-            edit.click_input()
-            win32gui.SendMessage(control, win32con.EM_SETSEL, 0, -1)
-            if text:
-                edit.type_keys(text, with_spaces=True)
-            else:
-                edit.type_keys("{BACKSPACE}")
-            actual = edit.window_text()
-            if actual != text:
-                raise AssertionError(
-                    f"filter control {control_id:#x} did not accept text {text!r}; "
-                    f"actual={actual!r} (length={len(actual)}), "
-                    f"enabled={bool(win32gui.IsWindowEnabled(control))}, "
-                    f"style=0x{win32gui.GetWindowLong(control, win32con.GWL_STYLE):08x}"
-                )
-            deadline = time.time() + 2
-            while time.time() < deadline:
-                stats = visible_child_texts(filter_dialog, "Static")
-                if any("æ¡ä»¶ã‚’è¨­å®šã—ã¦" in item for item in stats):
-                    return
-                time.sleep(0.05)
-            raise AssertionError(
-                f"filter edit change did not invalidate the previous result for {control_id:#x}: "
-                f"{stats!r}"
-            )
-
-        # Verify OR matching, exclude-term precedence, then restore the AND
-        # query used by the editing and clipboard checks below.
-        set_filter_text(filter_edit_hwnd, 0x7CE2, "GUI_SMOKE_SELECTABLE_TOKEN,GUI_SMOKE_BASELINE")
-        win32gui.SendMessage(logic_hwnd, win32con.CB_SETCURSEL, 1, 0)
-        win32gui.SendMessage(filter_hwnd, win32con.WM_COMMAND,
-                             (win32con.CBN_SELCHANGE << 16) | 0x7CE4, logic_hwnd)
-        or_stats = rerun_filter_and_wait(24)
-        set_filter_text(exclude_edit_hwnd, 0x7CE3, "GUI_SMOKE_BASELINE")
-        excluded_stats = rerun_filter_and_wait(1)
-        set_filter_text(exclude_edit_hwnd, 0x7CE3, "")
-        set_filter_text(filter_edit_hwnd, 0x7CE2, "GUI_SMOKE_SELECTABLE_TOKEN,line")
-        win32gui.SendMessage(logic_hwnd, win32con.CB_SETCURSEL, 0, 0)
-        win32gui.SendMessage(filter_hwnd, win32con.WM_COMMAND,
-                             (win32con.CBN_SELCHANGE << 16) | 0x7CE4, logic_hwnd)
-        and_stats = rerun_filter_and_wait(1)
-        record("filter_and_or_exclusion_logic", or_stats=or_stats,
-               exclude_stats=excluded_stats, and_stats=and_stats)
-        mark_button = win32gui.GetDlgItem(filter_hwnd, 0x7CF2)
-        filter_dialog.child_window(handle=mark_button).click_input()
-        deadline = time.time() + 3
-        while time.time() < deadline:
-            mark_status = status_bar_text(window.handle)
-            if "è©²å½“è¡Œ 1 è¡Œã®ãƒãƒ¼ã‚¯ã‚’è¨­å®šã—ã¾ã—ãŸ" in mark_status:
-                break
-            time.sleep(0.05)
-        else:
-            raise AssertionError(f"è©²å½“è¡Œãƒãƒ¼ã‚¯ did not mark the filtered source line: {mark_status!r}")
-        filter_dialog.child_window(handle=mark_button).click_input()
-        deadline = time.time() + 3
-        while time.time() < deadline:
-            unmark_status = status_bar_text(window.handle)
-            if "è©²å½“è¡Œ 1 è¡Œã®ãƒãƒ¼ã‚¯ã‚’è§£é™¤ã—ã¾ã—ãŸ" in unmark_status:
-                break
-            time.sleep(0.05)
-        else:
-            raise AssertionError(f"è©²å½“è¡Œãƒãƒ¼ã‚¯ could not be canceled: {unmark_status!r}")
-        record("filter_matching_line_bookmark_toggle", set_status=mark_status,
-               clear_status=unmark_status, matches=1)
-        # Closing the modeless criteria dialog leaves the filtered source view
-        # active and gives the editor the full window for normal text work.
-        close_dialog = win32gui.GetDlgItem(filter_hwnd, 0x7CED)
-        filter_dialog.child_window(handle=close_dialog).click_input()
-        deadline = time.time() + 3
-        while win32gui.IsWindowVisible(filter_hwnd) and time.time() < deadline:
-            time.sleep(0.05)
-        if win32gui.IsWindowVisible(filter_hwnd):
-            raise AssertionError("closing filter criteria did not return focus to the filtered editor")
-        filter_state_after_close = toolbar_state(filter_toolbar, 0x7CF6)
-        if not filter_state_after_close & 0x01:
-            raise AssertionError("filter toolbar turned off while filtered results were still applied")
-        click_toolbar_button(filter_toolbar, filter_index)
-        deadline = time.time() + 3
-        while not win32gui.IsWindowVisible(filter_hwnd) and time.time() < deadline:
-            time.sleep(0.05)
-        if not win32gui.IsWindowVisible(filter_hwnd):
-            raise AssertionError("toolbar click did not reopen the filter criteria dialog")
-        filter_state_after_reopen = toolbar_state(filter_toolbar, 0x7CF6)
-        if not filter_state_after_reopen & 0x01:
-            raise AssertionError("filter toolbar turned off when its criteria dialog reopened")
-        if (app.window(handle=filter_edit_hwnd).window_text() != "GUI_SMOKE_SELECTABLE_TOKEN,line"
-                or not any("ä¸€è‡´ 1 è¡Œ" in text and "è¡¨ç¤º 1 è¡Œ" in text
-                           for text in visible_child_texts(filter_dialog, "Static"))):
-            raise AssertionError("reopening the filter dialog changed its criteria or active result")
-        filter_rect = win32gui.GetWindowRect(filter_hwnd)
-        mouse.click(button="left", coords=(filter_rect[2] - 12, filter_rect[1] + 12))
-        deadline = time.time() + 3
-        while win32gui.IsWindowVisible(filter_hwnd) and time.time() < deadline:
-            time.sleep(0.05)
-        if win32gui.IsWindowVisible(filter_hwnd):
-            raise AssertionError("filter title-bar X did not close the criteria dialog")
-        if not toolbar_state(filter_toolbar, 0x7CF6) & 0x01:
-            raise AssertionError("filter toolbar turned off when title-bar X hid the dialog")
-        record("filter_toolbar_reopens_without_reset", preserved_query="GUI_SMOKE_SELECTABLE_TOKEN,line",
-               preserved_matches=1, filtered_editor_persists=True,
-               checked_after_close=bool(filter_state_after_close & 0x01),
-               checked_after_reopen=bool(filter_state_after_reopen & 0x01))
-        # Verify selection and copy against the filtered source view.
-        win32clipboard.OpenClipboard()
-        try:
-            win32clipboard.EmptyClipboard()
-        finally:
-            win32clipboard.CloseClipboard()
-        editor_views: list[int] = []
-        def collect_editor_view(hwnd: int, _context: object) -> bool:
-            if win32gui.GetClassName(hwnd).startswith("SakuraView") and win32gui.IsWindowVisible(hwnd):
-                editor_views.append(hwnd)
-            return True
-
-        win32gui.EnumChildWindows(window.handle, collect_editor_view, None)
-        if not editor_views:
-            raise AssertionError("visible SakuraView editor control was not found")
-        editor_view = max(
-            editor_views,
-            key=lambda hwnd: (win32gui.GetWindowRect(hwnd)[2] - win32gui.GetWindowRect(hwnd)[0])
-            * (win32gui.GetWindowRect(hwnd)[3] - win32gui.GetWindowRect(hwnd)[1]),
-        )
-        view_left, view_top, view_right, view_bottom = win32gui.GetWindowRect(editor_view)
-        # Focus the editor child and select the visible matching line through
-        # its own client coordinates, so the ruler cannot receive the click.
-        editor_control = app.window(handle=editor_view)
-        copy_screen_point = (view_left + 110, view_top + 36)
-        copy_view_point = (110, 36)
-        main_enabled = bool(win32gui.IsWindowEnabled(window.handle))
-        editor_enabled = bool(win32gui.IsWindowEnabled(editor_view))
-        if not main_enabled or not editor_enabled:
-            raise AssertionError(
-                "filtered editor was disabled after closing its criteria dialog: "
-                f"main_enabled={main_enabled}, editor_enabled={editor_enabled}, "
-                f"main={window.handle:#x}, view={editor_view:#x}"
-            )
-        editor_control.set_focus()
-        # Hidden lines are skipped by the editor's filtered layout. Start at
-        # the first visible match and copy its text using the normal shortcut.
-        editor_control.type_keys("^{HOME}")
-        editor_control.type_keys("+{END}")
-        editor_control.type_keys("^c")
-        copied_match = wait_clipboard_text("GUI_SMOKE_SELECTABLE_TOKEN line 09")
-        if copied_match != "GUI_SMOKE_SELECTABLE_TOKEN line 09":
-            raise AssertionError(
-                "could not select and copy source text in the filtered editor: "
-                f"clipboard={copied_match!r}, screen={copy_screen_point}, view_point={copy_view_point}, "
-                f"main_enabled={main_enabled}, editor_enabled={editor_enabled}, "
-                f"view={editor_view:#x}, class={win32gui.GetClassName(editor_view)!r}, "
-                f"rect={(view_left, view_top, view_right, view_bottom)}"
-            )
-        # Editing and pasting into the filtered source is allowed. The stale
-        # filter result is cleared, exposing all rows before the source changes.
-        editor_control.type_keys("^{HOME}")
-        editor_control.type_keys("{END}")
-        win32clipboard.OpenClipboard()
-        try:
-            win32clipboard.EmptyClipboard()
-            win32clipboard.SetClipboardText("\r\nGUI_SMOKE_SELECTABLE_TOKEN line 09", win32con.CF_UNICODETEXT)
-        finally:
-            win32clipboard.CloseClipboard()
-        editor_control.type_keys("^v")
-        pasted_source_text = edited_document.replace(
-            "GUI_SMOKE_SELECTABLE_TOKEN line 09\r\n",
-            "GUI_SMOKE_SELECTABLE_TOKEN line 09\r\nGUI_SMOKE_SELECTABLE_TOKEN line 09\r\n",
-            1,
-        )
-        editor_control.type_keys("+{HOME}")
-        editor_control.type_keys("^c")
-        copied_inserted_line = ""
-        clipboard_deadline = time.time() + 3
-        while time.time() < clipboard_deadline:
-            copied_inserted_line = clipboard_text()
-            if copied_inserted_line.rstrip("\r\n") == "GUI_SMOKE_SELECTABLE_TOKEN line 09":
-                break
-            time.sleep(0.05)
-        if copied_inserted_line.rstrip("\r\n") != "GUI_SMOKE_SELECTABLE_TOKEN line 09":
-            raise AssertionError(
-                "paste into the filtered source did not leave the inserted line selectable: "
-                f"clipboard={copied_inserted_line!r}"
-            )
-        filter_saved = pasted_source_text.encode("ascii")
-        # Select and copy one row again for the separate-document paste check.
-        editor_control.type_keys("^{HOME}")
-        editor_control.type_keys("{DOWN 8}")
-        editor_control.type_keys("{HOME}+{END}")
-        editor_control.type_keys("^c")
-        copied_match = wait_clipboard_text("GUI_SMOKE_SELECTABLE_TOKEN line 09")
-        if copied_match != "GUI_SMOKE_SELECTABLE_TOKEN line 09":
-            raise AssertionError(f"copy after editing in filter mode failed: {copied_match!r}")
-        # Paste the copied row into a separate document and ensure the source
-        # file remains untouched until Ctrl+S is explicitly invoked.
-        # Sakura opens a new document in a separate editor process. Dispatch
-        # the native command, then find that new top-level window globally;
-        # the Application object is attached only to the original process.
-        desktop = Desktop(backend="win32")
-        existing_windows = {
-            candidate.handle for candidate in desktop.windows()
-            if candidate.is_visible() and candidate.is_enabled()
-        }
-        win32gui.SendMessage(window.handle, win32con.WM_COMMAND, 30101, 0)  # F_FILENEW
-        deadline = time.time() + 10
-        new_window_handle = None
-        while time.time() < deadline:
-            for candidate in desktop.windows():
-                if (candidate.handle not in existing_windows and candidate.is_visible()
-                        and candidate.is_enabled()
-                        and candidate.class_name() == window.class_name()
-                        and sample.name.casefold() not in candidate.window_text().casefold()):
-                    new_window_handle = candidate.handle
-                    break
-            if new_window_handle is not None:
-                break
-            time.sleep(0.1)
-        if new_window_handle is None:
-            raise AssertionError("F_FILENEW did not open a separate Sakura editor window")
-        paste_window = desktop.window(handle=new_window_handle)
-        paste_window.set_focus()
-        new_editor_views: list[int] = []
-        def collect_new_editor_view(hwnd: int, _context: object) -> bool:
-            if win32gui.GetClassName(hwnd).startswith("SakuraView") and win32gui.IsWindowVisible(hwnd):
-                new_editor_views.append(hwnd)
-            return True
-
-        win32gui.EnumChildWindows(paste_window.handle, collect_new_editor_view, None)
-        if not new_editor_views:
-            raise AssertionError("new Sakura document did not expose a visible editor control")
-        new_editor_control = desktop.window(handle=new_editor_views[0])
-        new_editor_control.set_focus()
-        win32gui.SendMessage(paste_window.handle, win32con.WM_COMMAND, 30604, 0)  # F_PASTE
-        copy_entire_document(paste_window.handle, new_editor_control)
-        pasted_text = wait_clipboard_text(copied_match)
-        if pasted_text != copied_match:
-            raise AssertionError(f"pasting the filtered result into a new document failed: {pasted_text!r}")
-        paste_window.capture_as_image().save(output / "04-filter-copy-pasted-new-document.png")
-        if sample.read_bytes() != original:
-            raise AssertionError("copying a filtered result changed the original file")
-        window.set_focus()
-        click_toolbar_button(filter_toolbar, filter_index)
-        deadline = time.time() + 3
-        while not win32gui.IsWindowVisible(filter_hwnd) and time.time() < deadline:
-            time.sleep(0.05)
-        if not win32gui.IsWindowVisible(filter_hwnd):
-            raise AssertionError("filter toolbar did not reopen after opening a new document")
-        run_rect = win32gui.GetWindowRect(run_button)
-        mouse.click(button="left", coords=((run_rect[0] + run_rect[2]) // 2, (run_rect[1] + run_rect[3]) // 2))
-        deadline = time.time() + 10
-        refilter_stats: list[str] = []
-        while time.time() < deadline:
-            refilter_stats = visible_child_texts(filter_dialog, "Static")
-            if (any("ä¸€è‡´ 2 è¡Œ" in text and "è¡¨ç¤º 2 è¡Œ" in text for text in refilter_stats)
-                    and win32gui.GetWindowText(run_button) == "æ¤œç´¢å®Ÿè¡Œ"
-                    and not win32gui.IsWindowVisible(cancel_button)):
-                break
-            time.sleep(0.2)
-        else:
-            raise AssertionError(f"filter rerun after copy/paste failed: {refilter_stats!r}")
-        record("filtered_source_edit_copy_paste_and_rerun", selected_and_copied=copied_match,
-               pasted_text=pasted_text, copy_paste_into_source=True,
-               rerun_matches_after_edit=2, original_file_unchanged=sample.read_bytes() == original)
-        filter_inputs = [
-            child for child in filter_dialog.descendants()
-            if child.class_name() == "Edit" and child.is_visible()
-            and child.window_text() == "GUI_SMOKE_SELECTABLE_TOKEN,line"
-        ]
-        if len(filter_inputs) != 1:
-            raise AssertionError(
-                "could not uniquely identify the live-filter query edit before testing Ctrl+S: "
-                f"visible edit texts={visible_child_texts(filter_dialog, 'Edit')!r}"
-            )
-        if sample.read_bytes() != original:
-            raise AssertionError("activating and using the live filter changed the source document")
-        filter_inputs[0].click_input()
-        time.sleep(0.1)
-        filter_inputs[0].type_keys("^s")
-        deadline = time.time() + 10
-        while sample.read_bytes() != filter_saved and time.time() < deadline:
-            time.sleep(0.2)
-        if sample.read_bytes() != filter_saved:
-            raise AssertionError(
-                "Ctrl+S while filtering did not save the complete original document: "
-                f"expected {filter_saved!r}, got {sample.read_bytes()!r}"
-            )
-        window.capture_as_image().save(output / "04-filter-results.png")
-        filter_control = toolbar_button(window, 0x7CF6)
-        if filter_control is None:
-            raise AssertionError("real-time filter toolbar button disappeared while filtering")
-        filter_toolbar, filter_index = filter_control
-        click_toolbar_button(filter_toolbar, filter_index)
-        if not win32gui.IsWindowVisible(filter_hwnd):
-            raise AssertionError("filter toolbar did not open the criteria dialog")
-        clear_button = win32gui.GetDlgItem(filter_hwnd, 0x7CEC)
-        filter_dialog.child_window(handle=clear_button).click_input()
-        deadline = time.time() + 3
-        while time.time() < deadline:
-            clear_stats = visible_child_texts(filter_dialog, "Static")
-            if any("æ¡ä»¶ã‚’è¨­å®šã—ã¦" in text for text in clear_stats):
-                break
-            time.sleep(0.05)
-        else:
-            raise AssertionError(f"filter Clear did not restore the full source view: {clear_stats!r}")
-        if toolbar_state(filter_toolbar, 0x7CF6) & 0x01:
-            raise AssertionError("filter toolbar stayed checked after Clear restored the full source")
-        filter_dialog.child_window(handle=close_dialog).click_input()
-        if win32gui.IsWindowVisible(filter_hwnd):
-            raise AssertionError("filter criteria dialog did not close after clearing")
-        filter_off = window.capture_as_image()
-        filter_off.save(output / "05-filter-cleared-source.png")
-        window.click_input(coords=(100, 92))
-        window.type_keys("{HOME}+{END}")
-        window.type_keys("^c")
-        first_line = wait_clipboard_text("GUI_SMOKE_BASELINE line 01")
-        window.type_keys("^{END}")
-        window.type_keys("^v")
-        copy_entire_document(window.handle, editor_control)
-        restored_document = clipboard_text()
-        expected_after_closed_filter = filter_saved.decode("ascii") + first_line
-        if restored_document != expected_after_closed_filter:
-            raise AssertionError(
-                "copy/paste after closing the filter changed unexpected source text: "
-                f"expected {len(expected_after_closed_filter)} characters, copied {len(restored_document)}"
-            )
-        if first_line != "GUI_SMOKE_BASELINE line 01":
-            raise AssertionError(f"copy after closing filter returned unexpected text: {first_line!r}")
-        filter_saved = expected_after_closed_filter.encode("ascii")
-        window.type_keys("^s")
-        deadline = time.time() + 10
-        while sample.read_bytes() != filter_saved and time.time() < deadline:
-            time.sleep(0.1)
-        if sample.read_bytes() != filter_saved:
-            raise AssertionError("post-filter paste was not saved as part of the complete document")
-        if not window.is_visible():
-            raise AssertionError("menu/toolbar input left the main window unavailable")
-        record("source_view_filter_copy_paste_and_ctrl_s_save_full_document", expected_bytes=len(filter_saved),
-               editor_pixel_delta=editor_delta,
-               focused_filter_edit=filter_inputs[0].handle)
-
-        # Set custom word boundaries explicitly so this scenario is independent
-        # of runner profile defaults, and enable automatic same-word highlighting.
-        window.menu_select("Option->Common Settings")
-        settings = app.window(title="Common Setting")
-        settings.wait("visible enabled", timeout=15)
-        word_chars = select_settings_control(settings, 1742, "Edit")
-        auto_marker = select_settings_control(settings, 1741, "Button")
-        original_word_chars = word_chars.window_text()
-        original_auto_marker = int(auto_marker.get_check_state())
-        word_chars.set_edit_text("_-")
-        if original_auto_marker != 1:
-            auto_marker.click()
-        settings.child_window(control_id=1, class_name="Button").click()
-        settings.wait_not("visible", timeout=10)
-
-        # Exercise actual mouse input against the editor's client area.
-        # The earlier filtered-paste scenarios add a duplicate token row, so
-        # the original hyphenated sample remains on row 10.
-        window.double_click_input(coords=(90, 237))
-        window.type_keys("^c")
-        hyphen_word = clipboard_text()
-        if hyphen_word != "GUI-SMOKE-HYPHEN":
-            raise AssertionError(f"custom hyphen boundary split a word: {hyphen_word!r}")
-
-        window.double_click_input(coords=(90, 260))
-        window.type_keys("^c")
-        underscore_word = clipboard_text()
-        if underscore_word != "GUI_SMOKE_BASELINE":
-            raise AssertionError(f"custom underscore boundary split a word: {underscore_word!r}")
-        window.click_input(coords=(90, 260))
-        window.right_click_input(coords=(90, 260))
-        time.sleep(0.2)
-        window.capture_as_image().save(output / "06-context-menu.png")
-        window.type_keys("{ESC}")
-        window.double_click_input(coords=(90, 260))
-        window.drag_mouse_input(src=(60, 260), dst=(160, 260))
-        window.type_keys("^c")
-        selected_text = clipboard_text()
-        selection_image = window.capture_as_image()
-        selection_image.save(output / "07-mouse-selection.png")
-        if selected_text != "GUI_SMOKE_BASELINE":
-            raise AssertionError(f"mouse drag did not select the intended full word: {selected_text!r}")
-        deadline = time.time() + 3
-        mouse_selection_status = status_bar_text(hwnd)
-        while "åˆè¨ˆ 24 ä»¶" not in mouse_selection_status and time.time() < deadline:
-            time.sleep(0.05)
-            mouse_selection_status = status_bar_text(hwnd)
-        if "åˆè¨ˆ 24 ä»¶" not in mouse_selection_status:
-            raise AssertionError(f"mouse selection did not show the 24 matching occurrences: {mouse_selection_status!r}")
-        window.capture_as_image().save(output / "07-mouse-selection-occurrence-count.png")
-
-        # Select the current line with the keyboard and ensure the count follows
-        # keyboard-created selections too, including subsequent paint refreshes.
-        window.click_input(coords=(200, 260))
-        window.type_keys("{HOME}+{END}")
-        deadline = time.time() + 3
-        keyboard_selection_status = status_bar_text(hwnd)
-        while "åˆè¨ˆ 1 ä»¶" not in keyboard_selection_status and time.time() < deadline:
-            time.sleep(0.05)
-            keyboard_selection_status = status_bar_text(hwnd)
-        if "åˆè¨ˆ 1 ä»¶" not in keyboard_selection_status:
-            raise AssertionError(f"keyboard selection did not show its occurrence count: {keyboard_selection_status!r}")
-        window.capture_as_image().save(output / "07-keyboard-selection-occurrence-count.png")
-        marker_crop = selection_image.convert("RGB").crop((32, 90, 210, 108))
-        warm_marker_pixels = sum(
-            1 for red, green, blue in marker_crop.getdata()
-            if red >= 180 and red - green >= 35 and green >= 45 and blue <= 110
-        )
-        if warm_marker_pixels < 12:
-            raise AssertionError(
-                "automatic same-word highlighting was not visible in the real editor screenshot: "
-                f"warm marker pixels={warm_marker_pixels}"
-            )
-        # Restore the runner's original values after proving the feature.
-        window.menu_select("Option->Common Settings")
-        settings = app.window(title="Common Setting")
-        settings.wait("visible enabled", timeout=15)
-        word_chars = select_settings_control(settings, 1742, "Edit")
-        auto_marker = select_settings_control(settings, 1741, "Button")
-        word_chars.set_edit_text(original_word_chars)
-        if int(auto_marker.get_check_state()) != original_auto_marker:
-            auto_marker.click()
-        settings.child_window(control_id=1, class_name="Button").click()
-        settings.wait_not("visible", timeout=10)
-        record(
-            "custom_word_boundaries_and_automatic_same_word_highlight",
-            configured_word_chars="_-",
-            hyphen_double_click=hyphen_word,
-            underscore_double_click=underscore_word,
-            dragged_text=selected_text,
-            warm_marker_pixels=warm_marker_pixels,
-            original_values_restored=True,
-        )
-
-        window.set_focus()
-        window.type_keys("^{END}")
-        window.type_keys("GUI_SMOKE_EDITED", with_spaces=True)
-        window.type_keys("^s")
-        deadline = time.time() + 10
-        edited = sample.read_bytes()
-        while b"GUI_SMOKE_EDITED" not in edited and time.time() < deadline:
-            time.sleep(0.2)
-            edited = sample.read_bytes()
-        if b"GUI_SMOKE_EDITED" not in edited:
-            raise AssertionError("keyboard input and Ctrl+S did not update the opened file")
-        if edited != filter_saved + b"GUI_SMOKE_EDITED":
-            raise AssertionError(f"keyboard edit changed unexpected source bytes: {edited!r}")
-        window.capture_as_image().save(output / "08-edited.png")
-        record("keyboard_edit_and_save", saved_bytes=len(edited))
-
-        undo_count = 0
-        undone = sample.read_bytes()
-        for _ in range(len(b"GUI_SMOKE_EDITED") + 2):
-            if undone == filter_saved:
-                break
-            previous = undone
-            window.type_keys("^z")
-            window.type_keys("^s")
-            time.sleep(0.15)
-            undone = sample.read_bytes()
-            undo_count += 1
-            if not undone.startswith(filter_saved) or len(undone) >= len(previous):
-                raise AssertionError(f"Ctrl+Z did not progressively undo the appended text: {undone!r}")
-        if undone != filter_saved:
-            raise AssertionError(f"bounded Ctrl+Z sequence did not restore original bytes: {undone!r}")
-        window.capture_as_image().save(output / "09-undo.png")
-        record("undo_and_save", undo_steps=undo_count)
-
-        for _ in range(undo_count):
-            previous = sample.read_bytes()
-            window.type_keys("^y")
-            window.type_keys("^s")
-            time.sleep(0.15)
-            redone = sample.read_bytes()
-            if not redone.startswith(previous) or len(redone) <= len(previous):
-                raise AssertionError(f"Ctrl+Y did not progressively redo the text: {redone!r}")
-        redone = sample.read_bytes()
-        if redone != filter_saved + b"GUI_SMOKE_EDITED":
-            raise AssertionError(f"bounded Ctrl+Y sequence did not restore the edited text: {redone!r}")
-        window.capture_as_image().save(output / "10-redo.png")
-        record("redo_and_save", redo_steps=undo_count)
-
-        window.close()
-        app.wait_for_process_exit(timeout=20)
-        record("close_application")
-
-        app = Application(backend="win32").start(
-            f'"{exe}" "{sample}"', timeout=30
-        )
-        window = app.top_window()
-        window.wait("visible enabled", timeout=45)
-        window.set_focus()
-        restarted = window.capture_as_image()
-        restarted.save(output / "11-restart.png")
-        if b"GUI_SMOKE_EDITED" not in sample.read_bytes():
-            raise AssertionError("saved document content was not preserved after restart")
-        record("restart_and_reopen_saved_document", screenshot_size=list(restarted.size))
-        window.close()
-        app.wait_for_process_exit(timeout=20)
-        record("close_after_restart")
-
-        curl_sample = output / "gui-smoke.curl"
-        curl_source = (
-            '{TextField value = "ok"}\r\n'
-            '{TextFeld value = "x"}\r\n'
-            "{call (value]}\r\n"
-        )
-        curl_sample.write_text(curl_source, encoding="ascii", newline="")
-        app = Application(backend="win32").start(
-            f'"{exe}" "{curl_sample}"', timeout=30
-        )
-        window = app.top_window()
-        window.wait("visible enabled", timeout=45)
-        deadline = time.time() + 10
-        while curl_sample.name.casefold() not in window.window_text().casefold() and time.time() < deadline:
-            time.sleep(0.2)
-            window = app.top_window()
-        if curl_sample.name.casefold() not in window.window_text().casefold():
-            raise AssertionError(f"Sakura did not open the Curl fixture: {window.window_text()!r}")
-        window.set_focus()
-        window.maximize()
-        time.sleep(0.5)
-        curl_open_image = window.capture_as_image()
-        curl_open_image.save(output / "12-curl-open.png")
-        curl_control = toolbar_button(window, 0x7CFF)
-        if curl_control is None:
-            raise AssertionError("Curl real-time syntax toolbar button was not found")
-        curl_toolbar, curl_index = curl_control
-        curl_state_before = toolbar_state(curl_toolbar, 0x7CFF)
-        if not curl_state_before & 0x01:
-            if not curl_state_before & 0x04:
-                raise AssertionError(f"Curl toolbar button is natively disabled: TB_GETSTATE=0x{curl_state_before:02x}")
-            click_toolbar_button(curl_toolbar, curl_index)
-        deadline = time.time() + 10
-        curl_state_after = toolbar_state(curl_toolbar, 0x7CFF)
-        while not curl_state_after & 0x01 and time.time() < deadline:
-            time.sleep(0.2)
-            curl_state_after = toolbar_state(curl_toolbar, 0x7CFF)
-        if not curl_state_after & 0x01:
-            raise AssertionError(
-                "Curl real-time syntax toolbar did not become checked after mouse click: "
-                f"TB_GETSTATE before=0x{curl_state_before:02x}, after=0x{curl_state_after:02x}, "
-                f"item_rect={curl_toolbar.button(curl_index).rectangle()}, "
-                f"toolbar_rect={win32gui.GetWindowRect(curl_toolbar.handle)}"
-            )
-        deadline = time.time() + 10
-        error_lists = [
-            child for child in window.descendants()
-            if child.class_name() == "SysListView32" and child.is_visible()
-        ]
-        while not error_lists and time.time() < deadline:
-            time.sleep(0.2)
-            error_lists = [
-                child for child in window.descendants()
-                if child.class_name() == "SysListView32" and child.is_visible()
-            ]
-        toolbar_error_rows = int(error_lists[0].send_message(0x1004)) if error_lists else 0
-        manual_error_rows = 0
-        if toolbar_error_rows == 0:
-            # Diagnostic only: distinguish a toolbar notification failure from
-            # a document/type/configuration problem without treating it as pass.
-            window.send_message(0x111, 31571, 0)  # WM_COMMAND / F_CURL_SYNTAX_RUN
-            deadline = time.time() + 10
-            while time.time() < deadline:
-                error_lists = [
-                    child for child in window.descendants()
-                    if child.class_name() == "SysListView32" and child.is_visible()
-                ]
-                if error_lists:
-                    manual_error_rows = int(error_lists[0].send_message(0x1004))
-                    break
-                time.sleep(0.2)
-        curl_syntax_image = window.capture_as_image()
-        curl_syntax_image.save(output / "13-curl-realtime-syntax.png")
-        if toolbar_error_rows < 2:
-            raise AssertionError(
-                "Curl real-time syntax did not show the expected two diagnostics: "
-                f"toolbar_rows={toolbar_error_rows}, manual_command_rows={manual_error_rows}, "
-                f"TB_GETSTATE before=0x{curl_state_before:02x}, after=0x{curl_state_after:02x}, "
-                f"toolbar_hwnd={curl_toolbar.handle}, toolbar_rect={win32gui.GetWindowRect(curl_toolbar.handle)}"
-            )
-        record("curl_live_syntax_diagnostic_list", toolbar_checked=bool(curl_state_after & 0x01),
-               diagnostic_rows=toolbar_error_rows)
-
-        rainbow_control = toolbar_button(window, 0x7CFD)
-        if rainbow_control is None:
-            raise AssertionError("rainbow bracket toolbar button was not present")
-        rainbow_toolbar, rainbow_index = rainbow_control
-        rainbow_state = toolbar_state(rainbow_toolbar, 0x7CFD)
-        if not rainbow_state & 0x01:
-            if not rainbow_state & 0x04:
-                raise AssertionError(f"Rainbow toolbar button is natively disabled: TB_GETSTATE=0x{rainbow_state:02x}")
-            click_toolbar_button(rainbow_toolbar, rainbow_index)
-            time.sleep(0.5)
-            rainbow_state = toolbar_state(rainbow_toolbar, 0x7CFD)
-        if not rainbow_state & 0x01:
-            raise AssertionError("rainbow bracket toolbar did not become checked after mouse click")
-        rainbow_image = window.capture_as_image()
-        rainbow_image.save(output / "14-rainbow-brackets.png")
-        bracket_pixels = [
-            rainbow_image.convert("RGB").crop(box).getdata()
-            for box in ((32, 90, 48, 108), (186, 90, 202, 108))
-        ]
-        saturated_bracket_pixels = sum(
-            1 for pixels in bracket_pixels for red, green, blue in pixels
-            if max(red, green, blue) - min(red, green, blue) >= 80
-        )
-        if saturated_bracket_pixels < 4:
-            raise AssertionError(
-                "rainbow bracket colors were not visible on the real Curl source screenshot: "
-                f"saturated pixels={saturated_bracket_pixels}"
-            )
-        record("rainbow_bracket_toolbar_and_color_pixels", toolbar_checked=bool(rainbow_state & 0x01),
-               saturated_bracket_pixels=saturated_bracket_pixels)
-        window.close()
-        app.wait_for_process_exit(timeout=20)
-        record("close_curl_test_application")
-
-        fold_sample = output / "gui-smoke-fold.cpp"
-        fold_original = (
-            "int main() {\r\n"
-            "    int value = 1;\r\n"
-            "    if (value) {\r\n"
-            "        value = 2;\r\n"
-            "    }\r\n"
-            "    return value;\r\n"
-            "}\r\n"
-        ).encode("ascii")
-        fold_sample.write_bytes(fold_original)
-        app = Application(backend="win32").start(f'"{exe}" "{fold_sample}"', timeout=30)
-        window = app.top_window()
-        window.wait("visible enabled", timeout=45)
-        deadline = time.time() + 10
-        while fold_sample.name.casefold() not in window.window_text().casefold() and time.time() < deadline:
-            time.sleep(0.2)
-            window = app.top_window()
-        if fold_sample.name.casefold() not in window.window_text().casefold():
-            raise AssertionError(f"Sakura did not open the code-fold fixture: {window.window_text()!r}")
-        multicursor_control = toolbar_button(window, 0x7CDC)  # retired toolbar command ID
-        if multicursor_control is not None:
-            raise AssertionError("multi-cursor toolbar button should be removed")
-        record("multi_cursor_toolbar_button_removed")
-        # Folding is intentionally disabled by default; enable it explicitly
-        # here so this integration case tests folding with rainbow brackets.
-        window.set_focus()
-        time.sleep(0.3)
-        window.maximize()
-        window.click_input(coords=(90, 92))
-        fold_control = toolbar_button(window, 31575)  # F_CODEFOLD_TOGGLE
-        if fold_control is None:
-            raise AssertionError("code-fold toolbar button was not found")
-        fold_toolbar, fold_index = fold_control
-        if not (toolbar_state(fold_toolbar, 31575) & 0x04):
-            raise AssertionError("æŠ˜ã‚ŠãŸãŸã¿ toolbar action is disabled while folding is at its default-off state")
-        fold_initial = window.capture_as_image()
-        click_toolbar_button(fold_toolbar, fold_index)
-        time.sleep(0.3)
-        fold_first_click = window.capture_as_image()
-        if not (toolbar_state(fold_toolbar, 31575) & 0x01):
-            raise AssertionError("æŠ˜ã‚ŠãŸãŸã¿ toolbar button did not stay sunken after collapsing")
-        first_click_change = sum(ImageStat.Stat(ImageChops.difference(
-            fold_initial.convert("RGB").crop((25, 80, 700, 300)),
-            fold_first_click.convert("RGB").crop((25, 80, 700, 300)),
-        )).sum)
-        if first_click_change < 1000:
-            raise AssertionError("the first æŠ˜ã‚ŠãŸãŸã¿ click did not enable and fold the current block")
-        window.menu_select("Option->Common Settings")
-        settings = app.window(title="Common Setting")
-        settings.wait("visible enabled", timeout=15)
-        fold_feature = select_settings_control(settings, 1761, "Button")
-        if int(fold_feature.get_check_state()) != 1:
-            raise AssertionError("using æŠ˜ã‚ŠãŸãŸã¿ did not enable the code-fold feature")
-        settings.child_window(control_id=2).click_input()
-        settings.wait_not("visible", timeout=10)
-        click_toolbar_button(fold_toolbar, fold_index)
-        time.sleep(0.3)
-        fold_before = window.capture_as_image()
-        # The chevron sits in a wider two-column gutter; test the second column too.
-        window.click_input(coords=(15, 92))
-        time.sleep(0.3)
-        gutter_collapsed = window.capture_as_image()
-        gutter_change = sum(ImageStat.Stat(ImageChops.difference(
-            fold_before.convert("RGB").crop((0, 80, 700, 300)),
-            gutter_collapsed.convert("RGB").crop((0, 80, 700, 300)),
-        )).sum)
-        if gutter_change < 1000:
-            raise AssertionError(f"clicking the visible fold gutter did not collapse the block: {gutter_change}")
-        window.click_input(coords=(22, 92))
-        time.sleep(0.3)
-        gutter_expanded = window.capture_as_image()
-        gutter_restore_change = sum(ImageStat.Stat(ImageChops.difference(
-            fold_before.convert("RGB").crop((0, 80, 700, 300)),
-            gutter_expanded.convert("RGB").crop((0, 80, 700, 300)),
-        )).sum)
-        if gutter_restore_change > gutter_change:
-            raise AssertionError("clicking the right edge of the fold gutter did not restore the block")
-        if fold_sample.read_bytes() != fold_original:
-            raise AssertionError("gutter folding changed the source file")
-        click_toolbar_button(fold_toolbar, fold_index)
-        time.sleep(0.5)
-        fold_collapsed = window.capture_as_image()
-        fold_collapsed.save(output / "16-codefold-collapsed.png")
-        fold_change = sum(ImageStat.Stat(ImageChops.difference(
-            fold_before.convert("RGB").crop((25, 80, 700, 300)),
-            fold_collapsed.convert("RGB").crop((25, 80, 700, 300)),
-        )).sum)
-        if fold_change < 1000:
-            raise AssertionError(f"code-fold toolbar action did not visibly change the editor: {fold_change}")
-        if fold_sample.read_bytes() != fold_original:
-            raise AssertionError("collapsing a block changed the saved source text")
-        rainbow_control = toolbar_button(window, 0x7CFD)
-        if rainbow_control is None:
-            raise AssertionError("rainbow bracket toolbar button was not present beside the fold control")
-        rainbow_toolbar, rainbow_index = rainbow_control
-        if toolbar_state(rainbow_toolbar, 0x7CFD) & 0x01:
-            click_toolbar_button(rainbow_toolbar, rainbow_index)
-        click_toolbar_button(rainbow_toolbar, rainbow_index)
-        time.sleep(0.3)
-        folded_with_rainbow = window.capture_as_image()
-        interaction_change = sum(ImageStat.Stat(ImageChops.difference(
-            fold_collapsed.convert("RGB").crop((25, 80, 700, 300)),
-            folded_with_rainbow.convert("RGB").crop((25, 80, 700, 300)),
-        )).sum)
-        if interaction_change >= fold_change:
-            raise AssertionError(
-                "enabling rainbow brackets expanded or substantially changed the folded block: "
-                f"fold delta={fold_change}, interaction delta={interaction_change}"
-            )
-        click_toolbar_button(fold_toolbar, fold_index)
-        time.sleep(0.3)
-        fold_expanded = window.capture_as_image()
-        if toolbar_state(fold_toolbar, 31575) & 0x01:
-            raise AssertionError("æŠ˜ã‚ŠãŸãŸã¿ toolbar button stayed sunken after expanding")
-        fold_expanded.save(output / "17-codefold-expanded.png")
-        fold_expand_change_with_rainbow = sum(ImageStat.Stat(ImageChops.difference(
-            folded_with_rainbow.convert("RGB").crop((25, 80, 700, 300)),
-            fold_expanded.convert("RGB").crop((25, 80, 700, 300)),
-        )).sum)
-        if fold_expand_change_with_rainbow < 1000:
-            raise AssertionError(
-                "code-fold expand action did not visibly restore the block while rainbow brackets were enabled: "
-                f"delta={fold_expand_change_with_rainbow}"
-            )
-        click_toolbar_button(rainbow_toolbar, rainbow_index)
-        window.menu_select("Option->Common Settings")
-        settings = app.window(title="Common Setting")
-        settings.wait("visible enabled", timeout=15)
-        fold_feature = select_settings_control(settings, 1761, "Button")
-        if int(fold_feature.get_check_state()) != 0:
-            fold_feature.click_input()
-        if int(fold_feature.get_check_state()) != 0:
-            raise AssertionError("could not restore code folding to its disabled default after interaction test")
-        settings.child_window(control_id=1).click()
-        settings.wait_not("visible", timeout=10)
-        record("code_fold_collapse_expand_and_source_preservation",
-               collapsed_pixel_delta=fold_change,
-               expanded_while_rainbow_pixel_delta=fold_expand_change_with_rainbow,
-               folded_with_rainbow_pixel_delta=interaction_change, expanded_while_rainbow_enabled=True,
-               wide_gutter_edge_click=True)
-        window.close()
-        app.wait_for_process_exit(timeout=20)
-
-        csv_sample = output / "gui-smoke.csv"
-        csv_original = b"Name,Value\r\nalpha,1\r\nbeta,2\r\n"
-        csv_sample.write_bytes(csv_original)
-        app = Application(backend="win32").start(f'"{exe}" "{csv_sample}"', timeout=30)
-        window = app.top_window()
-        window.wait("visible enabled", timeout=45)
-        deadline = time.time() + 10
-        while csv_sample.name.casefold() not in window.window_text().casefold() and time.time() < deadline:
-            time.sleep(0.2)
-            window = app.top_window()
-        if csv_sample.name.casefold() not in window.window_text().casefold():
-            raise AssertionError(f"Sakura did not open the CSV fixture: {window.window_text()!r}")
-        window.maximize()
-        csv_command_ids = [31996, 31994, 31995, 31993, 31992, 31991]
-        if any(toolbar_button(window, command_id) is not None for command_id in csv_command_ids):
-            raise AssertionError("one or more CSV commands are still shown as enhancement-toolbar buttons")
-        main_menu = win32gui.GetMenu(window.handle)
-        top_level_labels = [
-            menu_item_text(main_menu, index)
-            .replace("&", "").strip().removesuffix("(V)").removesuffix("(H)")
-            for index in range(win32gui.GetMenuItemCount(main_menu))
-        ]
-        if "CSV" not in top_level_labels or top_level_labels.index("CSV") != top_level_labels.index("Help") + 1:
-            raise AssertionError(f"CSV top-level menu is not immediately to the right of Help: {top_level_labels!r}")
-        csv_top_index = top_level_labels.index("CSV")
-        csv_menu = win32gui.GetSubMenu(main_menu, csv_top_index)
-        if not csv_menu:
-            raise AssertionError("CSV top-level menu has no native popup handle")
-        # Sakura builds owner-drawn submenu entries on WM_INITMENUPOPUP. Open
-        # the actual menu before inspecting its command IDs or taking evidence.
-        click_menu_position(window.handle, main_menu, csv_top_index)
-        deadline = time.time() + 5
-        while win32gui.GetMenuItemCount(csv_menu) != 6 and time.time() < deadline:
-            time.sleep(0.05)
-        expected_csv_items = [
-            "Toggle CSV table view", "CSV display options...", "Validate CSV",
-            "Filter current column...", "Sort current column...", "Edit rows and columns...",
-        ]
-        expected_csv_ids = [31996, 31994, 31995, 31993, 31992, 31991]
-        csv_command_ids_in_menu = [
-            win32gui.GetMenuItemID(csv_menu, index)
-            for index in range(win32gui.GetMenuItemCount(csv_menu))
-        ]
-        if csv_command_ids_in_menu != expected_csv_ids:
-            raise AssertionError(
-                "CSV menu command IDs/order differ from the expected commands: "
-                f"{csv_command_ids_in_menu!r}"
-            )
-        item_rects = [menu_item_rect(window.handle, csv_menu, index) for index in range(6)]
-        menu_screenshot = ImageGrab.grab().convert("RGB")
-        menu_bounds = (
-            min(rect[0] for rect in item_rects) - 8,
-            min(rect[1] for rect in item_rects) - 4,
-            max(rect[2] for rect in item_rects) + 8,
-            max(rect[3] for rect in item_rects) + 4,
-        )
-        menu_crop = menu_screenshot.crop(menu_bounds)
-        menu_crop.save(output / "18-csv-menu-open.png")
-        if max(ImageStat.Stat(menu_crop).stddev) < 4:
-            raise AssertionError("the opened CSV submenu screenshot is blank or uniform")
-        # Command labels are owner-drawn and GetMenuStringW is intentionally
-        # empty for those entries; clicking by their native IDs verifies each
-        # rendered entry while the real dropdown screenshot retains the text.
-        click_menu_position(window.handle, csv_menu, 0)
-        deadline = time.time() + 10
-        csv_tables = []
-        csv_row_count = 0
-        csv_column_count = 0
-        while time.time() < deadline:
-            csv_tables = [child for child in window.descendants()
-                          if child.class_name() == "SysListView32" and child.is_visible()]
-            if csv_tables:
-                csv_row_count = int(csv_tables[0].send_message(0x1004))  # LVM_GETITEMCOUNT
-                csv_header = int(csv_tables[0].send_message(0x101F))  # LVM_GETHEADER
-                csv_column_count = int(win32gui.SendMessage(csv_header, 0x1200, 0, 0)) if csv_header else 0
-                # The default CSV settings treat the first line as data and
-                # the table adds a leading row-number column labeled "#".
-                if csv_row_count == 3 and csv_column_count == 3:
-                    break
-            time.sleep(0.2)
-        if not csv_tables or csv_row_count != 3 or csv_column_count != 3:
-            raise AssertionError(
-                "CSV table did not display three source rows and the row-number plus two data columns: "
-                f"rows={csv_row_count}, columns={csv_column_count}"
-            )
-        window.capture_as_image().save(output / "19-csv-table.png")
-        if csv_sample.read_bytes() != csv_original:
-            raise AssertionError("opening the CSV table rewrote the source document")
-
-        popup_commands = [31994, 31993, 31992, 31991]
-        for command_id in popup_commands:
-            click_menu_position(window.handle, main_menu, csv_top_index)
-            if win32gui.GetMenuItemCount(csv_menu) != 6:
-                raise AssertionError("CSV submenu was not populated when reopened")
-            item_index = expected_csv_ids.index(command_id)
-            click_menu_position(window.handle, csv_menu, item_index)
-            time.sleep(0.2)
-            win32api.keybd_event(win32con.VK_ESCAPE, 0, 0, 0)
-            win32api.keybd_event(win32con.VK_ESCAPE, 0, win32con.KEYEVENTF_KEYUP, 0)
-            time.sleep(0.15)
-            if not any(child.class_name() == "SysListView32" and child.is_visible()
-                       for child in window.descendants()):
-                raise AssertionError(f"CSV menu command 0x{command_id:04x} did not return to the table")
-
-        click_menu_position(window.handle, main_menu, csv_top_index)
-        click_menu_position(window.handle, csv_menu, expected_csv_ids.index(31995))
-        deadline = time.time() + 10
-        visible_lists = []
-        while time.time() < deadline:
-            visible_lists = [child for child in window.descendants()
-                             if child.class_name() == "SysListView32" and child.is_visible()]
-            if len(visible_lists) >= 2:
-                break
-            time.sleep(0.2)
-        if len(visible_lists) < 2:
-            raise AssertionError("CSV validation menu did not show its validation result list")
-        window.capture_as_image().save(output / "20-csv-validation-menu.png")
-        record("csv_menu_commands_and_validation_panel",
-               popup_commands=popup_commands, visible_list_views=len(visible_lists))
-
-        list_views_before_toggle = [
-            child for child in window.descendants()
-            if child.class_name() == "SysListView32" and child.is_visible()
-        ]
-        click_menu_position(window.handle, main_menu, csv_top_index)
-        click_menu_position(window.handle, csv_menu, expected_csv_ids.index(31996))
-        deadline = time.time() + 5
-        list_views_after_toggle = list_views_before_toggle
-        while time.time() < deadline:
-            list_views_after_toggle = [
-                child for child in window.descendants()
-                if child.class_name() == "SysListView32" and child.is_visible()
-            ]
-            if len(list_views_after_toggle) < len(list_views_before_toggle):
-                break
-            time.sleep(0.1)
-        if len(list_views_after_toggle) >= len(list_views_before_toggle):
-            raise AssertionError(
-                "CSV table toggle did not remove its table control from the text editor: "
-                f"list views before={len(list_views_before_toggle)}, "
-                f"after={len(list_views_after_toggle)}"
-            )
-        if csv_sample.read_bytes() != csv_original:
-            raise AssertionError("leaving CSV table mode rewrote the source document")
-        record("csv_table_view_rows_columns_toggle_and_source_preservation",
-               rows=csv_row_count, columns=csv_column_count)
-        window.close()
-        app.wait_for_process_exit(timeout=20)
-        evidence["status"] = "passed"
-        return 0
-    except Exception as exc:  # retain failure evidence from the real runner
-        evidence["status"] = "failed"
-        evidence["error"] = f"{type(exc).__name__}: {exc}"
-        if app is not None:
-            try:
-                window = app.top_window()
-                evidence["failure_window_title"] = window.window_text()
-                window.capture_as_image().save(output / "failure-window.png")
-            except Exception as capture_exc:
-                evidence["failure_capture_error"] = str(capture_exc)
-        raise
-    finally:
-        (output / "ui-smoke.json").write_text(
-            json.dumps(evidence, ensure_ascii=False, indent=2), encoding="utf-8"
-        )
-        if process_handle:
-            _CLOSE_HANDLE(process_handle)
-        if app is not None:
-            try:
-                app.kill()
-            except Exception:
-                pass
-
-
-if __name__ == "__main__":
-    raise SystemExit(main())
+zxZÇ¦z{m¢‰[j¶§v»§¶)}æ­º·¬zÛb¢éİj¸²–¬±çHÈKİ\Ü‹Øš[‹Ù[ˆ]ÛŒÂˆˆˆ‘^\˜Ú\ÙHH™X[ØZİ\˜HÚ[ŒÌˆÚ[™İÈ[™™]Z[ˆØÜ™Y[œÚİÈ[™]šY[˜ÙKˆˆˆ‚‚™œ›ÛH×Ù]\™W×È[\Ü[››İ][ÛœÂ‚š[\Ü\™Ü\œÙBš[\Üİ\\Â™œ›ÛHİ\\È[\ÜÚ[\\Âš[\ÜœÛÛ‚š[\ÜÜÂš[\ÜŞ\Âš[\Ü[YB™œ›ÛH]Xˆ[\Ü]‚š[\ÜÚ[ŒÌ˜\Bš[\ÜÚ[ŒÌ˜Û\›Ø\™š[\ÜÚ[ŒÌ˜ÛÛ‚š[\ÜÚ[ŒÌ™İZBš[\ÜÚ[ŒÌœ›ØÙ\ÜÂ™œ›ÛHS[\Ü[XYÙPÚÜÂ™œ›ÛHS[\Ü[XYÙTİ][XYÙQÜ˜X‚™œ›ÛH]Ú[˜]]È[\Ü\XØ][Û‹\ÚİÜ[İ\ÙB‚‚•TÑTŒÌˆHİ\\Ë•Ú[‘
+\Ù\ŒÌˆ‹\ÙWÛ\İÙ\œ›ÜUYJB’ÑT“‘SÌˆHİ\\Ë•Ú[‘
+šÙ\›™[Ìˆ‹\ÙWÛ\İÙ\œ›ÜUYJB—ÑÑUÓQS•WÔÕ’S‘ÈHTÑTŒÌ‹‘Ù]Y[Tİš[™ÕÂ—ÑÑUÓQS•WÔÕ’S‘Ë˜\™İ\\ÈHÂˆÚ[\\Ë’QS•KˆÚ[\\Ë•RS•ˆÚ[\\Ë“ÔÕ‹ˆİ\\Ë˜×Ú[ˆÚ[\\Ë•RS•—B—ÑÑUÓQS•WÔÕ’S‘Ëœ™\İ\HHİ\\Ë˜×Ú[—ÑÑUÓQS•WÒUSWÔ‘PÕHTÑTŒÌ‹‘Ù]Y[R][T™Xİ—ÑÑUÓQS•WÒUSWÔ‘PÕ˜\™İ\\ÈHÂˆÚ[\\Ë’Ó‘ˆÚ[\\Ë’QS•KˆÚ[\\Ë•RS•ˆİ\\Ë”ÒS•TŠÚ[\\Ë”‘PÕ
+K—B—ÑÑUÓQS•WÒUSWÔ‘PÕœ™\İ\HHÚ[\\Ë“ÓÓ—ÓÔS—Ô“ĞÑTÔÈHÑT“‘SÌ‹“Ü[”›ØÙ\ÜÂ—ÓÔS—Ô“ĞÑTÔË˜\™İ\\ÈHİÚ[\\Ë‘ÓÔ‘Ú[\\Ë“ÓÓÚ[\\Ë‘ÓÔ‘B—ÓÔS—Ô“ĞÑTÔËœ™\İ\HHÚ[\\Ë’S‘B—ÑÑUÑVUĞÓÑWÔ“ĞÑTÔÈHÑT“‘SÌ‹‘Ù]^]ÛÙT›ØÙ\ÜÂ—ÑÑUÑVUĞÓÑWÔ“ĞÑTÔË˜\™İ\\ÈHİÚ[\\Ë’S‘Kİ\\Ë”ÒS•TŠÚ[\\Ë‘ÓÔ‘
+WB—ÑÑUÑVUĞÓÑWÔ“ĞÑTÔËœ™\İ\HHÚ[\\Ë“ÓÓ—ĞÓÔÑWÒS‘HHÑT“‘SÌ‹ÛÜÙR[™B—ĞÓÔÑWÒS‘K˜\™İ\\ÈHİÚ[\\Ë’S‘WB—ĞÓÔÑWÒS‘Kœ™\İ\HHÚ[\\Ë“ÓÓ‚‚™YˆY[WÚ][WÜ™Xİ
+Û™ˆ[Y[Nˆ[[™^ˆ[
+HOˆ\VÚ[[[[N‚ˆ™XİHÚ[\\Ë”‘PÕ
+
+BˆYˆ›İÑÑUÓQS•WÒUSWÔ‘PÕ
+Û™Y[K[™^İ\\Ë˜\™YŠ™Xİ
+JN‚ˆ˜Z\ÙHİ\\Ë•Ú[‘\œ›ÜŠİ\\Ë™Ù]Û\İÙ\œ›ÜŠ
+JBˆ™]\›ˆ™Xİ›Y™XİÜ™XİœšYÚ™Xİ˜›İÛB‚‚™YˆÛXÚ×ÛY[WÜÜÚ][ÛŠÛ™ˆ[Y[Nˆ[[™^ˆ[
+HOˆ›Û™N‚ˆYÜšYÚ›İÛHHY[WÚ][WÜ™Xİ
+Û™Y[K[™^
+Bˆ[İ\ÙK˜ÛXÚÊ]ÛH›Y‹ÛÛÜ™ÏJ
+Y
+ÈšYÚ
+HËÈ‹
+Ü
+È›İÛJHËÈŠJB‚‚™YˆY[WÚ][Wİ^
+Y[Nˆ[[™^ˆ[
+HOˆİ‚ˆY™™\ˆHİ\\Ë˜Ü™X]Wİ[šXÛÙWØY™™\ŠLLŠBˆÑÑUÓQS•WÔÕ’S‘ÊY[K[™^Y™™\‹[ŠY™™\ŠKÚ[ŒÌ˜ÛÛ‹“Q—Ğ–TÔÒUSÓŠBˆ™]\›ˆY™™\‹˜[YB‚‚™Yˆ›ØÙ\Ü×Ù^]ØÛÙJ›ØÙ\ÜÎˆÚ[\\Ë’S‘H›Û™JHOˆ[›Û™N‚ˆYˆ›İ›ØÙ\ÜÎ‚ˆ™]\›ˆ›Û™Bˆ^]ØÛÙHHÚ[\\Ë‘ÓÔ‘
+
+BˆYˆ›İÑÑUÑVUĞÓÑWÔ“ĞÑTÔÊ›ØÙ\ÜËİ\\Ë˜\™YŠ^]ØÛÙJJN‚ˆ™]\›ˆ›Û™Bˆ™]\›ˆ[
+^]ØÛÙK˜[YJB‚‚™YˆÛXÚ×ÜŞ\İ[WÛY[WØÛÛ[X[™
+Û™ˆ[ÛÛ[X[™ÚYˆ[
+HOˆ›Û™N‚ˆY[HHÚ[ŒÌ™İZK‘Ù]Ş\İ[SY[JÛ™˜[ÙJBˆ›Üˆ[™^[ˆ˜[™ÙJÚ[ŒÌ™İZK‘Ù]Y[R][PÛİ[
+Y[JJN‚ˆYˆÚ[ŒÌ™İZK‘Ù]Y[R][RQ
+Y[K[™^
+HOHÛÛ[X[™ÚY‚ˆÛXÚ×ÛY[WÜÜÚ][ÛŠÛ™Y[K[™^
+Bˆ™]\›‚ˆ˜Z\ÙH\ÜÙ\[Û‘\œ›ÜŠˆœŞ\İ[HY[HÛÛ[X[™ØÛÛ[X[™ÚYŒHØ\È›İ›İ[™ŠB‚‚™YˆXZ[Š
+HOˆ[‚ˆ\œÙ\ˆH\™Ü\œÙK\™İ[Y[\œÙ\Š
+Bˆ\œÙ\‹˜YØ\™İ[Y[
+‹KY^H‹™\]Z\™YUYK\OT]
+Bˆ\œÙ\‹˜YØ\™İ[Y[
+‹K[İ]]‹™\]Z\™YUYK\OT]
+Bˆ\™ÜÈH\œÙ\‹œ\œÙWØ\™ÜÊ
+B‚ˆ^HH\™ÜË™^Kœ™\ÛÛ™J
+Bˆİ]]H\™ÜË›İ]]œ™\ÛÛ™J
+Bˆİ]]›ZÙ\Š\™[ÏUYK^\İÛÚÏUYJBˆØ[\HHİ]]È™İZK\Û[ÚÙK‚ˆÜšYÚ[˜[İ^H——ˆ‹š›Ú[ŠˆÙˆ‘ÕRWÔÓSÒÑWĞTÑSS‘H[™HÛ[™NŒ™Hˆ›Üˆ[™H[ˆ˜[™ÙJKJWBˆ
+ÈÈ‘ÕRWÔÓSÒÑWÔÑSPÕP“WÕÒÑSˆ[™HH‹‘ÕRKTÓSÒÑKRTSˆ[™HL—Bˆ
+ÈÙˆ‘ÕRWÔÓSÒÑWĞTÑSS‘H[™HÛ[™NŒ™Hˆ›Üˆ[™H[ˆ˜[™ÙJLKŠWBˆ
+H
+È——ˆ‚ˆÜšYÚ[˜[HÜšYÚ[˜[İ^™[˜ÛÙJ˜\ØÚZHŠBˆØ[\KÜš]WØ]\ÊÜšYÚ[˜[
+Bˆ]šY[˜ÙNˆXİÜİ‹Øš™XİHHÂˆ™^Xİ]X›HˆİŠ^JKˆ™^Xİ]X›WØ]\Èˆ^Kœİ]
+
+KœİÜÚ^™Kˆœ]ÛˆˆŞ\Ë™\œÚ[Û‹ˆš[\˜Xİ]™WÜİ][ÛˆˆÜË™[š\›Û‹™Ù]
+”ÑTÔÒSÓ“SQH‹[šÛ›İÛˆŠKˆœİ\Èˆ×KˆBˆØÜ™Y[—İÚYHÚ[ŒÌ˜\K‘Ù]Ş\İ[SY]šXÜÊ
+BˆØÜ™Y[—ÚZYÚHÚ[ŒÌ˜\K‘Ù]Ş\İ[SY]šXÜÊJBˆ]šY[˜ÙVÈœØÜ™Y[—Ü™\ÛÛ][Ûˆ—HHÜØÜ™Y[—İÚYØÜ™Y[—ÚZYÚBˆİ\Îˆ\İÙXİÜİ‹Øš™XİWHH]šY[˜ÙVÈœİ\È—HÈ\NˆYÛ›Ü™VØ\ÜÚYÛ›Y[B‚ˆYˆ™XÛÜ™
+˜[YNˆİ‹
+Š˜[Y\ÎˆØš™Xİ
+HOˆ›Û™N‚ˆİ\Ë˜\[™
+Èœİ\ˆ˜[YKœ™\İ[ˆœ\ÜÙY‹
+Š˜[Y\ßJB‚ˆYˆÙ[XİÜÙ][™Ü×ØÛÛ›Û
+Ù][™ÜËÛÛ›ÛÚYˆ[Û\Ü×Û˜[YNˆİŠN‚ˆÈÛÛ[[ÛˆÙ][™ÜÈ\ÈNHYÙ\ËˆÙ[XİXXÚYÙH›İYÚH˜]]™BˆÈ›Ü\TÚY]THÛÈ\ÈÛÜšÜÈ›Üˆ›İÙ[™\˜[[™[š[˜Ù[Y[ˆÈÛÛ›ÛÈÚ]İ]™[Z[™ÈÛˆ[Z[™Ë\Ù[œÚ]]™Hİ›
+ÕXˆÙ^\İ›ÚÙ\Ë‚ˆØØ]ÜˆHÙ][™ÜË˜Ú[İÚ[™İÊÛÛ›ÛÚYXÛÛ›ÛÚYÛ\Ü×Û˜[YOXÛ\Ü×Û˜[YJBˆ›ÜˆYÙWÚ[™^[ˆ˜[™ÙJNJN‚ˆÙ][™ÜËœÙ[™ÛY\ÜØYÙJKYÙWÚ[™^
+HÈÓWÔÑUÕT”ÑSˆXY[™HH[YK[YJ
+H
+ÈBˆÚ[H[YK[YJ
+HXY[™N‚ˆYˆØØ]Ü‹™^\İÊ[Y[İ]LŒJN‚ˆÛÛ›ÛHØØ]Ü‹Ü˜\\—ÛØš™Xİ
+
+BˆYˆÛÛ›Ûš\×İš\ÚX›J
+N‚ˆ™]\›ˆÛÛ›Ûˆ[YKœÛY\
+ŒJBˆš\ÚX›WØÛÛ›ÛÈHÂˆ
+Ú[˜ÛÛ›ÛÚY
+
+KÚ[˜Û\Ü×Û˜[YJ
+KÚ[Ú[™İ×İ^
+
+JBˆ›ÜˆÚ[[ˆÙ][™ÜË™\ØÙ[™[Ê
+BˆYˆÚ[š\×İš\ÚX›J
+BˆBˆ˜Z\ÙH\ÜÙ\[Û‘\œ›ÜŠˆˆ˜Ûİ[›İš[™Ù][™ÜÈÛÛ›ÛØÛÛ›ÛÚYHÛˆ[HÙˆNHYÙ\ÎÈ‚ˆˆš\ÚX›HÛÛ›ÛÏ^İš\ÚX›WØÛÛ›ÛßH‚ˆ
+B‚ˆYˆš\ÚX›WØÚ[ØWØÛ\ÜÊÚ[™İËÛ\Ü×Û˜[YNˆİŠHOˆ›ÛÛ‚ˆ™]\›ˆ[JˆÚ[˜Û\Ü×Û˜[YJ
+HOHÛ\Ü×Û˜[YH[™Ú[š\×İš\ÚX›J
+Bˆ›ÜˆÚ[[ˆÚ[™İË™\ØÙ[™[Ê
+Bˆ
+B‚ˆYˆš\ÚX›WØÚ[İ^ÊÚ[™İËÛ\Ü×Û˜[YNˆİŠHOˆ\İÜİ—N‚ˆ™]\›ˆÂˆÚ[Ú[™İ×İ^
+
+Bˆ›ÜˆÚ[[ˆÚ[™İË™\ØÙ[™[Ê
+BˆYˆÚ[˜Û\Ü×Û˜[YJ
+HOHÛ\Ü×Û˜[YH[™Ú[š\×İš\ÚX›J
+BˆB‚ˆYˆİ]\×Ø˜\—İ^
+\™[ÚÛ™ˆ[
+HOˆİ‚ˆÈš[™HHİX›H˜]]™HÓ‘ˆ\XØ][Û‹ÜİÚ[™İÊ
+HØ[ˆ™]Z[‚ˆÈİ[HÙX\˜ÚÜš]\šXHY\ˆ›Ü\HÚY]È[™Ü\Y[\ÈÛÜÙK‚ˆİ]\ÈH
+ˆ\ÚİÜ
+˜XÚÙ[™HÚ[ŒÌˆŠBˆÚ[™İÊ[™O\\™[ÚÛ™
+Bˆ˜Ú[İÚ[™İÊÛ\Ü×Û˜[YOH›\Øİ×Üİ]\Ø˜\ŒÌˆŠBˆÜ˜\\—ÛØš™Xİ
+
+Bˆ
+Bˆ™]\›ˆˆ‹š›Ú[Šİ]\Ë^Ê
+JB‚ˆYˆÛÛ˜\—Ø]ÛŠÚ[™İËÛÛ[X[™ÚYˆ[
+N‚ˆ›ÜˆÚ[[ˆÚ[™İË™\ØÙ[™[Ê
+N‚ˆYˆÚ[˜Û\Ü×Û˜[YJ
+HOH•ÛÛ˜\•Ú[™İÌÌˆˆÜˆ›İÚ[š\×İš\ÚX›J
+N‚ˆÛÛ[YBˆ[™^H[
+Ú[œÙ[™ÛY\ÜØYÙJNKÛÛ[X[™ÚY
+JHÈ—ĞÓÓSPS‘ÒS‘VˆYˆ[™^H‚ˆ™]\›ˆÚ[[™^ˆ™]\›ˆ›Û™B‚ˆYˆÛÛ˜\—Üİ]JÛÛ˜\‹ÛÛ[X[™ÚYˆ[
+HOˆ[‚ˆ™]\›ˆ[
+ÛÛ˜\‹œÙ[™ÛY\ÜØYÙJL‹ÛÛ[X[™ÚY
+JHÈ—ÑÑUÕUH
+ÓWÕTÑTˆ
+ÈN
+B‚ˆYˆÛXÚ×İÛÛ˜\—Ø]ÛŠÛÛ˜\‹[™^ˆ[
+HOˆ›Û™N‚ˆÈHÙ[™\šXÈ]Û•Ü˜\\ˆ^ÜÙ\ÈHÛÛ˜\ˆÓ‘İ]K›İœÔİ]K‚ˆ][HHÛÛ˜\‹˜]ÛŠ[™^
+Kœ™Xİ[™ÛJ
+BˆİÛ™\ˆHÚ[ŒÌ™İZK‘Ù]Ú[™İÔ™Xİ
+ÛÛ˜\‹š[™JBˆHİÛ™\–ÌH
+È
+][K›Y
+È][KœšYÚ
+HËÈ‚ˆHHİÛ™\–ÌWH
+È
+][KÜ
+È][K˜›İÛJHËÈ‚ˆ[İ\ÙK˜ÛXÚÊ]ÛH›Y‹ÛÛÜ™ÏJJJB‚ˆYˆÙÙÛWİÛÛ˜\—İš\ÚXš[]WÛY[JÛÛ˜\‹][WÚ[™^ˆ[
+HOˆ›Û™N‚ˆÈšYÚXÛXÚÈHİX›HÛÛ˜\ˆÙ\\˜]Üˆ[™ÛXÚÈHXİX[˜]]™BˆÈY[H][KˆÙ[™[™ÈÙ^\È›İYÚHY]ÜˆÜ˜\\ˆØ[ˆZ\ÜÈHÜ\ˆÈY[H[™XZÙHHš\ÚXš[]HÚXÚÈ™\ÜH˜[ÙH˜Z[\™K‚ˆ][HHÛÛ˜\‹˜]ÛŠ
+Kœ™Xİ[™ÛJ
+BˆİÛ™\ˆHÚ[ŒÌ™İZK‘Ù]Ú[™İÔ™Xİ
+ÛÛ˜\‹š[™JBˆHİÛ™\–ÌH
+È
+][K›Y
+È][KœšYÚ
+HËÈ‚ˆHHİÛ™\–ÌWH
+È
+][KÜ
+È][K˜›İÛJHËÈ‚ˆ[İ\ÙK˜ÛXÚÊ]ÛHœšYÚ‹ÛÛÜ™ÏJJJBˆXY[™HH[YK[YJ
+H
+ÈÂˆÜ\HˆÚ[H[YK[YJ
+HXY[™N‚ˆÜ\HÚ[ŒÌ™İZK‘š[™Ú[™İÊˆÌÌÍ‹›Û™JBˆYˆÜ\[™Ú[ŒÌ™İZK’\ÕÚ[™İÕš\ÚX›JÜ\
+N‚ˆœ™XZÂˆ[YKœÛY\
+ŒJBˆYˆ›İÜ\Üˆ›İÚ[ŒÌ™İZK’\ÕÚ[™İÕš\ÚX›JÜ\
+N‚ˆ˜Z\ÙH\ÜÙ\[Û‘\œ›ÜŠÛÛ˜\ˆšYÚXÛXÚÈY›İÜ[ˆHš\ÚXš[]HY[HŠBˆÜ\ÛY[HH[
+Ú[ŒÌ™İZK”Ù[™Y\ÜØYÙJÜ\QLK
+JHÈS—ÑÑUQS•BˆYˆ›İÜ\ÛY[N‚ˆ˜Z\ÙH\ÜÙ\[Û‘\œ›ÜŠÛÛ˜\ˆš\ÚXš[]HÜ\Y›İ^ÜÙH]È˜]]™HY[H[™HŠBˆ][Wİ^HY[WÚ][Wİ^
+Ü\ÛY[K][WÚ[™^
+BˆÜ\Ü™XİHÚ[ŒÌ™İZK‘Ù]Ú[™İÔ™Xİ
+Ü\
+BˆÈ˜XÚÔÜ\Y[H\ÈØ[YÚ]H[š[˜Ù[Y[ÛÛ˜\ˆ\È]ÈİÛ™\‹ˆÈÛÈ\ÙH]Ø[YHÓ‘Ú[ˆ\ÚÚ[™ÈÚ[™İÜÈ›ÜˆHY[H][H›İ[™Ë‚ˆ][WÜ™XİHY[WÚ][WÜ™Xİ
+ÛÛ˜\‹š[™KÜ\ÛY[K][WÚ[™^
+BˆYˆ›İ
+Ü\Ü™XİÌHH][WÜ™XİÌH][WÜ™XİÌ—HHÜ\Ü™XİÌ—H[™ˆÜ\Ü™XİÌWHH][WÜ™XİÌWH][WÜ™XİÌ×HHÜ\Ü™XİÌ×JN‚ˆ˜Z\ÙH\ÜÙ\[Û‘\œ›ÜŠˆˆÛÛ˜\ˆY[H][H™Xİ[™ÛH\Èİ]ÚYH]ÈÜ\ˆ][O^Ú][WÜ™Xİ\ŸK‚ˆˆœÜ\^ÜÜ\Ü™Xİ\ŸK^^Ú][Wİ^\ŸH‚ˆ
+BˆÛXÚ×ÛY[WÜÜÚ][ÛŠÛÛ˜\‹š[™KÜ\ÛY[K][WÚ[™^
+BˆXY[™HH[YK[YJ
+H
+ÈÂˆÚ[H[YK[YJ
+HXY[™H[™Ú[ŒÌ™İZK’\ÕÚ[™İÕš\ÚX›JÜ\
+N‚ˆ[YKœÛY\
+ŒJBˆÚ[™İ×Ù^\İÈH›ÛÛ
+Ú[ŒÌ™İZK’\ÕÚ[™İÊÛ™
+JBˆÚ[™İ×İš\ÚX›HH›ÛÛ
+Ú[ŒÌ™İZK’\ÕÚ[™İÕš\ÚX›JÛ™
+JHYˆÚ[™İ×Ù^\İÈ[ÙH˜[ÙBˆYˆ›İÚ[™İ×Ù^\İÈÜˆ›İÚ[™İ×İš\ÚX›N‚ˆ›ØÙ\Ü×ÚYH\œ›ØÙ\ÜÈYˆ\\È›İ›Û™H[ÙHˆ›ØÙ\Ü×Ü[›š[™ÈH\š\×Ü›ØÙ\Ü×Ü[›š[™Ê
+HYˆ\\È›İ›Û™H[ÙH˜[ÙBˆ^]ØÛÙHH›ØÙ\Ü×Ù^]ØÛÙJ›ØÙ\Ü×Ú[™JHYˆ›ØÙ\Ü×ÚY[™›İ›ØÙ\Ü×Ü[›š[™È[ÙH›Û™Bˆ›ØÙ\Ü×İÚ[™İÜÎˆ\İÙXİÜİ‹Øš™XİWHH×B‚ˆYˆÛÛXİÜ›ØÙ\Ü×İÚ[™İÜÊØ[™Y]Nˆ[ÎˆØš™Xİ
+HOˆ›ÛÛ‚ˆËØ[™Y]WÜYHÚ[ŒÌœ›ØÙ\ÜË‘Ù]Ú[™İÕ™XY›ØÙ\ÜÒY
+Ø[™Y]JBˆYˆØ[™Y]WÜYOH›ØÙ\Ü×ÚY‚ˆ›ØÙ\Ü×İÚ[™İÜË˜\[™
+ÂˆšÛ™ˆØ[™Y]Kˆš\ÚX›Hˆ›ÛÛ
+Ú[ŒÌ™İZK’\ÕÚ[™İÕš\ÚX›JØ[™Y]JJKˆ]HˆÚ[ŒÌ™İZK‘Ù]Ú[™İÕ^
+Ø[™Y]JKˆ˜Û\ÜÈˆÚ[ŒÌ™İZK‘Ù]Û\ÜÓ˜[YJØ[™Y]JKˆJBˆ™]\›ˆYB‚ˆÚ[ŒÌ™İZK‘[[UÚ[™İÜÊÛÛXİÜ›ØÙ\Ü×İÚ[™İÜË›Û™JBˆ˜Z\ÙH\ÜÙ\[Û‘\œ›ÜŠˆˆ”ØZİ\˜HXZ[ˆÚ[™İÈ™XØ[YH[˜]˜Z[X›HY\ˆÛÛ˜\ˆY[HÛXÚÎˆ‚ˆˆ™^\İÏ^İÚ[™İ×Ù^\İßKš\ÚX›O^İÚ[™İ×İš\ÚX›_K‚ˆˆ›Y[WÚ[™^^Ú][WÚ[™^KY[Wİ^^Ú][Wİ^\ŸKÛ™^ÚÛ™K‚ˆˆœ›ØÙ\Ü×ÚY^Ü›ØÙ\Ü×ÚYK›ØÙ\Ü×Ü[›š[™Ï^Ü›ØÙ\Ü×Ü[›š[™ßK^]ØÛÙO^Ù^]ØÛÙ_K‚ˆˆœ›ØÙ\Ü×İÚ[™İÜÏ^Ü›ØÙ\Ü×İÚ[™İÜÈ\ŸH‚ˆ
+B‚ˆYˆÛÛ˜\—Ø]Û—Ü™Xİ[™Û\ÊÛÛ˜\‹ÛÛ[X[™Îˆ\İÚ[JHOˆXİÚ[\VÚ[[[[WN‚ˆ™Xİ[™Û\ÎˆXİÚ[\VÚ[[[[WHHßBˆ›ÜˆÛÛ[X[™ÚY[ˆÛÛ[X[™Î‚ˆÛÛ›ÛHÛÛ˜\—Ø]ÛŠÚ[™İËÛÛ[X[™ÚY
+BˆYˆÛÛ›Û\È›Û™N‚ˆÛÛ[YBˆË[™^HÛÛ›Ûˆ™XİHÛÛ˜\‹˜]ÛŠ[™^
+Kœ™Xİ[™ÛJ
+Bˆ™Xİ[™Û\ÖØÛÛ[X[™ÚYHH
+™Xİ›Y™XİÜ™XİœšYÚ™Xİ˜›İÛJBˆ™]\›ˆ™Xİ[™Û\Â‚ˆYˆÛ\›Ø\™İ^
+
+HOˆİ‚ˆÚ[ŒÌ˜Û\›Ø\™“Ü[Û\›Ø\™
+
+BˆN‚ˆYˆÚ[ŒÌ˜Û\›Ø\™’\ĞÛ\›Ø\™›Ü›X]]˜Z[X›JÚ[ŒÌ˜ÛÛ‹Ñ—ÕS’PÓÑUV
+N‚ˆ™]\›ˆİŠÚ[ŒÌ˜Û\›Ø\™‘Ù]Û\›Ø\™]JÚ[ŒÌ˜ÛÛ‹Ñ—ÕS’PÓÑUV
+JBˆYˆÚ[ŒÌ˜Û\›Ø\™’\ĞÛ\›Ø\™›Ü›X]]˜Z[X›JÚ[ŒÌ˜ÛÛ‹Ñ—ÕV
+N‚ˆ˜[YHHÚ[ŒÌ˜Û\›Ø\™‘Ù]Û\›Ø\™]JÚ[ŒÌ˜ÛÛ‹Ñ—ÕV
+BˆYˆ\Ú[œİ[˜ÙJ˜[YK]\ÊN‚ˆ™]\›ˆ˜[YK™XÛÙJ›X˜ÜÈ‹\œ›ÜœÏHœ™\XÙHŠBˆ™]\›ˆİŠ˜[YJBˆ™]\›ˆˆ‚ˆš[˜[N‚ˆÚ[ŒÌ˜Û\›Ø\™ÛÜÙPÛ\›Ø\™
+
+B‚ˆYˆØZ]ØÛ\›Ø\™İ^
+^XİYˆİ‹[Y[İ]ˆ›Ø]HËŒ
+HOˆİ‚ˆXY[™HH[YK[YJ
+H
+È[Y[İ]ˆ˜[YHHˆ‚ˆÚ[H[YK[YJ
+HXY[™N‚ˆN‚ˆ˜[YHHÛ\›Ø\™İ^
+
+Bˆ^Ù\^Ù\[Û‚ˆ˜[YHHˆ‚ˆYˆ˜[YHOH^XİY‚ˆ™]\›ˆ˜[YBˆ[YKœÛY\
+ŒJBˆ™]\›ˆ˜[YB‚ˆYˆÛÜWÙ[\™WÙØİ[Y[
+İÛ™\—ÚÛ™ˆ[ÛÛ›Û
+HOˆ›Û™N‚ˆÈİ›
+ĞH\È[œ™[XX›H[ˆHÜİYY]Ü‹[™[ˆ[˜ÛX\™YÛ\›Ø\™ˆÈØ[ˆXZÙHHİ[HÛÜHÛÚÈZÙHH\ÜÚ[™È\ÜÙ\[Û‹‚ˆÛÛ›ÛœÙ]Ù›Øİ\Ê
+BˆÚ[ŒÌ™İZK”Ù[™Y\ÜØYÙJİÛ™\—ÚÛ™Ú[ŒÌ˜ÛÛ‹•ÓWĞÓÓSPS‘ÌK
+HÈ—ÔÑSPÕSˆÚ[ŒÌ˜Û\›Ø\™“Ü[Û\›Ø\™
+
+BˆN‚ˆÚ[ŒÌ˜Û\›Ø\™‘[\PÛ\›Ø\™
+
+Bˆš[˜[N‚ˆÚ[ŒÌ˜Û\›Ø\™ÛÜÙPÛ\›Ø\™
+
+BˆÚ[ŒÌ™İZK”Ù[™Y\ÜØYÙJİÛ™\—ÚÛ™Ú[ŒÌ˜ÛÛ‹•ÓWĞÓÓSPS‘ÌŒ‹
+HÈ—ĞÓÔB‚ˆ\ˆ\XØ][Ûˆ›Û™HH›Û™Bˆ›ØÙ\Ü×Ú[™NˆÚ[\\Ë’S‘H›Û™HH›Û™BˆN‚ˆ\H\XØ][ÛŠ˜XÚÙ[™HÚ[ŒÌˆŠKœİ\
+ˆ‰ÈÙ^_HˆÜØ[\_H‰Ë[Y[İ]LÌˆ
+Bˆ›ØÙ\Ü×Ú[™HHÓÔS—Ô“ĞÑTÔÊLL˜[ÙK\œ›ØÙ\ÜÊBˆÚ[™İÈH\ÜİÚ[™İÊ
+BˆÚ[™İËØZ]
+š\ÚX›H[˜X›Y‹[Y[İ]MJBˆXY[™HH[YK[YJ
+H
+ÈLˆÚ[HØ[\K›˜[YK˜Ø\ÙY›Û
+
+H›İ[ˆÚ[™İËÚ[™İ×İ^
+
+K˜Ø\ÙY›Û
+
+H[™[YK[YJ
+HXY[™N‚ˆ[YKœÛY\
+ŒŠBˆÚ[™İÈH\ÜİÚ[™İÊ
+BˆYˆØ[\K›˜[YK˜Ø\ÙY›Û
+
+H›İ[ˆÚ[™İËÚ[™İ×İ^
+
+K˜Ø\ÙY›Û
+
+N‚ˆ˜Z\ÙH\ÜÙ\[Û‘\œ›ÜŠˆ”ØZİ\˜HY›İÜ[ˆH™\]Y\İYØİ[Y[ˆİÚ[™İËÚ[™İ×İ^
+
+H\ŸHŠBˆÚ[™İËœÙ]Ù›Øİ\Ê
+BˆYˆ›İÚ[™İËš\×İš\ÚX›J
+HÜˆ›İÚ[™İËš\×Ù[˜X›Y
+
+N‚ˆ˜Z\ÙH\ÜÙ\[Û‘\œ›ÜŠ›XZ[ˆØZİ\˜HÚ[™İÈ\È›İš\ÚX›H[™[˜X›YŠBˆÈÙ]Ù^Tİ]H\™H™XYÈHTÕ™XY›İØZİ\˜IÜÈ[œ]]Y]YK‚ˆÈ™]Z[ˆÙ\ÜÚ[ÛˆØœÙ\˜][ÛœÈÚ]İ]ÛZ[Z[™ÈÈ[œÜXİHY]Ü‹‚ˆÈHÙ^X›Ø\™ÙY]Ø[™ÜØ]™HØÙ[˜\š[È™[İÈ™\šYšY\ÈXİX[\[™Ë‚ˆÛÛ›ÛÜÙ\ÜÚ[Û—ÙİÛˆH›ÛÛ
+Ú[ŒÌ˜\K‘Ù]\Ş[˜ÒÙ^Tİ]JÚ[ŒÌ˜ÛÛ‹•’×ĞÓÓ•“Ó
+H	ˆ
+Bˆ™XÛÜ™
+œİ\\ØÛÛ›ÛÜÙ\ÜÚ[Û—ÛØœÙ\˜][Ûˆ‹Ù\ÜÚ[Û—ÙİÛXÛÛ›ÛÜÙ\ÜÚ[Û—ÙİÛ‹ˆY]Ü—İ™XYÜİ]OH››İÛYX\İ\™YŠBˆÛ™HÚ[™İËš[™Bˆ]šY[˜ÙVÈÚ[™İ×İ]H—HHÚ[™İËÚ[™İ×İ^
+
+Bˆ]šY[˜ÙVÈÚ[™İ×Ú[™H—HHÛ™ˆÚYHX^
+[
+ØÜ™Y[—İÚY
+ˆLŠJBˆZYÚHX^
+[
+ØÜ™Y[—ÚZYÚ
+ˆLŠJBˆÚ[™İË›[İ™WİÚ[™İÊLOLÚY]ÚYZYÚZZYÚ™\Z[UYJBˆ[YKœÛY\
+JBˆ™\Ú^™YÚ[XYÙHHÚ[™İË˜Ø\\™WØ\×Ú[XYÙJ
+Bˆ™\Ú^™YÚ[XYÙKœØ]™Jİ]]ÈŒK\™\Ú^™Yœ™ÈŠBˆÚ[™İË›X^[Z^™J
+Bˆ[YKœÛY\
+JBˆ][˜ÚÚ[XYÙHHÚ[™İË˜Ø\\™WØ\×Ú[XYÙJ
+Bˆ][˜ÚÚ[XYÙKœØ]™Jİ]]ÈŒK[][˜Úœ™ÈŠBˆYˆ][˜ÚÚ[XYÙKÚYÜˆ][˜ÚÚ[XYÙKšZYÚ‚ˆ˜Z\ÙH\ÜÙ\[Û‘\œ›ÜŠ˜Ø\\™YØZİ\˜HÚ[™İÈ\È[™^XİYHÛX[ŠBˆYˆ][˜ÚÚ[XYÙKÚYØÜ™Y[—İÚY
+ˆHÜˆ][˜ÚÚ[XYÙKšZYÚØÜ™Y[—ÚZYÚ
+ˆN‚ˆ˜Z\ÙH\ÜÙ\[Û‘\œ›ÜŠˆˆ›X^[Z^™YÚ[™İÈØ\\™H\ÈÛX[\ˆ[ˆHXİ]™HØÜ™Y[ˆ‚ˆˆ˜Ø\\™O^Û][˜ÚÚ[XYÙKœÚ^™_KØÜ™Y[^ÊØÜ™Y[—İÚYØÜ™Y[—ÚZYÚ
+_H‚ˆ
+BˆYˆX^
+[XYÙTİ]”İ]
+][˜ÚÚ[XYÙK˜ÛÛ™\
+”‘ĞˆŠJKœİ]ŠH‚ˆ˜Z\ÙH\ÜÙ\[Û‘\œ›ÜŠ”ØZİ\˜HÚ[™İÈØÜ™Y[œÚİ\È›[šÈÜˆ[šY›Ü›HŠBˆ™XÛÜ™
+›][˜ÚØ[™İÚ[™İ×ØØ\\™H‹ÚY[][˜ÚÚ[XYÙKÚYZYÚ[][˜ÚÚ[XYÙKšZYÚ
+B‚ˆÈ^\˜Ú\ÙHHÙ[XİY\İ]Hİ\İÛH˜]Ú[™È™Y›Ü™H[Hİ\ˆRH[\˜Xİ[Û‹‚ˆ˜Z[˜›İ×ØÛÛ›ÛHÛÛ˜\—Ø]ÛŠÚ[™İËĞÑ‘
+HÈRS“Õ×Ğ”PÒÑUĞ•UÓ‚ˆYˆ˜Z[˜›İ×ØÛÛ›Û\È›Û™N‚ˆ˜Z\ÙH\ÜÙ\[Û‘\œ›ÜŠœ˜Z[˜›İËXœ˜XÚÙ]ÛÛ˜\ˆ]ÛˆØ\È›İ›İ[™HÛÛ[X[™QŠBˆ˜Z[˜›İ×İÛÛ˜\‹˜Z[˜›İ×Ú[™^H˜Z[˜›İ×ØÛÛ›Ûˆ˜Z[˜›İ×Üİ]WØ™Y›Ü™HHÛÛ˜\—Üİ]J˜Z[˜›İ×İÛÛ˜\‹ĞÑ‘
+Bˆ˜Z[˜›İ×İØ\×ØÚXÚÙYH›ÛÛ
+˜Z[˜›İ×Üİ]WØ™Y›Ü™H	ˆJBˆYˆ˜Z[˜›İ×İØ\×ØÚXÚÙY‚ˆ˜Z\ÙH\ÜÙ\[Û‘\œ›ÜŠœ˜Z[˜›İÈœ˜XÚÙ]ÛÛÜš[™È\È[˜X›YHY˜][ŠBˆYˆ›İ˜Z[˜›İ×İØ\×ØÚXÚÙY‚ˆÛXÚ×İÛÛ˜\—Ø]ÛŠ˜Z[˜›İ×İÛÛ˜\‹˜Z[˜›İ×Ú[™^
+Bˆ[YKœÛY\
+ŒJBˆ˜Z[˜›İ×Üİ]WØY\ˆHÛÛ˜\—Üİ]J˜Z[˜›İ×İÛÛ˜\‹ĞÑ‘
+BˆYˆ›İ
+˜Z[˜›İ×Üİ]WØY\ˆ	ˆJN‚ˆ˜Z\ÙH\ÜÙ\[Û‘\œ›ÜŠˆœ˜Z[˜›İËXœ˜XÚÙ]]ÛˆY›İ[\ˆÚXÚÙYİ]NˆÜ˜Z[˜›İ×Üİ]WØY\ŒHŠBˆ][HH˜Z[˜›İ×İÛÛ˜\‹˜]ÛŠ˜Z[˜›İ×Ú[™^
+Kœ™Xİ[™ÛJ
+BˆÛÛ˜\—ÛYÛÛ˜\—İÜÛÛ˜\—ÜšYÚÛÛ˜\—Ø›İÛHHÚ[ŒÌ™İZK‘Ù]Ú[™İÔ™Xİ
+˜Z[˜›İ×İÛÛ˜\‹š[™JBˆYˆ
+H][K›Y][KœšYÚHÛÛ˜\—ÜšYÚHÛÛ˜\—ÛY[™ˆH][KÜ][K˜›İÛHHÛÛ˜\—Ø›İÛHHÛÛ˜\—İÜ
+N‚ˆ][WØ›ŞH
+ˆÛÛ˜\—ÛY
+È][K›YÛÛ˜\—İÜ
+È][KÜˆÛÛ˜\—ÛY
+È][KœšYÚÛÛ˜\—İÜ
+È][K˜›İÛKˆ
+Bˆ[Yˆ
+ÛÛ˜\—ÛYH][K›Y][KœšYÚHÛÛ˜\—ÜšYÚ[™ˆÛÛ˜\—İÜH][KÜ][K˜›İÛHHÛÛ˜\—Ø›İÛJN‚ˆ][WØ›ŞH
+][K›Y][KÜ][KœšYÚ][K˜›İÛJBˆ[ÙN‚ˆ˜Z\ÙH\ÜÙ\[Û‘\œ›ÜŠˆˆœ]Ú[˜]]È™]\›™YH˜Z[˜›İÈ]Ûˆ™Xİ[™ÛHİ]ÚYH›İØÜ™Y[ˆ[™ÛÛ˜\ˆÛÛÜ™[˜]\Îˆ‚ˆˆš][O^Ê][K›Y][KÜ][KœšYÚ][K˜›İÛJH\ŸK‚ˆˆÛÛ˜\^ÊÛÛ˜\—ÛYÛÛ˜\—İÜÛÛ˜\—ÜšYÚÛÛ˜\—Ø›İÛJH\ŸH‚ˆ
+Bˆ[İ\ÙK›[İ™JÛÛÜ™ÏJÛÛ˜\—ÛYHL‹ÛÛ˜\—İÜHLŠJBˆ[YKœÛY\
+ŒJBˆØÜ™Y[—ØØ\\™HH[XYÙQÜ˜X‹™Ü˜XŠ
+K˜ÛÛ™\
+”‘ĞˆŠBˆYˆ
+][WØ›ŞÌHÜˆ][WØ›ŞÌWHÜ‚ˆ][WØ›ŞÌ—HˆØÜ™Y[—ØØ\\™KÚYÜˆ][WØ›ŞÌ×HˆØÜ™Y[—ØØ\\™KšZYÚ
+N‚ˆ˜Z\ÙH\ÜÙ\[Û‘\œ›ÜŠˆˆœ˜Z[˜›İÈ]ÛˆØÜ™Y[ˆ™Xİ[™ÛH\Èİ]ÚYHHØ\\™Y\Ü^Nˆ‚ˆˆ˜›Ş^Ú][WØ›Ş\ŸKØÜ™Y[^ÜØÜ™Y[—ØØ\\™KœÚ^™H\ŸK‚ˆˆÛÛ˜\^ÊÛÛ˜\—ÛYÛÛ˜\—İÜ
+H\ŸK‚ˆˆš][O^Ê][K›Y][KÜ][KœšYÚ][K˜›İÛJH\ŸH‚ˆ
+Bˆ][WØØ\\™HHØÜ™Y[—ØØ\\™K˜Ü›Ü
+][WØ›Ş
+Bˆ][WØØ\\™KœØ]™Jİ]]ÈŒK\˜Z[˜›İË\Ù[XİYX]Û‹œ™ÈŠBˆÙ[\—Ü^[H][WØØ\\™K™Ù]^[
+
+][WØØ\\™KšZYÚËÈŠJBˆ\š[Y]\—Ü^[ÈHÂˆ][WØØ\\™K™Ù]^[
+
+JJBˆ›ÜˆH[ˆ
+ˆ
+Š
+JH›Üˆ[ˆ˜[™ÙJK][WØØ\\™KÚYHJJKˆ
+Š
+][WØØ\\™KšZYÚHŠH›Üˆ[ˆ˜[™ÙJK][WØØ\\™KÚYHJJKˆ
+Š
+KJH›ÜˆH[ˆ˜[™ÙJK][WØØ\\™KšZYÚHJJKˆ
+Š
+][WØØ\\™KÚYH‹JH›ÜˆH[ˆ˜[™ÙJK][WØØ\\™KšZYÚHJJKˆ
+BˆBˆYˆZ[ŠÙ[\—Ü^[
+HH‚ˆ˜Z\ÙH\ÜÙ\[Û‘\œ›ÜŠˆœÙ[XİY˜Z[˜›İÈ]Ûˆİ[\ÈHÛÚ]HÙ[XİYš[ˆØÙ[\—Ü^[\ŸHŠBˆYˆ›İ[JX^
+XœÊYÙVØÚ[›™[HHÙ[\—Ü^[ØÚ[›™[JH›ÜˆÚ[›™[[ˆ˜[™ÙJÊJHHL‚ˆ›ÜˆYÙH[ˆ\š[Y]\—Ü^[ÊN‚ˆ˜Z\ÙH\ÜÙ\[Û‘\œ›ÜŠœÙ[XİY˜Z[˜›İÈ]Ûˆ\È›Èš\ÚX›Hİ[šÙ[ˆ™]™[ŠBˆ\š×Ü^[ÈHÂˆ
+JBˆ›ÜˆH[ˆ˜[™ÙJ][WØØ\\™KšZYÚ
+Bˆ›Üˆ[ˆ˜[™ÙJ][WØØ\\™KÚY
+BˆYˆÈH][WØØ\\™KÚYHÂˆ[™ˆHH][WØØ\\™KšZYÚH‚ˆ[™X^
+][WØØ\\™K™Ù]^[
+
+JJJHLŒˆBˆYˆ›İ\š×Ü^[Î‚ˆ˜Z\ÙH\ÜÙ\[Û‘\œ›ÜŠœÙ[XİY˜Z[˜›İÈ]ÛˆX™[Ø\È›İ˜]ÛˆŠBˆ^ÛYHZ[Š›ÜˆÈ[ˆ\š×Ü^[ÊBˆ^ÜšYÚHX^
+›ÜˆÈ[ˆ\š×Ü^[ÊBˆ^ØÙ[\ˆH
+^ÛY
+È^ÜšYÚ
+ÈJHÈ‚ˆÈHš\ÚX›H[šÈ›İ[™ÈÙˆ˜\[™\ÙHÛ\È\™HÜXØ[H\Ş[[Y]šXÎÂˆÈH™[™\™\ˆ\Ù\ÈĞÑS•T‹ÛÈ[İÈH™]È^[È\›İ[™Hš\İX[ˆÈ[šÈÙ[\ˆÚ[Hİ[™Z™Xİ[™ÈHÛX\›HYX[YÛ™YX™[‚ˆYˆXœÊ^ØÙ[\ˆH][WØØ\\™KÚYÈŠHˆN‚ˆ˜Z\ÙH\ÜÙ\[Û‘\œ›ÜŠˆˆœ˜Z[˜›İÈ]ÛˆX™[\È›İÙ[\™Yˆ^Ù[\^İ^ØÙ[\‹ŒYŸK‚ˆˆ˜]ÛˆÙ[\^Ú][WØØ\\™KÚYÈ‹ŒYŸH‚ˆ
+BˆYˆ›İ˜Z[˜›İ×İØ\×ØÚXÚÙY‚ˆÛXÚ×İÛÛ˜\—Ø]ÛŠ˜Z[˜›İ×İÛÛ˜\‹˜Z[˜›İ×Ú[™^
+Bˆ™XÛÜ™
+œ˜Z[˜›İ×Ø]Û—ÜÙ[XİYØİ\İÛWÙ˜]È‹[XYÙOHŒK\˜Z[˜›İË\Ù[XİYX]Û‹œ™È‹ˆ[\š[Ü—Ü™Ø[\İ
+Ù[\—Ü^[
+K™]™[ÜØ[\\Ï[[Š\š[Y]\—Ü^[ÊKˆX™[ØÙ[\]^ØÙ[\‹]Û—İÚYZ][WØØ\\™KÚY
+B‚ˆš\ÚXš[]WØÛÛ[X[™ÈHÌĞÑ‘‹ĞÑ‘ÑŒËĞÑ‹ÌMMÍWBˆš\ÚXš[]WÛY[WÚ[™XÙ\ÈHÌK‹ËWHÈY[H][H\ÈHÙ\\˜]Ü‹‚ˆš\ÚXš[]WØ™Y›Ü™HHØÛÛ[X[™ˆÛÛ˜\—Üİ]J˜Z[˜›İ×İÛÛ˜\‹ÛÛ[X[™
+H	ˆˆ›ÜˆÛÛ[X[™[ˆš\ÚXš[]WØÛÛ[X[™ßBˆÛÛ˜\—Ü™Xİ[™Û\×Ø™Y›Ü™HHÛÛ˜\—Ø]Û—Ü™Xİ[™Û\Ê˜Z[˜›İ×İÛÛ˜\‹š\ÚXš[]WØÛÛ[X[™ÊBˆÈHY]Üˆ™Yœ™\Ú\ÈÛÛ˜\ˆİ]\È]™\HÌ\ÈÚ[HXİ]™KˆÙY\ˆÈØ[\[™ÈXÜ›ÜÜÈÙ]™\˜[[Y\ˆXÚÜÈÈØ]Ú^[İ]ÜØÚ[][Ûˆ]ˆÈHÚ[™ÛH™\Ú^™HÜˆš\ÚXš[]K]ÙÙÛHÚXÚÈÛİ[Z\ÜË‚ˆ›ÜˆØ[\WÚ[™^[ˆ˜[™ÙJ
+N‚ˆ[YKœÛY\
+ŒÍJBˆÛÛ˜\—Ü™Xİ[™Û\×Ù\š[™×Ü™Yœ™\ÚHÛÛ˜\—Ø]Û—Ü™Xİ[™Û\Ê˜Z[˜›İ×İÛÛ˜\‹š\ÚXš[]WØÛÛ[X[™ÊBˆYˆÛÛ˜\—Ü™Xİ[™Û\×Ù\š[™×Ü™Yœ™\ÚOHÛÛ˜\—Ü™Xİ[™Û\×Ø™Y›Ü™N‚ˆ˜Z\ÙH\ÜÙ\[Û‘\œ›ÜŠˆ™[š[˜Ù[Y[ÛÛ˜\ˆ]ÛœÈ[İ™Y\š[™È\š[ÙXÈÛÛ˜\ˆ™Yœ™\Úˆ‚ˆˆœØ[\O^ÜØ[\WÚ[™^
+È_K™Y›Ü™O^İÛÛ˜\—Ü™Xİ[™Û\×Ø™Y›Ü™H\ŸK‚ˆˆ˜Y\^İÛÛ˜\—Ü™Xİ[™Û\×Ù\š[™×Ü™Yœ™\Ú\ŸH‚ˆ
+Bˆ™XÛÜ™
+ÛÛ˜\—Û^[İ]ÜİX›WÙ\š[™×Ü\š[ÙX×İ\]\È‹Ø[\\ÏNˆ™Xİ[™Û\Ï]ÛÛ˜\—Ü™Xİ[™Û\×Ø™Y›Ü™JBˆ›ÜˆY[WÚ[™^ÛÛ[X[™[ˆš\
+š\ÚXš[]WÛY[WÚ[™XÙ\Ëš\ÚXš[]WØÛÛ[X[™ÊN‚ˆÙÙÛWİÛÛ˜\—İš\ÚXš[]WÛY[J˜Z[˜›İ×İÛÛ˜\‹Y[WÚ[™^
+BˆY[—ØY\—İÙÙÛHHÛÛ˜\—Üİ]J˜Z[˜›İ×İÛÛ˜\‹ÛÛ[X[™
+H	ˆˆYˆY[—ØY\—İÙÙÛHOHš\ÚXš[]WØ™Y›Ü™VØÛÛ[X[™N‚ˆ˜Z\ÙH\ÜÙ\[Û‘\œ›ÜŠˆÛÛ˜\ˆš\ÚXš[]HY[HY›İÙÙÛHÛÛ[X[™ØÛÛ[X[™ŒHŠBˆÙÙÛWİÛÛ˜\—İš\ÚXš[]WÛY[J˜Z[˜›İ×İÛÛ˜\‹Y[WÚ[™^
+BˆYˆ
+ÛÛ˜\—Üİ]J˜Z[˜›İ×İÛÛ˜\‹ÛÛ[X[™
+H	ˆ
+HOHš\ÚXš[]WØ™Y›Ü™VØÛÛ[X[™N‚ˆ˜Z\ÙH\ÜÙ\[Û‘\œ›ÜŠˆÛÛ˜\ˆš\ÚXš[]HY[HY›İ™\İÜ™HÛÛ[X[™ØÛÛ[X[™ŒHŠBˆÛÛ˜\—Ü™Xİ[™Û\×ØY\ˆHÛÛ˜\—Ø]Û—Ü™Xİ[™Û\Ê˜Z[˜›İ×İÛÛ˜\‹š\ÚXš[]WØÛÛ[X[™ÊBˆYˆÛÛ˜\—Ü™Xİ[™Û\×ØY\ˆOHÛÛ˜\—Ü™Xİ[™Û\×Ø™Y›Ü™N‚ˆ˜Z\ÙH\ÜÙ\[Û‘\œ›ÜŠˆ™[š[˜Ù[Y[ÛÛ˜\ˆ]ÛœÈ[İ™YY\ˆYKÜÚİÈŞXÛ\Îˆ‚ˆˆ˜™Y›Ü™O^İÛÛ˜\—Ü™Xİ[™Û\×Ø™Y›Ü™H\ŸKY\^İÛÛ˜\—Ü™Xİ[™Û\×ØY\ˆ\ŸH‚ˆ
+Bˆ™XÛÜ™
+ÛÛ˜\—İš\ÚXš[]WÛY[WÛ›×ØÜ˜\ÚÛÜ—Ú[\[™È‹ˆÛÛ[X[™ÚYÏ]š\ÚXš[]WØÛÛ[X[™Ë™Xİ[™Û\Ï]ÛÛ˜\—Ü™Xİ[™Û\×ØY\ŠB‚ˆÈÚXÚÈHZYÜ˜]Y™X]\™HY˜][™Y›Ü™H]X˜\ˆÚXÚÜÈØ[ˆ˜Z[‚ˆÚ[™İË›Y[WÜÙ[Xİ
+“Ü[Û‹OÛÛ[[ÛˆÙ][™ÜÈŠBˆÙ][™ÜÈH\Ú[™İÊ]OHÛÛ[[ÛˆÙ][™ÈŠBˆÙ][™ÜËØZ]
+š\ÚX›H[˜X›Y‹[Y[İ]LMJBˆ›ÛÙ™X]\™HHÙ[XİÜÙ][™Ü×ØÛÛ›Û
+Ù][™ÜËMÍŒK]ÛˆŠBˆÙ][™ÜË˜Ø\\™WØ\×Ú[XYÙJ
+KœØ]™Jİ]]ÈŒ‹\Ù][™ÜËY^[œÚ[Û‹œ™ÈŠBˆYˆ[
+›ÛÙ™X]\™K™Ù]ØÚXÚ×Üİ]J
+JHOH‚ˆ˜Z\ÙH\ÜÙ\[Û‘\œ›ÜŠ˜ÛÙH›Û[™È\È[˜X›YHY˜][ÈH™X]\™HÚXÚØ›Ş]\İİ\[˜ÚXÚÙYŠBˆÙ][™ÜË˜Ú[İÚ[™İÊÛÛ›ÛÚYLŠK˜ÛXÚÊ
+BˆÙ][™ÜËØZ]Û›İ
+š\ÚX›H‹[Y[İ]LL
+Bˆ™XÛÜ™
+˜ÛÙWÙ›Û[™×ÙY˜][Ù\ØX›Y‹™X]\™WØÚXÚØ›ŞÚYLMÍŒKÚXÚÙYQ˜[ÙJB‚ˆÈHš[[˜[YH\™XHÙˆH˜]]™H]H˜\ˆ]\İ^ÜÙHHÛÈÛÜBˆÈÛÛ[X[™ÈÚ[H™\Ù\š[™ÈHİ[™\™Ş\İ[HY[K‚ˆ]X˜\—ÛY]X˜\—İÜËÈHÚ[ŒÌ™İZK‘Ù]Ú[™İÔ™Xİ
+Û™
+Bˆ[İ\ÙK˜ÛXÚÊ]ÛHœšYÚ‹ÛÛÜ™ÏJ]X˜\—ÛY
+ÈLŒ]X˜\—İÜ
+ÈLŠJBˆ[YKœÛY\
+ŒŠBˆŞ\İ[WÛY[HHÚ[ŒÌ™İZK‘Ù]Ş\İ[SY[JÛ™˜[ÙJBˆY[WÛX™[ÈHÂˆY[WÚ][Wİ^
+Ş\İ[WÛY[K[™^
+Bˆ›Üˆ[™^[ˆ˜[™ÙJÚ[ŒÌ™İZK‘Ù]Y[R][PÛİ[
+Ş\İ[WÛY[JJBˆBˆYˆ›İ[J¸àåxà¨xà©8àêùd#xà¤¸à¬øàå8àïˆ[ˆX™[›ÜˆX™[[ˆY[WÛX™[ÊN‚ˆ˜Z\ÙH\ÜÙ\[Û‘\œ›ÜŠˆ]KX˜\ˆŞ\İ[HY[H\ÈZ\ÜÚ[™Èš[[˜[YHÛÜNˆÛY[WÛX™[È\ŸHŠBˆYˆ›İ[J¸àåxàêøàäxà®xà¤¸à¬øàå8àïˆ[ˆX™[›ÜˆX™[[ˆY[WÛX™[ÊN‚ˆ˜Z\ÙH\ÜÙ\[Û‘\œ›ÜŠˆ]KX˜\ˆŞ\İ[HY[H\ÈZ\ÜÚ[™È[\]ÛÜNˆÛY[WÛX™[È\ŸHŠBˆÛXÚ×ÜŞ\İ[WÛY[WØÛÛ[X[™
+Û™QŒ
+BˆYˆÛ\›Ø\™İ^
+
+HOHØ[\K›˜[YN‚ˆ˜Z\ÙH\ÜÙ\[Û‘\œ›ÜŠˆ™š[[˜[YHÛÜH™]\›™YØÛ\›Ø\™İ^
+
+H\ŸK^XİYÜØ[\K›˜[YH\ŸHŠBˆ[İ\ÙK˜ÛXÚÊ]ÛHœšYÚ‹ÛÛÜ™ÏJ]X˜\—ÛY
+ÈLŒ]X˜\—İÜ
+ÈLŠJBˆ[YKœÛY\
+ŒŠBˆÛXÚ×ÜŞ\İ[WÛY[WØÛÛ[X[™
+Û™QŒL
+BˆYˆÛ\›Ø\™İ^
+
+HOHİŠØ[\Kœ™\ÛÛ™J
+JN‚ˆ˜Z\ÙH\ÜÙ\[Û‘\œ›ÜŠˆˆ™[\]ÛÜH™]\›™YØÛ\›Ø\™İ^
+
+H\ŸK^XİYÜİŠØ[\Kœ™\ÛÛ™J
+JH\ŸH‚ˆ
+Bˆ™XÛÜ™
+]X˜\—Ùš[[˜[YWØ[™Ù[Ü]ØÛÜH‹š[[˜[YO\Ø[\K›˜[YK[Ü]\İŠØ[\Kœ™\ÛÛ™J
+JJB‚ˆÈ^\˜Ú\ÙHH™]ÛHYYÛÛ[[Û‹\Ù][™ÜÈYÙH[ˆH™X[Y]Ü‹‚ˆÈİ›
+ÕXˆ›ÛİÜÈH˜]]™H›Ü\K\ÚY]YÙHÜ™\ˆÈ]Èš[˜[X‹‚ˆÚ[™İË›Y[WÜÙ[Xİ
+“Ü[Û‹OÛÛ[[ÛˆÙ][™ÜÈŠBˆÙ][™ÜÈH\Ú[™İÊ]OHÛÛ[[ÛˆÙ][™ÈŠBˆÙ][™ÜËØZ]
+š\ÚX›H[˜X›Y‹[Y[İ]LMJBˆİ\›Ù™X]\™HHÙ[XİÜÙ][™Ü×ØÛÛ›Û
+Ù][™ÜËMÍM‹]ÛˆŠBˆÙ][™ÜË˜Ø\\™WØ\×Ú[XYÙJ
+KœØ]™Jİ]]ÈŒ‹\Ù][™ÜËY^[œÚ[Û‹œ™ÈŠBˆÙ][™Ü×ØÛÛ›ÛÚYÈHÌMÍKMÍLMÍLKMÍL‹MÍM
+œ˜[™ÙJMÍM‹MÍŒÊWBˆ™X]\™WØÛÛ›ÛÈHÂˆÙ][™ÜË˜Ú[İÚ[™İÊÛÛ›ÛÚYXÛÛ›ÛÚYÛ\Ü×Û˜[YOH]ÛˆŠKÜ˜\\—ÛØš™Xİ
+
+Bˆ›ÜˆÛÛ›ÛÚY[ˆÙ][™Ü×ØÛÛ›ÛÚYÂˆBˆYˆ›İ[
+ÛÛ›Ûš\×İš\ÚX›J
+H›ÜˆÛÛ›Û[ˆ™X]\™WØÛÛ›ÛÊN‚ˆ˜Z\ÙH\ÜÙ\[Û‘\œ›ÜŠH[š[˜Ù[Y[Ù][™ÜÈYÙH\ÈZ\ÜÚ[™ÈH™[XZ[š[™ÈÛÛ˜\ˆÜˆ™X]\™HÚXÚØ›ŞŠBˆ›ÛÙ™X]\™HHÙ][™ÜË˜Ú[İÚ[™İÊÛÛ›ÛÚYLMÍŒKÛ\Ü×Û˜[YOH]ÛˆŠKÜ˜\\—ÛØš™Xİ
+
+BˆYˆ[
+›ÛÙ™X]\™K™Ù]ØÚXÚ×Üİ]J
+JHOH‚ˆ˜Z\ÙH\ÜÙ\[Û‘\œ›ÜŠ˜ÛÙH›Û[™È\È[˜X›YHY˜][ÈH™X]\™HÚXÚØ›Ş]\İİ\[˜ÚXÚÙYŠBˆYˆÙ][™ÜË˜Ú[İÚ[™İÊÛÛ›ÛÚYLMÍLËÛ\Ü×Û˜[YOH]ÛˆŠK™^\İÊ[Y[İ]L
+N‚ˆ˜Z\ÙH\ÜÙ\[Û‘\œ›ÜŠHØœÛÛ]HÔÕˆÛÛ˜\ˆš\ÚXš[]HÚXÚØ›Ş\Èİ[™\Ù[ŠBˆİ\›Ù[˜X›YØ™Y›Ü™HH[
+İ\›Ù™X]\™K™Ù]ØÚXÚ×Üİ]J
+JBˆİ\›Ù™X]\™K˜ÛXÚ×Ú[œ]
+
+BˆXY[™HH[YK[YJ
+H
+È‚ˆİ\›Ù[˜X›YØY\—ØÛXÚÈH[
+İ\›Ù™X]\™K™Ù]ØÚXÚ×Üİ]J
+JBˆÚ[Hİ\›Ù[˜X›YØY\—ØÛXÚÈOHİ\›Ù[˜X›YØ™Y›Ü™H[™[YK[YJ
+HXY[™N‚ˆ[YKœÛY\
+ŒJBˆİ\›Ù[˜X›YØY\—ØÛXÚÈH[
+İ\›Ù™X]\™K™Ù]ØÚXÚ×Üİ]J
+JBˆYˆİ\›Ù[˜X›YØY\—ØÛXÚÈOHİ\›Ù[˜X›YØ™Y›Ü™N‚ˆ˜Z\ÙH\ÜÙ\[Û‘\œ›ÜŠˆHİ\›™X]\™HÙ][™ÈÚXÚØ›ŞY›İÙÙÛHY\ˆH™X[[İ\ÙHÛXÚÎˆ‚ˆˆœİ]O^Øİ\›Ù[˜X›YØ™Y›Ü™_Kš\ÚX›O^Øİ\›Ù™X]\™Kš\×İš\ÚX›J
+_K‚ˆˆ™[˜X›Y^Øİ\›Ù™X]\™Kš\×Ù[˜X›Y
+
+_K™Xİ^Øİ\›Ù™X]\™Kœ™Xİ[™ÛJ
+_H‚ˆ
+BˆÙ][™ÜË˜Ú[İÚ[™İÊÛÛ›ÛÚYLJK˜ÛXÚÊ
+BˆÙ][™ÜËØZ]Û›İ
+š\ÚX›H‹[Y[İ]LL
+B‚ˆÚ[™İË›Y[WÜÙ[Xİ
+“Ü[Û‹OÛÛ[[ÛˆÙ][™ÜÈŠBˆÙ][™ÜÈH\Ú[™İÊ]OHÛÛ[[ÛˆÙ][™ÈŠBˆÙ][™ÜËØZ]
+š\ÚX›H[˜X›Y‹[Y[İ]LMJBˆİ\›Ù™X]\™HHÙ[XİÜÙ][™Ü×ØÛÛ›Û
+Ù][™ÜËMÍM‹]ÛˆŠBˆİ\›Ù[˜X›YÜØ]™YH[
+İ\›Ù™X]\™K™Ù]ØÚXÚ×Üİ]J
+JBˆYˆİ\›Ù[˜X›YÜØ]™YOHİ\›Ù[˜X›YØ™Y›Ü™N‚ˆ˜Z\ÙH\ÜÙ\[Û‘\œ›ÜŠHİ\›™X]\™HÙ][™ÈY›İ\œÚ\İY\ˆ™[Ü[š[™ÈÛÛ[[ÛˆÙ][™ÜÈŠBˆİ\›Ù[˜X›YØ™Y›Ü™WÜ™\İÜ™HH[
+İ\›Ù™X]\™K™Ù]ØÚXÚ×Üİ]J
+JBˆİ\›Ù™X]\™K˜ÛXÚ×Ú[œ]
+
+BˆXY[™HH[YK[YJ
+H
+È‚ˆİ\›Ù[˜X›YÜ™\İÜ™YH[
+İ\›Ù™X]\™K™Ù]ØÚXÚ×Üİ]J
+JBˆÚ[Hİ\›Ù[˜X›YÜ™\İÜ™YOHİ\›Ù[˜X›YØ™Y›Ü™H[™[YK[YJ
+HXY[™N‚ˆ[YKœÛY\
+ŒJBˆİ\›Ù[˜X›YÜ™\İÜ™YH[
+İ\›Ù™X]\™K™Ù]ØÚXÚ×Üİ]J
+JBˆYˆİ\›Ù[˜X›YÜ™\İÜ™YOHİ\›Ù[˜X›YØ™Y›Ü™N‚ˆ˜Z\ÙH\ÜÙ\[Û‘\œ›ÜŠˆ˜Ûİ[›İ™\İÜ™HHÜšYÚ[˜[İ\›™X]\™HÙ][™ÈY\ˆH™X[[İ\ÙHÛXÚÎˆ‚ˆˆš[š]X[^Øİ\›Ù[˜X›YØ™Y›Ü™_KØ]™YÛÛ—Ü™[Ü[^Øİ\›Ù[˜X›YÜØ]™YK‚ˆˆ˜™Y›Ü™WÜ™\İÜ™O^Øİ\›Ù[˜X›YØ™Y›Ü™WÜ™\İÜ™_KY\—Ü™\İÜ™O^Øİ\›Ù[˜X›YÜ™\İÜ™YK‚ˆˆš\ÚX›O^Øİ\›Ù™X]\™Kš\×İš\ÚX›J
+_K[˜X›Y^Øİ\›Ù™X]\™Kš\×Ù[˜X›Y
+
+_K‚ˆˆœ™Xİ^Øİ\›Ù™X]\™Kœ™Xİ[™ÛJ
+_H‚ˆ
+BˆÙ][™ÜË˜Ú[İÚ[™İÊÛÛ›ÛÚYLJK˜ÛXÚÊ
+BˆÙ][™ÜËØZ]Û›İ
+š\ÚX›H‹[Y[İ]LL
+Bˆ™XÛÜ™
+˜ÛÛ[[Û—ÜÙ][™Ü×Ù[š[˜Ù[Y[ÜYÙWİÙÙÛWÜØ]™WÜ™[Ü[—Ü™\İÜ™H‹ˆš\ÚX›WØÛÛ›ÛÚYÏ\Ù][™Ü×ØÛÛ›ÛÚYËˆİ\›Ù[˜X›YØ™Y›Ü™OX›ÛÛ
+İ\›Ù[˜X›YØ™Y›Ü™JKˆİ\›Ù[˜X›YØY\—Ü™[Ü[X›ÛÛ
+İ\›Ù[˜X›YÜØ]™Y
+JB‚ˆÈYX\İ\™HZ[ˆ\[™ÈY\ˆÛÛ˜\ˆ[™›Û[™ÈY˜][È]™H™Y[‚ˆÈØ\\™YÛÈ\ÈÚXÚÈØ[››İ›ØÚÈZ\ˆš\İX[]šY[˜ÙK‚ˆÈØ]™KÕ[™È›İYÚ˜]]™HÛÛ[X[™ÈÛÈ^HØ[››İ™[X\ÙHHİXÚÈİ›‚ˆÚ[™İËœÙ]Ù›Øİ\Ê
+BˆÚ[™İË\WÚÙ^\Ê‹š×ÜXÚÙ]Q˜[ÙJBˆÚ[ŒÌ™İZK”Ù[™Y\ÜØYÙJÛ™Ú[ŒÌ˜ÛÛ‹•ÓWĞÓÓSPS‘ÌLŒK
+HÈ—Ñ’STĞU‘WÔURQUˆXY[™HH[YK[YJ
+H
+ÈBˆÚ[HØ[\Kœ™XYØ]\Ê
+HOHˆˆ
+ÈÜšYÚ[˜[[™[YK[YJ
+HXY[™N‚ˆ[YKœÛY\
+ŒJBˆYˆØ[\Kœ™XYØ]\Ê
+HOHˆˆ
+ÈÜšYÚ[˜[‚ˆ˜Z\ÙH\ÜÙ\[Û‘\œ›ÜŠ›Ü™[˜\HY\ˆİ\\Ø\È›İ[œÙ\Y]H[š]X[Ø\™]ÈÚXÚÈİXÚÈ[ÙYšY\œÈŠBˆÚ[ŒÌ™İZK”Ù[™Y\ÜØYÙJÛ™Ú[ŒÌ˜ÛÛ‹•ÓWĞÓÓSPS‘ÌŒL
+HÈ—ÕS‘ÂˆÚ[ŒÌ™İZK”Ù[™Y\ÜØYÙJÛ™Ú[ŒÌ˜ÛÛ‹•ÓWĞÓÓSPS‘ÌLŒK
+BˆYˆØ[\Kœ™XYØ]\Ê
+HOHÜšYÚ[˜[‚ˆ˜Z\ÙH\ÜÙ\[Û‘\œ›ÜŠ˜Ûİ[›İ™\İÜ™Hİ\\\[™È›Ø™HÚ][™ÈŠBˆ™XÛÜ™
+œİ\\ÜZ[—ÚÙ^WİÚ]İ]Û[ÙYšY\—ÜÚÜİ]È‹[œÙ\YH‹™\İÜ™YUYJB‚ˆ[š]X[ÙY]Ü—İšY]ÜÎˆ\İÚ[HH×BˆYˆÛÛXİÚ[š]X[ÙY]Ü—İšY]ÊšY]×ÚÛ™ˆ[ØÛÛ^ˆØš™Xİ
+HOˆ›ÛÛ‚ˆYˆÚ[ŒÌ™İZK‘Ù]Û\ÜÓ˜[YJšY]×ÚÛ™
+Kœİ\İÚ]
+”ØZİ\˜UšY]ÈŠH[™Ú[ŒÌ™İZK’\ÕÚ[™İÕš\ÚX›JšY]×ÚÛ™
+N‚ˆ[š]X[ÙY]Ü—İšY]ÜË˜\[™
+šY]×ÚÛ™
+Bˆ™]\›ˆYB‚ˆÚ[ŒÌ™İZK‘[[PÚ[Ú[™İÜÊÚ[™İËš[™KÛÛXİÚ[š]X[ÙY]Ü—İšY]Ë›Û™JBˆYˆ›İ[š]X[ÙY]Ü—İšY]ÜÎ‚ˆ˜Z\ÙH\ÜÙ\[Û‘\œ›ÜŠš\ÚX›HØZİ\˜UšY]ÈY]ÜˆÛÛ›ÛØ\È›İ›İ[™™Y›Ü™Hš[\š[™ÈŠBˆ[š]X[ÙY]Ü—İšY]ÈHX^
+ˆ[š]X[ÙY]Ü—İšY]ÜËˆÙ^O[[X™HšY]×ÚÛ™ˆ
+Ú[ŒÌ™İZK‘Ù]Ú[™İÔ™Xİ
+šY]×ÚÛ™
+VÌ—HHÚ[ŒÌ™İZK‘Ù]Ú[™İÔ™Xİ
+šY]×ÚÛ™
+VÌJBˆ
+ˆ
+Ú[ŒÌ™İZK‘Ù]Ú[™İÔ™Xİ
+šY]×ÚÛ™
+VÌ×HHÚ[ŒÌ™İZK‘Ù]Ú[™İÔ™Xİ
+šY]×ÚÛ™
+VÌWJKˆ
+BˆY]Ü—ØÛÛ›ÛH\Ú[™İÊ[™OZ[š]X[ÙY]Ü—İšY]ÊB‚ˆÈX]™H[ˆ[œØ]™YY][ˆHÜšYÚ[˜[Øİ[Y[™Y›Ü™HÜ[š[™ÈHš[\‹‚ˆÈİ›
+Ñ[™[™İ›
+ĞH\™H[œ™[XX›H[ˆØZİ\˜IÜÈİ\İÛHY]ÜˆÛÛ›ÛˆÈ[™\ˆHÜİYÕRH[›™\‹ˆ\ÙHØZİ\˜IÜÈ˜]]™HÙ[Xİ[ÛÛ[X[™ˆÈ[ˆ™\šYHH™\XÙ[Y[šXHHœ™\ÚÛ\›Ø\™ÛÜK‚ˆ^XİYÙY]YÙØİ[Y[HÜšYÚ[˜[İ^
+È‘ÕRWÔÓSÒÑWÑ’ST—ÔĞU‘H‚ˆY]Ü—ØÛÛ›ÛœÙ]Ù›Øİ\Ê
+BˆÚ[ŒÌ™İZK”Ù[™Y\ÜØYÙJÚ[™İËš[™KÚ[ŒÌ˜ÛÛ‹•ÓWĞÓÓSPS‘ÌK
+HÈ—ÔÑSPÕSˆÚ[ŒÌ˜Û\›Ø\™“Ü[Û\›Ø\™
+
+BˆN‚ˆÚ[ŒÌ˜Û\›Ø\™‘[\PÛ\›Ø\™
+
+BˆÚ[ŒÌ˜Û\›Ø\™”Ù]Û\›Ø\™^
+^XİYÙY]YÙØİ[Y[Ú[ŒÌ˜ÛÛ‹Ñ—ÕS’PÓÑUV
+Bˆš[˜[N‚ˆÚ[ŒÌ˜Û\›Ø\™ÛÜÙPÛ\›Ø\™
+
+BˆÚ[ŒÌ™İZK”Ù[™Y\ÜØYÙJÚ[™İËš[™KÚ[ŒÌ˜ÛÛ‹•ÓWĞÓÓSPS‘ÌŒ
+HÈ—ÔTÕBˆÚ[ŒÌ™İZK”Ù[™Y\ÜØYÙJÚ[™İËš[™KÚ[ŒÌ˜ÛÛ‹•ÓWĞÓÓSPS‘ÌK
+HÈ—ÔÑSPÕSˆÚ[ŒÌ˜Û\›Ø\™“Ü[Û\›Ø\™
+
+BˆN‚ˆÚ[ŒÌ˜Û\›Ø\™‘[\PÛ\›Ø\™
+
+Bˆš[˜[N‚ˆÚ[ŒÌ˜Û\›Ø\™ÛÜÙPÛ\›Ø\™
+
+BˆÚ[ŒÌ™İZK”Ù[™Y\ÜØYÙJÚ[™İËš[™KÚ[ŒÌ˜ÛÛ‹•ÓWĞÓÓSPS‘ÌŒ‹
+HÈ—ĞÓÔBˆY]YÙØİ[Y[Hˆ‚ˆÛ\›Ø\™ÙXY[™HH[YK[YJ
+H
+È‚ˆÚ[H›İY]YÙØİ[Y[[™[YK[YJ
+HÛ\›Ø\™ÙXY[™N‚ˆ[YKœÛY\
+ŒJBˆY]YÙØİ[Y[HÛ\›Ø\™İ^
+
+BˆYˆY]YÙØİ[Y[OH^XİYÙY]YÙØİ[Y[‚ˆ˜Z\ÙH\ÜÙ\[Û‘\œ›ÜŠˆ˜Ûİ[›İ\İX›\ÚH[œØ]™Y[YØİ[Y[Y]™Y›Ü™Hš[\š[™Îˆ‚ˆˆ™^XİYİY™š^IÑÕRWÔÓSÒÑWÑ’ST—ÔĞU‘IË[™İ^Û[Š^XİYÙY]YÙØİ[Y[
+_K‚ˆˆ˜ÛÜYY[™İ^Û[ŠY]YÙØİ[Y[
+_KÛÜYYİY™š^^ÙY]YÙØİ[Y[ËN—H\ŸH‚ˆ
+Bˆš[\—ÜØ]™YHY]YÙØİ[Y[™[˜ÛÙJ˜\ØÚZHŠBˆYˆØ[\Kœ™XYØ]\Ê
+HOHÜšYÚ[˜[‚ˆ˜Z\ÙH\ÜÙ\[Û‘\œ›ÜŠHš[\ˆİ›
+ÔÈØÙ[˜\š[ÈØ\ÈØ]™Y™Y›Ü™HHš[\ˆØ\ÈÜ[™YŠB‚ˆÚ[™İË˜ÛXÚ×Ú[œ]
+ÛÛÜ™ÏJÌÎ
+JBˆ[YKœÛY\
+ŒŠBˆY[WÚ[XYÙHHÚ[™İË˜Ø\\™WØ\×Ú[XYÙJ
+BˆY[WÚ[XYÙKœØ]™Jİ]]ÈŒ‹Yš[K[Y[Kœ™ÈŠBˆY[WÙ[HH[XYÙTİ]”İ]
+ˆ[XYÙPÚÜË™Y™™\™[˜ÙJˆ][˜ÚÚ[XYÙK˜ÛÛ™\
+”‘ĞˆŠK˜Ü›Ü
+
+KLŒ
+JKˆY[WÚ[XYÙK˜ÛÛ™\
+”‘ĞˆŠK˜Ü›Ü
+
+KLŒ
+JKˆ
+Bˆ
+Kœİ[BˆYˆİ[JY[WÙ[JHL‚ˆ˜Z\ÙH\ÜÙ\[Û‘\œ›ÜŠ‘š[HY[HÛXÚÈY›İš\ÚX›HÜ[ˆHY[HŠBˆÚ[™İË\WÚÙ^\ÊÑTĞßHŠBˆš[\—ØÛÛ›ÛHÛÛ˜\—Ø]ÛŠÚ[™İËĞÑŠHÈ‘PSSQWÑ’ST—Ğ•UÓ‚ˆYˆš[\—ØÛÛ›Û\È›Û™N‚ˆ˜Z\ÙH\ÜÙ\[Û‘\œ›ÜŠœ™X[][YHš[\ˆÛÛ˜\ˆ]ÛˆØ\È›İ›İ[™HÛÛ[X[™QŠBˆš[\—İÛÛ˜\‹š[\—Ú[™^Hš[\—ØÛÛ›Ûˆš[\—Üİ]WØ™Y›Ü™HHÛÛ˜\—Üİ]Jš[\—İÛÛ˜\‹ĞÑŠBˆYˆ›İ
+š[\—Üİ]WØ™Y›Ü™H	ˆ
+N‚ˆ˜Z\ÙH\ÜÙ\[Û‘\œ›ÜŠˆˆœ™X[][YHš[\ˆÛÛ˜\ˆ]Ûˆ\È\ØX›Yˆ—ÑÑUÕUOLÙš[\—Üİ]WØ™Y›Ü™NŒH‚ˆ
+BˆÛXÚ×İÛÛ˜\—Ø]ÛŠš[\—İÛÛ˜\‹š[\—Ú[™^
+Bˆš[\—Üİ]WØY\ˆHÛÛ˜\—Üİ]Jš[\—İÛÛ˜\‹ĞÑŠBˆš[\—ÚÛ™HÚ[ŒÌ™İZK‘š[™Ú[™İÊˆÌÌÍÌ‹¸àåxà¨øàêøà¯øàïŠBˆYˆ›İš[\—ÚÛ™Üˆ›İÚ[ŒÌ™İZK’\ÕÚ[™İÕš\ÚX›Jš[\—ÚÛ™
+N‚ˆ˜Z\ÙH\ÜÙ\[Û‘\œ›ÜŠÛÛ˜\ˆY›İÜ[ˆH[Ù[\ÜÈ8àåxà¨øàêøà¯øàïX[ÙÈŠBˆÙX\˜ÚÚÛ™HÚ[ŒÌ™İZK‘š[™Ú[™İÊˆÌÌÍÌ‹¹©'9í(ˆŠBˆš[\—Ü™XİHÚ[ŒÌ™İZK‘Ù]Ú[™İÔ™Xİ
+š[\—ÚÛ™
+Bˆš[\—ÜÚ^™HH
+š[\—Ü™XİÌ—HHš[\—Ü™XİÌKš[\—Ü™XİÌ×HHš[\—Ü™XİÌWJBˆYˆš[\—ÜÚ^™VÌHˆŒŒÜˆš[\—ÜÚ^™VÌWHˆŒÌ‚ˆ˜Z\ÙH\ÜÙ\[Û‘\œ›ÜŠˆ™š[\ˆX[ÙÈ\Èİ[]XÚ\™Ù\ˆ[ˆHÙX\˜ÚX[ÙÎˆÙš[\—ÜÚ^™H\ŸHŠBˆYˆÙX\˜ÚÚÛ™[™Ú[ŒÌ™İZK’\ÕÚ[™İÕš\ÚX›JÙX\˜ÚÚÛ™
+N‚ˆÙX\˜ÚÜ™XİHÚ[ŒÌ™İZK‘Ù]Ú[™İÔ™Xİ
+ÙX\˜ÚÚÛ™
+BˆÙX\˜ÚÜÚ^™HH
+ÙX\˜ÚÜ™XİÌ—HHÙX\˜ÚÜ™XİÌKÙX\˜ÚÜ™XİÌ×HHÙX\˜ÚÜ™XİÌWJBˆYˆXœÊš[\—ÜÚ^™VÌHHÙX\˜ÚÜÚ^™VÌJHˆLˆÜˆXœÊš[\—ÜÚ^™VÌWHHÙX\˜ÚÜÚ^™VÌWJHˆL‚ˆ˜Z\ÙH\ÜÙ\[Û‘\œ›ÜŠˆ™š[\ˆX[ÙÈÙš[\—ÜÚ^™H\ŸHÙ\È›İX]ÚÙX\˜ÚX[ÙÈÜÙX\˜ÚÜÚ^™H\ŸHŠBˆš[\—ÙX[ÙÈH\Ú[™İÊ[™OYš[\—ÚÛ™
+Bˆ[—Ø]ÛˆHÚ[ŒÌ™İZK‘Ù]Ò][Jš[\—ÚÛ™ĞÑŒJBˆØ[˜Ù[Ø]ÛˆHÚ[ŒÌ™İZK‘Ù]Ò][Jš[\—ÚÛ™ĞÑŒ
+BˆYˆ›İ[—Ø]ÛˆÜˆ›İØ[˜Ù[Ø]Û‚ˆ˜Z\ÙH\ÜÙ\[Û‘\œ›ÜŠ™š[\ˆ[‹ØØ[˜Ù[ÛÛ›ÛÈÙ\™H›İÜ™X]Y[ˆHX[ÙÈŠBˆYˆÚ[ŒÌ™İZK‘Ù]Ú[™İÕ^
+[—Ø]ÛŠHOH¹©'9í(¹k§ú(cˆÜˆ›İÚ[ŒÌ™İZK’\ÕÚ[™İÕš\ÚX›J[—Ø]ÛŠN‚ˆ˜Z\ÙH\ÜÙ\[Û‘\œ›ÜŠ™š[\ˆY›İØZ]›Üˆ[ˆ^XÚ]ÙX\˜ÚÛXÚÈŠBˆYˆÚ[ŒÌ™İZK’\ÕÚ[™İÕš\ÚX›JØ[˜Ù[Ø]ÛŠN‚ˆ˜Z\ÙH\ÜÙ\[Û‘\œ›ÜŠ™š[\ˆØ[˜Ù[ÛÛ›Û\Èš\ÚX›HÚ[H›ÈØØ[ˆ\È[›š[™ÈŠBˆ[—Ü™XİHÚ[ŒÌ™İZK‘Ù]Ú[™İÔ™Xİ
+[—Ø]ÛŠBˆ[İ\ÙK˜ÛXÚÊ]ÛH›Y‹ÛÛÜ™ÏJ
+[—Ü™XİÌH
+È[—Ü™XİÌ—JHËÈ‹
+[—Ü™XİÌWH
+È[—Ü™XİÌ×JHËÈŠJBˆYˆÚ[ŒÌ™İZK’\ÕÚ[™İÕš\ÚX›JØ[˜Ù[Ø]ÛŠN‚ˆYˆÚ[ŒÌ™İZK‘Ù]Ú[™İÕ^
+Ø[˜Ù[Ø]ÛŠHOH¹aé¹ä!¸à¤¹.+y«hˆˆÜˆÚ[ŒÌ™İZK’\ÕÚ[™İÕš\ÚX›J[—Ø]ÛŠN‚ˆ˜Z\ÙH\ÜÙ\[Û‘\œ›ÜŠœ[›š[™ÈØØ[ˆY›İÚİÈÛ›HHØ[˜Ù[ÛÛ›ÛŠBˆ[YˆÚ[ŒÌ™İZK‘Ù]Ú[™İÕ^
+[—Ø]ÛŠHOH¹©'9í(¹k§ú(c‚ˆ˜Z\ÙH\ÜÙ\[Û‘\œ›ÜŠ™š[\ˆ[‹ØØ[˜Ù[İ]H\È[˜ÛÛœÚ\İ[ŠBˆš[\—ÙXY[™HH[YK[YJ
+H
+ÈÂˆÚ[H[YK[YJ
+Hš[\—ÙXY[™H[™Ú[ŒÌ™İZK’\ÕÚ[™İÕš\ÚX›JØ[˜Ù[Ø]ÛŠN‚ˆ[YKœÛY\
+ŒJBˆYˆÚ[ŒÌ™İZK’\ÕÚ[™İÕš\ÚX›JØ[˜Ù[Ø]ÛŠHÜˆ›İÚ[ŒÌ™İZK’\ÕÚ[™İÕš\ÚX›J[—Ø]ÛŠN‚ˆ˜Z\ÙH\ÜÙ\[Û‘\œ›ÜŠ™[\Hš[\ˆÙX\˜ÚY›İ™]\›ˆÈHYHÛX\ˆİ]HŠBˆYˆÛÛ˜\—Üİ]Jš[\—İÛÛ˜\‹ĞÑŠH	ˆN‚ˆ˜Z\ÙH\ÜÙ\[Û‘\œ›ÜŠ™[\Hš[\ˆÙX\˜ÚY›İ\›ˆÙ™ˆH8àåxà¨øàêøà¯øàïÛÛ˜\ˆ]ÛˆŠBˆÛÜWÙ[\™WÙØİ[Y[
+Ú[™İËš[™KÚ[™İÊBˆ^XİYÙ[\WÙš[\—ÙØİ[Y[Hš[\—ÜØ]™Y™XÛÙJ˜\ØÚZHŠBˆÛÜYYÙ[\WÙš[\—ÙØİ[Y[HØZ]ØÛ\›Ø\™İ^
+^XİYÙ[\WÙš[\—ÙØİ[Y[
+BˆYˆÛÜYYÙ[\WÙš[\—ÙØİ[Y[OH^XİYÙ[\WÙš[\—ÙØİ[Y[‚ˆ˜Z\ÙH\ÜÙ\[Û‘\œ›ÜŠˆ™[\Hš[\ˆÙX\˜ÚY›İ™\İÜ™HHÛÛ\]H[‹[Y[[ÜHÛİ\˜ÙHØİ[Y[ˆ‚ˆˆ™^XİY[™İ^Û[Š^XİYÙ[\WÙš[\—ÙØİ[Y[
+_K‚ˆˆ˜ÛÜYY[™İ^Û[ŠÛÜYYÙ[\WÙš[\—ÙØİ[Y[
+_K‚ˆˆ˜ÛÜYYİY™š^^ØÛÜYYÙ[\WÙš[\—ÙØİ[Y[ËN—H\ŸH‚ˆ
+BˆÚ[™İËœÙ]Ù›Øİ\Ê
+Bˆ™XÛÜ™
+™[\WÙš[\—ÜÙX\˜ÚÙ\]Z]˜[[İ×ØÛX\ˆ‹ˆš[\—Ø]Û—ØÚXÚÙYQ˜[ÙK[ÙØİ[Y[Ü™\İÜ™YUYKˆ[—Ø]Û—İš\ÚX›OUYKØ[˜Ù[Ø]Û—İš\ÚX›OQ˜[ÙJBˆš[\—Ú[XYÙHHš[\—ÙX[ÙË˜Ø\\™WØ\×Ú[XYÙJ
+Bˆš[\—Ú[XYÙKœØ]™Jİ]]ÈŒËYš[\‹YX[ÙËœ™ÈŠBˆš[\—Ü™XİHÚ[ŒÌ™İZK‘Ù]Ú[™İÔ™Xİ
+š[\—ÚÛ™
+Bˆš[\—ØÛY[HÚ[ŒÌ™İZK‘Ù]ÛY[™Xİ
+š[\—ÚÛ™
+BˆX[Ù×ÛÜšYÚ[ˆHÚ[ŒÌ™İZKÛY[ÔØÜ™Y[Šš[\—ÚÛ™
+
+JBˆ[XYÙWÛÜšYÚ[ˆH
+X[Ù×ÛÜšYÚ[–ÌHHš[\—Ü™XİÌKX[Ù×ÛÜšYÚ[–ÌWHHš[\—Ü™XİÌWJBˆ[™[Ø˜XÚÙÜ›İ[™ÜÚ[H
+[XYÙWÛÜšYÚ[–ÌH
+Èš[\—ØÛY[Ì—HËÈ‹ˆ[XYÙWÛÜšYÚ[–ÌWH
+Èš[\—ØÛY[Ì×HH
+Bˆ[™[Ø˜XÚÙÜ›İ[™Hš[\—Ú[XYÙK™Ù]^[
+[™[Ø˜XÚÙÜ›İ[™ÜÚ[
+VÎŒ×Bˆ™XÛÜ™
+™š[\—ÙX[Ù×Ø˜XÚÙÜ›İ[™‹™Ø\[™[Ø˜XÚÙÜ›İ[™
+Bˆ^[İ]Ü›İÜÈHÂˆš[˜ÛYHˆÌĞÑLĞÑL—Kˆ™^ÛYHˆÌĞÑLKĞÑL×Kˆ›ÙÚX×ØÛÛ^ˆÌĞÑNKĞÑMĞÑQKĞÑM×Kˆ›Ü[ÛœÈˆÌĞÑMKĞÑM—Kˆ˜]]ÜØÜ›ÛˆÌĞÑQ—Kˆœİ]\ÈˆÌĞÑNKˆ˜Xİ[ÛœÈˆÌĞÑŒKĞÑPËĞÑŒ‹ĞÑQKˆBˆ^[İ]Ù]šY[˜ÙHHßBˆ›Üˆ›İ×Û˜[YKÛÛ›ÛÚYÈ[ˆ^[İ]Ü›İÜËš][\Ê
+N‚ˆ™XİÈH×Bˆ›ÜˆÛÛ›ÛÚY[ˆÛÛ›ÛÚYÎ‚ˆÛÛ›ÛHÚ[ŒÌ™İZK‘Ù]Ò][Jš[\—ÚÛ™ÛÛ›ÛÚY
+BˆYˆ›İÛÛ›ÛÜˆ›İÚ[ŒÌ™İZK’\ÕÚ[™İÕš\ÚX›JÛÛ›Û
+N‚ˆ˜Z\ÙH\ÜÙ\[Û‘\œ›ÜŠˆ™š[\ˆX[ÙÈÛÛ›ÛØÛÛ›ÛÚYˆŞH\ÈZ\ÜÚ[™ÈÜˆY[ˆŠBˆYÜšYÚ›İÛHHÚ[ŒÌ™İZK‘Ù]Ú[™İÔ™Xİ
+ÛÛ›Û
+BˆYÜHÚ[ŒÌ™İZK”ØÜ™Y[•ĞÛY[
+š[\—ÚÛ™
+YÜ
+JBˆšYÚ›İÛHHÚ[ŒÌ™İZK”ØÜ™Y[•ĞÛY[
+š[\—ÚÛ™
+šYÚ›İÛJJBˆ™XİH
+YÜšYÚ›İÛJBˆYˆYÜˆÜÜˆšYÚˆš[\—ØÛY[Ì—HÜˆ›İÛHˆš[\—ØÛY[Ì×HÜˆšYÚHYÜˆ›İÛHHÜ‚ˆ˜Z\ÙH\ÜÙ\[Û‘\œ›ÜŠˆ™š[\ˆX[ÙÈÛÛ›Û\È[˜[YÙ[ÛY]NˆØÛÛ›ÛÚYˆŞHÜ™XİNÈÛY[^Ùš[\—ØÛY[NÈÚ[™İÏ^Ùš[\—Ü™XİHŠBˆ™XİË˜\[™
+™Xİ
+Bˆ^[İ]Ù]šY[˜ÙVÜ›İ×Û˜[YWHHÛ\İ
+™Xİ
+H›Üˆ™Xİ[ˆ™Xİ×Bˆ™XÛÜ™
+œ™X[[YWÙš[\—ÙX[Ù×Û^[İ]‹ÛY[[\İ
+š[\—ØÛY[
+K˜XÚÙÜ›İ[™Ü™Ø[\İ
+[™[Ø˜XÚÙÜ›İ[™
+K›İÜÏ[^[İ]Ù]šY[˜ÙJBˆXİ[Û—Ü™XİÈH^[İ]Ù]šY[˜ÙVÈ˜Xİ[ÛœÈ—Bˆ›Üˆ›İ×Û˜[YH[ˆ
+š[˜ÛYH‹™^ÛYH‹›ÙÚX×ØÛÛ^‹›Ü[ÛœÈŠN‚ˆ™XİÈH^[İ]Ù]šY[˜ÙVÜ›İ×Û˜[YWBˆYˆ›İ[
+™XİÖÚ[™^VÌ—HH™XİÖÚ[™^
+ÈWVÌH›Üˆ[™^[ˆ˜[™ÙJ[Š™XİÊHHJJN‚ˆ˜Z\ÙH\ÜÙ\[Û‘\œ›ÜŠˆ™š[\ˆÜ›İ×Û˜[Y_HÛÛ›ÛÈİ™\›\ˆÜ™XİÈ\ŸHŠBˆYˆ›İ[
+™XİÌHOHXİ[Û—Ü™XİÖÌVÌH›Üˆ™Xİ[ˆXİ[Û—Ü™XİÊN‚ˆ˜Z\ÙH\ÜÙ\[Û‘\œ›ÜŠ™š[\ˆXİ[ÛœÈ]\İÚ\™HÛ™HšYÚX[YÛ™YÛÛ[[ˆŠBˆYˆ›İ[
+Xİ[Û—Ü™XİÖÚ[™^VÌWHXİ[Û—Ü™XİÖÚ[™^
+ÈWVÌWH›Üˆ[™^[ˆ˜[™ÙJ[ŠXİ[Û—Ü™XİÊHHJJN‚ˆ˜Z\ÙH\ÜÙ\[Û‘\œ›ÜŠ™š[\ˆXİ[ÛœÈ]\İ™HÜ™\™YÙX\˜ÚÛX\‹X\šËÛÜÙHœ›ÛHÜÈ›İÛHŠBˆYˆÚ[ŒÌ™İZK‘Ù]Ú[™İÓÛ™Êš[\—ÚÛ™Ú[ŒÌ˜ÛÛ‹‘ÕÓÑVÕSJH	ˆ‚ˆ˜Z\ÙH\ÜÙ\[Û‘\œ›ÜŠ™š[\ˆX[ÙÈİ[\Ù\ÈHÛX[ÛÛ]Ú[™İÈØ\[ÛˆŠBˆ™XÛÜ™
+œ™X[[YWÙš[\—ÙX[Ù×ÛX]Ú\×ÜÙX\˜ÚÜÚ^™H‹š[\—ÜÚ^™O[\İ
+š[\—ÜÚ^™JKˆÙX\˜ÚÜÚ^™O[\İ
+ÙX\˜ÚÜÚ^™JHYˆÙX\˜ÚÚÛ™[™Ú[ŒÌ™İZK’\ÕÚ[™İÕš\ÚX›JÙX\˜ÚÚÛ™
+H[ÙH›Û™JBˆ™XÛÜ™
+™š[\—Ù^ÜØ]Ûœ×Ü™[[İ™Y‹™[XZ[š[™×ØÛÛ›ÛÏV×JBˆ™XÛÜ™
+™^XÚ]Ùš[\—ÜÙX\˜ÚØ]Ûˆ‹YWİ^H¹©'9í(¹k§ú(c‹Xİ]™Wİ^H¹aé¹ä!¸à¤¹.+y«hˆ‹ˆY\—Ù[\Wİ^]Ú[ŒÌ™İZK‘Ù]Ú[™İÕ^
+[—Ø]ÛŠKØØ[—Û›İÜİ\YUYKˆØ[˜Ù[ÚY[[›İ›ÛÛ
+Ú[ŒÌ™İZK’\ÕÚ[™İÕš\ÚX›JØ[˜Ù[Ø]ÛŠJJBˆš[\—ÙY]ÚÛ™HÚ[ŒÌ™İZK‘Ù]Ò][Jš[\—ÚÛ™ĞÑLŠBˆ^ÛYWÙY]ÚÛ™HÚ[ŒÌ™İZK‘Ù]Ò][Jš[\—ÚÛ™ĞÑLÊBˆÛİ\˜ÙWÜİ]\ÈHİ]\×Ø˜\—İ^
+Ú[™İËš[™JBˆYˆÛÛ˜\—Üİ]Jš[\—İÛÛ˜\‹ĞÑŠH	ˆN‚ˆ˜Z\ÙH\ÜÙ\[Û‘\œ›ÜŠ™[\KZÙ^]ÛÜ™ÛX\ˆ™Z]š[ÜˆY›İX]™HHš[\ˆ]ÛˆÙ™ˆŠBˆYˆ›İš[\—ÙY]ÚÛ™Üˆ›İÚ[ŒÌ™İZK’\ÕÚ[™İÕš\ÚX›Jš[\—ÙY]ÚÛ™
+N‚ˆ˜Z\ÙH\ÜÙ\[Û‘\œ›ÜŠ™š[\ˆX[ÙÈY›İ^ÜÙHH[˜ÛYK\]Y\HY]ŠBˆ[˜ÛYWÜİ[HHÚ[ŒÌ™İZK‘Ù]Ú[™İÓÛ™Êš[\—ÙY]ÚÛ™Ú[ŒÌ˜ÛÛ‹‘ÕÓÔÕSJBˆ^ÛYWÜİ[HHÚ[ŒÌ™İZK‘Ù]Ú[™İÓÛ™Ê^ÛYWÙY]ÚÛ™Ú[ŒÌ˜ÛÛ‹‘ÕÓÔÕSJBˆ^XİYÚ[˜ÛYWØİYHHº)!ù¥l:*§¹céxàkÈ9c.¹b!øà¢¸àiùaiyb¦È‚ˆ^XİYÙ^ÛYWØİYHHºfi9i%º*§¹céxà ¸à#8à#xàiùc.¹b!øàhøài¹aiyb¦È‚ˆYˆ[˜ÛYWÜİ[H	ˆÜˆ^ÛYWÜİ[H	ˆ‚ˆ˜Z\ÙH\ÜÙ\[Û‘\œ›ÜŠ™š[\ˆÙ^]ÛÜ™[œ]È]\İ™HÚ[™ÛK[[™HÛÛ›ÛÈ›ÜˆİYH˜[›™\œÈŠBˆš[\—Ü]Y\WÙY]Hš[\—ÙX[ÙË˜Ú[İÚ[™İÊ[™OYš[\—ÙY]ÚÛ™
+BˆİYWÙ[\Wİ^Hš[\—Ü]Y\WÙY]Ú[™İ×İ^
+
+BˆYˆİYWÙ[\Wİ^‚ˆ˜Z\ÙH\ÜÙ\[Û‘\œ›ÜŠˆ™[\H[˜ÛYHY][™^XİYHÛÛZ[œÈ^ˆØİYWÙ[\Wİ^\ŸHŠBˆİYWÙ[\WÚ[XYÙHHš[\—ÙX[ÙË˜Ø\\™WØ\×Ú[XYÙJ
+BˆİYWÙ[\WÚ[XYÙKœØ]™Jİ]]ÈŒYš[\‹ZÙ^]ÛÜ™XİYKœ™ÈŠBˆÚ[™İ×Ü™XİHÚ[ŒÌ™İZK‘Ù]Ú[™İÔ™Xİ
+š[\—ÚÛ™
+BˆY]Ü™XİHÚ[ŒÌ™İZK‘Ù]Ú[™İÔ™Xİ
+š[\—ÙY]ÚÛ™
+BˆİYWØÜ›ÜØ›ŞH
+Y]Ü™XİÌHHÚ[™İ×Ü™XİÌH
+ÈY]Ü™XİÌWHHÚ[™İ×Ü™XİÌWH
+ÈˆY]Ü™XİÌ—HHÚ[™İ×Ü™XİÌHHY]Ü™XİÌ×HHÚ[™İ×Ü™XİÌWHH
+BˆİYWÙ[\WØÜ›ÜHİYWÙ[\WÚ[XYÙK˜ÛÛ™\
+”‘ĞˆŠK˜Ü›Ü
+İYWØÜ›ÜØ›Ş
+Bˆš[\—Ü]Y\WÙY]˜ÛXÚ×Ú[œ]
+
+Bˆš[\—Ü]Y\WÙY]\WÚÙ^\Ê‘ÕRWÔÓSÒÑWÔÑSPÕP“WÕÒÑS‹[™H‹Ú]ÜÜXÙ\ÏUYJBˆİYWİ\Yİ^Hš[\—Ü]Y\WÙY]Ú[™İ×İ^
+
+BˆYˆİYWİ\Yİ^OH‘ÕRWÔÓSÒÑWÔÑSPÕP“WÕÒÑS‹[™H‚ˆ˜Z\ÙH\ÜÙ\[Û‘\œ›ÜŠˆ˜ÛÛ[XK\Ù\\˜]YÙ^]ÛÜ™ÈÙ\™H›İ[\™Y\È^XİYˆØİYWİ\Yİ^\ŸHŠBˆš[\—Ü]Y\WÙY]\WÚÙ^\Ê—˜HŠBˆš[\—Ü]Y\WÙY]\WÚÙ^\Ê—˜ÈŠBˆÛÜYYÙš[\—Ü]Y\HHØZ]ØÛ\›Ø\™İ^
+‘ÕRWÔÓSÒÑWÔÑSPÕP“WÕÒÑS‹[™HŠBˆš[\—Ü]Y\WÙY]\WÚÙ^\Ê—˜HŠBˆš[\—Ü]Y\WÙY]\WÚÙ^\Ê—ˆŠBˆYˆš[\—Ü]Y\WÙY]Ú[™İ×İ^
+
+HOH‘ÕRWÔÓSÒÑWÔÑSPÕP“WÕÒÑS‹[™H‚ˆ˜Z\ÙH\ÜÙ\[Û‘\œ›ÜŠ˜ÛÜKÜ\İHY›İÛÜšÈ[ˆHš[\ˆ]Y\H™Y›Ü™HÙX\˜Ú[™ÈŠBˆİYWİ\YØÜ›ÜHš[\—ÙX[ÙË˜Ø\\™WØ\×Ú[XYÙJ
+K˜ÛÛ™\
+”‘ĞˆŠK˜Ü›Ü
+İYWØÜ›ÜØ›Ş
+BˆİYWİš\İX[Ù[HHİ[J[XYÙTİ]”İ]
+[XYÙPÚÜË™Y™™\™[˜ÙJİYWÙ[\WØÜ›ÜİYWİ\YØÜ›Ü
+JKœİ[JBˆYˆİYWİš\İX[Ù[HL‚ˆ˜Z\ÙH\ÜÙ\[Û‘\œ›ÜŠ\[™È[ÈHš[\ˆY]Y›İš\ÚX›H™\XÙHH[\HİYH˜[›™\ˆŠBˆ™XÛÜ™
+™š[\—Ü]Y\WØÛÜWÜ\İWØ™Y›Ü™WÜÙX\˜Ú‹ÛÜYYXÛÜYYÙš[\—Ü]Y\KˆİYWÚ[Y^XİYÚ[˜ÛYWØİYKˆ^ÛYWÚ[Y^XİYÙ^ÛYWØİYKY]Ú\×ÜÚ[™ÛWÛ[™OUYK\YÚÙ^]ÛÜ™ÏXİYWİ\Yİ^ˆ[\Wİ×İ\YÜ^[Ù[OXİYWİš\İX[Ù[JBˆYˆŒˆˆˆ›İ[ˆÛİ\˜ÙWÜİ]\Î‚ˆ˜Z\ÙH\ÜÙ\[Û‘\œ›ÜŠˆHÜšYÚ[˜[‹[[™HY]ÜˆØ\È›İš\ÚX›HY\ˆÜ[š[™ÈHš[\ˆÛÛ˜\ˆ‚ˆˆœİ]\Ï^ÜÛİ\˜ÙWÜİ]\È\ŸKØÜ™Y[œÚİ^Ùš[\—Ú[XYÙKœÚ^™_H‚ˆ
+BˆÛİ\˜ÙWİšY]×Ø™Y›Ü™WÙš[\ˆHÚ[™İË˜Ø\\™WØ\×Ú[XYÙJ
+Bˆš[\—Ü]Y\WÙY]˜ÛXÚ×Ú[œ]
+
+BˆÈ›İÛÛ[XK\Ù\\˜]Y\›\ÈØØİ\ˆ[ˆHØ[YHÛİ\˜ÙH[™NÈÚ]BˆÈY˜][S‘[ÙHH^XİY™\İ[\È^XİH]Û™H[™K‚ˆYˆÚ[ŒÌ™İZK‘Ù]Ú[™İÕ^
+[—Ø]ÛŠHOH¹©'9í(¹k§ú(cˆÜˆÚ[ŒÌ™İZK’\ÕÚ[™İÕš\ÚX›JØ[˜Ù[Ø]ÛŠN‚ˆ˜Z\ÙH\ÜÙ\[Û‘\œ›ÜŠ™Y][™Èš[\ˆÛÛ™][ÛœÈİ\YHØØ[ˆÚ]İ][ˆ^XÚ]ÛXÚÈŠBˆ[—Ü™XİHÚ[ŒÌ™İZK‘Ù]Ú[™İÔ™Xİ
+[—Ø]ÛŠBˆ[İ\ÙK˜ÛXÚÊ]ÛH›Y‹ÛÛÜ™ÏJ
+[—Ü™XİÌH
+È[—Ü™XİÌ—JHËÈ‹
+[—Ü™XİÌWH
+È[—Ü™XİÌ×JHËÈŠJBˆYˆÚ[ŒÌ™İZK’\ÕÚ[™İÕš\ÚX›JØ[˜Ù[Ø]ÛŠN‚ˆYˆÚ[ŒÌ™İZK‘Ù]Ú[™İÕ^
+Ø[˜Ù[Ø]ÛŠHOH¹aé¹ä!¸à¤¹.+y«hˆˆÜˆÚ[ŒÌ™İZK’\ÕÚ[™İÕš\ÚX›J[—Ø]ÛŠN‚ˆ˜Z\ÙH\ÜÙ\[Û‘\œ›ÜŠœ[›š[™ÈØØ[ˆY›İÚİÈÛ›HHØ[˜Ù[ÛÛ›ÛŠBˆ[YˆÚ[ŒÌ™İZK‘Ù]Ú[™İÕ^
+[—Ø]ÛŠHOH¹©'9í(¹k§ú(c‚ˆ˜Z\ÙH\ÜÙ\[Û‘\œ›ÜŠ›X[X[ÙX\˜ÚÛÛ›Ûİ]H\È[˜ÛÛœÚ\İ[ŠBˆXY[™HH[YK[YJ
+H
+ÈLˆİ]×İ^Îˆ\İÜİ—HH×BˆÚ[H[YK[YJ
+HXY[™N‚ˆİ]×İ^ÈHš\ÚX›WØÚ[İ^Êš[\—ÙX[ÙË”İ]XÈŠBˆYˆ
+[J¹. :!íH:(cˆ[ˆ^[™º(j9é.ˆH:(cˆ[ˆ^›Üˆ^[ˆİ]×İ^ÊBˆ[™Ú[ŒÌ™İZK‘Ù]Ú[™İÕ^
+[—Ø]ÛŠHOH¹©'9í(¹k§ú(c‚ˆ[™›İÚ[ŒÌ™İZK’\ÕÚ[™İÕš\ÚX›JØ[˜Ù[Ø]ÛŠBˆ[™
+ÛÛ˜\—Üİ]Jš[\—İÛÛ˜\‹ĞÑŠH	ˆJJN‚ˆœ™XZÂˆ[YKœÛY\
+ŒŠBˆ[ÙN‚ˆ˜Z\ÙH\ÜÙ\[Û‘\œ›ÜŠˆ›X[X[š[\ˆ^Xİ][ÛˆY›İš[š\ÚÚ]Û™HX]ÚˆÜİ]×İ^È\ŸHŠBˆÛİ\˜ÙWİšY]×ØY\—Ùš[\ˆHÚ[™İË˜Ø\\™WØ\×Ú[XYÙJ
+BˆY]Ü—İÜHZ[ŠÛİ\˜ÙWİšY]×Ø™Y›Ü™WÙš[\‹šZYÚHKŒL
+BˆY]Ü—Ù[HHİ[J[XYÙTİ]”İ]
+[XYÙPÚÜË™Y™™\™[˜ÙJˆÛİ\˜ÙWİšY]×Ø™Y›Ü™WÙš[\‹˜ÛÛ™\
+”‘ĞˆŠK˜Ü›Ü
+
+Y]Ü—İÜÛİ\˜ÙWİšY]×Ø™Y›Ü™WÙš[\‹ÚYÛİ\˜ÙWİšY]×Ø™Y›Ü™WÙš[\‹šZYÚ
+JKˆÛİ\˜ÙWİšY]×ØY\—Ùš[\‹˜ÛÛ™\
+”‘ĞˆŠK˜Ü›Ü
+
+Y]Ü—İÜÛİ\˜ÙWİšY]×ØY\—Ùš[\‹ÚYÛİ\˜ÙWİšY]×ØY\—Ùš[\‹šZYÚ
+JKˆ
+JKœİ[JBˆYˆY]Ü—Ù[HL‚ˆ˜Z\ÙH\ÜÙ\[Û‘\œ›ÜŠ™š[\ˆ]Y\HY›İš\ÚX›HYHH›Û›X]Ú[™ÈÛİ\˜ÙH[™\ÈŠB‚ˆÙÚX×ÚÛ™HÚ[ŒÌ™İZK‘Ù]Ò][Jš[\—ÚÛ™ĞÑM
+B‚ˆYˆ™\[—Ùš[\—Ø[™İØZ]
+^XİYØÛİ[ˆ[
+HOˆ\İÜİ—N‚ˆš[\—ÙX[ÙËœÙ]Ù›Øİ\Ê
+Bˆ\Ú[™İÊ[™O\[—Ø]ÛŠK˜ÛXÚ×Ú[œ]
+
+BˆXY[™HH[YK[YJ
+H
+ÈLˆ^Îˆ\İÜİ—HH×BˆÚ[H[YK[YJ
+HXY[™N‚ˆ^ÈHš\ÚX›WØÚ[İ^Êš[\—ÙX[ÙË”İ]XÈŠBˆYˆ
+[Jˆ¹. :!íÙ^XİYØÛİ[H:(cˆ[ˆ^[™ˆº(j9é.ˆÙ^XİYØÛİ[H:(cˆ[ˆ^›Üˆ^[ˆ^ÊBˆ[™Ú[ŒÌ™İZK‘Ù]Ú[™İÕ^
+[—Ø]ÛŠHOH¹©'9í(¹k§ú(c‚ˆ[™›İÚ[ŒÌ™İZK’\ÕÚ[™İÕš\ÚX›JØ[˜Ù[Ø]ÛŠJN‚ˆ™]\›ˆ^Âˆ[YKœÛY\
+ŒJBˆ˜Z\ÙH\ÜÙ\[Û‘\œ›ÜŠˆˆ™š[\ˆÙX\˜ÚY›İš[š\ÚÚ]Ù^XİYØÛİ[HX]Ú\Îˆİ^È\ŸNÈ‚ˆˆš[˜ÛYO^Ø\Ú[™İÊ[™OYš[\—ÙY]ÚÛ™
+KÚ[™İ×İ^
+
+H\ŸNÈ‚ˆˆ™^ÛYO^Ø\Ú[™İÊ[™OY^ÛYWÙY]ÚÛ™
+KÚ[™İ×İ^
+
+H\ŸNÈ‚ˆˆ›ÙÚXÏ^İÚ[ŒÌ™İZK”Ù[™Y\ÜØYÙJÙÚX×ÚÛ™Ú[ŒÌ˜ÛÛ‹Ğ—ÑÑUÕT”ÑS
+_NÈ‚ˆˆœ[—İš\ÚX›O^İÚ[ŒÌ™İZK’\ÕÚ[™İÕš\ÚX›J[—Ø]ÛŠ_NÈ‚ˆˆœ[—Ù[˜X›Y^İÚ[ŒÌ™İZK’\ÕÚ[™İÑ[˜X›Y
+[—Ø]ÛŠ_NÈ‚ˆˆ˜Ø[˜Ù[İš\ÚX›O^İÚ[ŒÌ™İZK’\ÕÚ[™İÕš\ÚX›JØ[˜Ù[Ø]ÛŠ_H‚ˆ
+B‚ˆYˆÙ]Ùš[\—İ^
+ÛÛ›Ûˆ[ÛÛ›ÛÚYˆ[^ˆİŠHOˆ›Û™N‚ˆÈ^\˜Ú\ÙHHØ[YH›Øİ\ÙYY]]H\Ù\ˆ\Ù\ÈY\ˆHÙX\˜Ú‚ˆY]H\Ú[™İÊ[™OXÛÛ›Û
+BˆY]˜ÛXÚ×Ú[œ]
+
+BˆÚ[ŒÌ™İZK”Ù[™Y\ÜØYÙJÛÛ›ÛÚ[ŒÌ˜ÛÛ‹‘SWÔÑUÑSLJBˆYˆ^‚ˆY]\WÚÙ^\Ê^Ú]ÜÜXÙ\ÏUYJBˆ[ÙN‚ˆY]\WÚÙ^\ÊĞPÒÔÔPÑ_HŠBˆXİX[HY]Ú[™İ×İ^
+
+BˆYˆXİX[OH^‚ˆ˜Z\ÙH\ÜÙ\[Û‘\œ›ÜŠˆˆ™š[\ˆÛÛ›ÛØÛÛ›ÛÚYˆŞHY›İXØÙ\^İ^\ŸNÈ‚ˆˆ˜XİX[^ØXİX[\ŸH
+[™İ^Û[ŠXİX[
+_JK‚ˆˆ™[˜X›Y^Ø›ÛÛ
+Ú[ŒÌ™İZK’\ÕÚ[™İÑ[˜X›Y
+ÛÛ›Û
+J_K‚ˆˆœİ[OLİÚ[ŒÌ™İZK‘Ù]Ú[™İÓÛ™ÊÛÛ›ÛÚ[ŒÌ˜ÛÛ‹‘ÕÓÔÕSJNŒH‚ˆ
+BˆXY[™HH[YK[YJ
+H
+È‚ˆÚ[H[YK[YJ
+HXY[™N‚ˆİ]ÈHš\ÚX›WØÚ[İ^Êš[\—ÙX[ÙË”İ]XÈŠBˆYˆ[J¹§hy.í¸à¤º*+yk¦¸àeøàiˆˆ[ˆ][H›Üˆ][H[ˆİ]ÊN‚ˆ™]\›‚ˆ[YKœÛY\
+ŒJBˆ˜Z\ÙH\ÜÙ\[Û‘\œ›ÜŠˆˆ™š[\ˆY]Ú[™ÙHY›İ[˜[Y]HH™]š[İ\È™\İ[›ÜˆØÛÛ›ÛÚYˆŞNˆ‚ˆˆÜİ]È\ŸH‚ˆ
+B‚ˆÈ™\šYHÔˆX]Ú[™Ë^ÛYK]\›H™XÙY[˜ÙK[ˆ™\İÜ™HHS‘ˆÈ]Y\H\ÙYHHY][™È[™Û\›Ø\™ÚXÚÜÈ™[İË‚ˆÙ]Ùš[\—İ^
+š[\—ÙY]ÚÛ™ĞÑL‹‘ÕRWÔÓSÒÑWÔÑSPÕP“WÕÒÑS‹ÕRWÔÓSÒÑWĞTÑSS‘HŠBˆÚ[ŒÌ™İZK”Ù[™Y\ÜØYÙJÙÚX×ÚÛ™Ú[ŒÌ˜ÛÛ‹Ğ—ÔÑUÕT”ÑSK
+BˆÚ[ŒÌ™İZK”Ù[™Y\ÜØYÙJš[\—ÚÛ™Ú[ŒÌ˜ÛÛ‹•ÓWĞÓÓSPS‘ˆ
+Ú[ŒÌ˜ÛÛ‹Ğ“—ÔÑSÒS‘ÑHMŠHĞÑMÙÚX×ÚÛ™
+BˆÜ—Üİ]ÈH™\[—Ùš[\—Ø[™İØZ]
+
+BˆÙ]Ùš[\—İ^
+^ÛYWÙY]ÚÛ™ĞÑLË‘ÕRWÔÓSÒÑWĞTÑSS‘HŠBˆ^ÛYYÜİ]ÈH™\[—Ùš[\—Ø[™İØZ]
+JBˆÙ]Ùš[\—İ^
+^ÛYWÙY]ÚÛ™ĞÑLËˆŠBˆÙ]Ùš[\—İ^
+š[\—ÙY]ÚÛ™ĞÑL‹‘ÕRWÔÓSÒÑWÔÑSPÕP“WÕÒÑS‹[™HŠBˆÚ[ŒÌ™İZK”Ù[™Y\ÜØYÙJÙÚX×ÚÛ™Ú[ŒÌ˜ÛÛ‹Ğ—ÔÑUÕT”ÑS
+BˆÚ[ŒÌ™İZK”Ù[™Y\ÜØYÙJš[\—ÚÛ™Ú[ŒÌ˜ÛÛ‹•ÓWĞÓÓSPS‘ˆ
+Ú[ŒÌ˜ÛÛ‹Ğ“—ÔÑSÒS‘ÑHMŠHĞÑMÙÚX×ÚÛ™
+Bˆ[™Üİ]ÈH™\[—Ùš[\—Ø[™İØZ]
+JBˆ™XÛÜ™
+™š[\—Ø[™ÛÜ—Ù^Û\Ú[Û—ÛÙÚXÈ‹Ü—Üİ]Ï[Ü—Üİ]Ëˆ^ÛYWÜİ]ÏY^ÛYYÜİ]Ë[™Üİ]ÏX[™Üİ]ÊBˆX\š×Ø]ÛˆHÚ[ŒÌ™İZK‘Ù]Ò][Jš[\—ÚÛ™ĞÑŒŠBˆš[\—ÙX[ÙË˜Ú[İÚ[™İÊ[™O[X\š×Ø]ÛŠK˜ÛXÚ×Ú[œ]
+
+BˆXY[™HH[YK[YJ
+H
+ÈÂˆÚ[H[YK[YJ
+HXY[™N‚ˆX\š×Üİ]\ÈHİ]\×Ø˜\—İ^
+Ú[™İËš[™JBˆYˆº*l¹odú(cH:(c8àk¸àç¸àï8à«øà¤º*+yk¦¸àeøào¸àeøàgÈˆ[ˆX\š×Üİ]\Î‚ˆœ™XZÂˆ[YKœÛY\
+ŒJBˆ[ÙN‚ˆ˜Z\ÙH\ÜÙ\[Û‘\œ›ÜŠˆº*l¹odú(c8àç¸àï8à«ÈY›İX\šÈHš[\™YÛİ\˜ÙH[™NˆÛX\š×Üİ]\È\ŸHŠBˆš[\—ÙX[ÙË˜Ú[İÚ[™İÊ[™O[X\š×Ø]ÛŠK˜ÛXÚ×Ú[œ]
+
+BˆXY[™HH[YK[YJ
+H
+ÈÂˆÚ[H[YK[YJ
+HXY[™N‚ˆ[›X\š×Üİ]\ÈHİ]\×Ø˜\—İ^
+Ú[™İËš[™JBˆYˆº*l¹odú(cH:(c8àk¸àç¸àï8à«øà¤º)èúfi8àeøào¸àeøàgÈˆ[ˆ[›X\š×Üİ]\Î‚ˆœ™XZÂˆ[YKœÛY\
+ŒJBˆ[ÙN‚ˆ˜Z\ÙH\ÜÙ\[Û‘\œ›ÜŠˆº*l¹odú(c8àç¸àï8à«ÈÛİ[›İ™HØ[˜Ù[Yˆİ[›X\š×Üİ]\È\ŸHŠBˆ™XÛÜ™
+™š[\—ÛX]Ú[™×Û[™WØ›ÛÚÛX\š×İÙÙÛH‹Ù]Üİ]\Ï[X\š×Üİ]\ËˆÛX\—Üİ]\Ï][›X\š×Üİ]\ËX]Ú\ÏLJBˆÈÛÜÚ[™ÈH[Ù[\ÜÈÜš]\šXHX[ÙÈX]™\ÈHš[\™YÛİ\˜ÙHšY]ÂˆÈXİ]™H[™Ú]™\ÈHY]ÜˆH[Ú[™İÈ›Üˆ›Ü›X[^ÛÜšË‚ˆÛÜÙWÙX[ÙÈHÚ[ŒÌ™İZK‘Ù]Ò][Jš[\—ÚÛ™ĞÑQ
+Bˆš[\—ÙX[ÙË˜Ú[İÚ[™İÊ[™OXÛÜÙWÙX[ÙÊK˜ÛXÚ×Ú[œ]
+
+BˆXY[™HH[YK[YJ
+H
+ÈÂˆÚ[HÚ[ŒÌ™İZK’\ÕÚ[™İÕš\ÚX›Jš[\—ÚÛ™
+H[™[YK[YJ
+HXY[™N‚ˆ[YKœÛY\
+ŒJBˆYˆÚ[ŒÌ™İZK’\ÕÚ[™İÕš\ÚX›Jš[\—ÚÛ™
+N‚ˆ˜Z\ÙH\ÜÙ\[Û‘\œ›ÜŠ˜ÛÜÚ[™Èš[\ˆÜš]\šXHY›İ™]\›ˆ›Øİ\ÈÈHš[\™YY]ÜˆŠBˆš[\—Üİ]WØY\—ØÛÜÙHHÛÛ˜\—Üİ]Jš[\—İÛÛ˜\‹ĞÑŠBˆYˆ›İš[\—Üİ]WØY\—ØÛÜÙH	ˆN‚ˆ˜Z\ÙH\ÜÙ\[Û‘\œ›ÜŠ™š[\ˆÛÛ˜\ˆ\›™YÙ™ˆÚ[Hš[\™Y™\İ[ÈÙ\™Hİ[\YYŠBˆÛXÚ×İÛÛ˜\—Ø]ÛŠš[\—İÛÛ˜\‹š[\—Ú[™^
+BˆXY[™HH[YK[YJ
+H
+ÈÂˆÚ[H›İÚ[ŒÌ™İZK’\ÕÚ[™İÕš\ÚX›Jš[\—ÚÛ™
+H[™[YK[YJ
+HXY[™N‚ˆ[YKœÛY\
+ŒJBˆYˆ›İÚ[ŒÌ™İZK’\ÕÚ[™İÕš\ÚX›Jš[\—ÚÛ™
+N‚ˆ˜Z\ÙH\ÜÙ\[Û‘\œ›ÜŠÛÛ˜\ˆÛXÚÈY›İ™[Ü[ˆHš[\ˆÜš]\šXHX[ÙÈŠBˆš[\—Üİ]WØY\—Ü™[Ü[ˆHÛÛ˜\—Üİ]Jš[\—İÛÛ˜\‹ĞÑŠBˆYˆ›İš[\—Üİ]WØY\—Ü™[Ü[ˆ	ˆN‚ˆ˜Z\ÙH\ÜÙ\[Û‘\œ›ÜŠ™š[\ˆÛÛ˜\ˆ\›™YÙ™ˆÚ[ˆ]ÈÜš]\šXHX[ÙÈ™[Ü[™YŠBˆYˆ
+\Ú[™İÊ[™OYš[\—ÙY]ÚÛ™
+KÚ[™İ×İ^
+
+HOH‘ÕRWÔÓSÒÑWÔÑSPÕP“WÕÒÑS‹[™H‚ˆÜˆ›İ[J¹. :!íH:(cˆ[ˆ^[™º(j9é.ˆH:(cˆ[ˆ^ˆ›Üˆ^[ˆš\ÚX›WØÚ[İ^Êš[\—ÙX[ÙË”İ]XÈŠJJN‚ˆ˜Z\ÙH\ÜÙ\[Û‘\œ›ÜŠœ™[Ü[š[™ÈHš[\ˆX[ÙÈÚ[™ÙY]ÈÜš]\šXHÜˆXİ]™H™\İ[ŠBˆš[\—Ü™XİHÚ[ŒÌ™İZK‘Ù]Ú[™İÔ™Xİ
+š[\—ÚÛ™
+Bˆ[İ\ÙK˜ÛXÚÊ]ÛH›Y‹ÛÛÜ™ÏJš[\—Ü™XİÌ—HHL‹š[\—Ü™XİÌWH
+ÈLŠJBˆXY[™HH[YK[YJ
+H
+ÈÂˆÚ[HÚ[ŒÌ™İZK’\ÕÚ[™İÕš\ÚX›Jš[\—ÚÛ™
+H[™[YK[YJ
+HXY[™N‚ˆ[YKœÛY\
+ŒJBˆYˆÚ[ŒÌ™İZK’\ÕÚ[™İÕš\ÚX›Jš[\—ÚÛ™
+N‚ˆ˜Z\ÙH\ÜÙ\[Û‘\œ›ÜŠ™š[\ˆ]KX˜\ˆY›İÛÜÙHHÜš]\šXHX[ÙÈŠBˆYˆ›İÛÛ˜\—Üİ]Jš[\—İÛÛ˜\‹ĞÑŠH	ˆN‚ˆ˜Z\ÙH\ÜÙ\[Û‘\œ›ÜŠ™š[\ˆÛÛ˜\ˆ\›™YÙ™ˆÚ[ˆ]KX˜\ˆYHX[ÙÈŠBˆ™XÛÜ™
+™š[\—İÛÛ˜\—Ü™[Ü[œ×İÚ]İ]Ü™\Ù]‹™\Ù\™YÜ]Y\OH‘ÕRWÔÓSÒÑWÔÑSPÕP“WÕÒÑS‹[™H‹ˆ™\Ù\™YÛX]Ú\ÏLKš[\™YÙY]Ü—Ü\œÚ\İÏUYKˆÚXÚÙYØY\—ØÛÜÙOX›ÛÛ
+š[\—Üİ]WØY\—ØÛÜÙH	ˆJKˆÚXÚÙYØY\—Ü™[Ü[X›ÛÛ
+š[\—Üİ]WØY\—Ü™[Ü[ˆ	ˆJJBˆÈ™\šYHÙ[Xİ[Ûˆ[™ÛÜHYØZ[œİHš[\™YÛİ\˜ÙHšY]Ë‚ˆÚ[ŒÌ˜Û\›Ø\™“Ü[Û\›Ø\™
+
+BˆN‚ˆÚ[ŒÌ˜Û\›Ø\™‘[\PÛ\›Ø\™
+
+Bˆš[˜[N‚ˆÚ[ŒÌ˜Û\›Ø\™ÛÜÙPÛ\›Ø\™
+
+BˆY]Ü—İšY]ÜÎˆ\İÚ[HH×BˆYˆÛÛXİÙY]Ü—İšY]ÊÛ™ˆ[ØÛÛ^ˆØš™Xİ
+HOˆ›ÛÛ‚ˆYˆÚ[ŒÌ™İZK‘Ù]Û\ÜÓ˜[YJÛ™
+Kœİ\İÚ]
+”ØZİ\˜UšY]ÈŠH[™Ú[ŒÌ™İZK’\ÕÚ[™İÕš\ÚX›JÛ™
+N‚ˆY]Ü—İšY]ÜË˜\[™
+Û™
+Bˆ™]\›ˆYB‚ˆÚ[ŒÌ™İZK‘[[PÚ[Ú[™İÜÊÚ[™İËš[™KÛÛXİÙY]Ü—İšY]Ë›Û™JBˆYˆ›İY]Ü—İšY]ÜÎ‚ˆ˜Z\ÙH\ÜÙ\[Û‘\œ›ÜŠš\ÚX›HØZİ\˜UšY]ÈY]ÜˆÛÛ›ÛØ\È›İ›İ[™ŠBˆY]Ü—İšY]ÈHX^
+ˆY]Ü—İšY]ÜËˆÙ^O[[X™HÛ™ˆ
+Ú[ŒÌ™İZK‘Ù]Ú[™İÔ™Xİ
+Û™
+VÌ—HHÚ[ŒÌ™İZK‘Ù]Ú[™İÔ™Xİ
+Û™
+VÌJBˆ
+ˆ
+Ú[ŒÌ™İZK‘Ù]Ú[™İÔ™Xİ
+Û™
+VÌ×HHÚ[ŒÌ™İZK‘Ù]Ú[™İÔ™Xİ
+Û™
+VÌWJKˆ
+BˆšY]×ÛYšY]×İÜšY]×ÜšYÚšY]×Ø›İÛHHÚ[ŒÌ™İZK‘Ù]Ú[™İÔ™Xİ
+Y]Ü—İšY]ÊBˆÈ›Øİ\ÈHY]ÜˆÚ[[™Ù[XİHš\ÚX›HX]Ú[™È[™H›İYÚˆÈ]ÈİÛˆÛY[ÛÛÜ™[˜]\ËÛÈH[\ˆØ[››İ™XÙZ]™HHÛXÚË‚ˆY]Ü—ØÛÛ›ÛH\Ú[™İÊ[™OYY]Ü—İšY]ÊBˆÛÜWÜØÜ™Y[—ÜÚ[H
+šY]×ÛY
+ÈLLšY]×İÜ
+ÈÍŠBˆÛÜWİšY]×ÜÚ[H
+LLÍŠBˆXZ[—Ù[˜X›YH›ÛÛ
+Ú[ŒÌ™İZK’\ÕÚ[™İÑ[˜X›Y
+Ú[™İËš[™JJBˆY]Ü—Ù[˜X›YH›ÛÛ
+Ú[ŒÌ™İZK’\ÕÚ[™İÑ[˜X›Y
+Y]Ü—İšY]ÊJBˆYˆ›İXZ[—Ù[˜X›YÜˆ›İY]Ü—Ù[˜X›Y‚ˆ˜Z\ÙH\ÜÙ\[Û‘\œ›ÜŠˆ™š[\™YY]ÜˆØ\È\ØX›YY\ˆÛÜÚ[™È]ÈÜš]\šXHX[ÙÎˆ‚ˆˆ›XZ[—Ù[˜X›Y^ÛXZ[—Ù[˜X›YKY]Ü—Ù[˜X›Y^ÙY]Ü—Ù[˜X›YK‚ˆˆ›XZ[^İÚ[™İËš[™NˆŞKšY]Ï^ÙY]Ü—İšY]ÎˆŞH‚ˆ
+BˆY]Ü—ØÛÛ›ÛœÙ]Ù›Øİ\Ê
+BˆÈY[ˆ[™\È\™HÚÚ\YHHY]Ü‰ÜÈš[\™Y^[İ]ˆİ\]ˆÈHš\œİš\ÚX›HX]Ú[™ÛÜH]È^\Ú[™ÈH›Ü›X[ÚÜİ]‚ˆY]Ü—ØÛÛ›Û\WÚÙ^\Ê—ÒÓQ_HŠBˆY]Ü—ØÛÛ›Û\WÚÙ^\ÊŠŞÑS‘HŠBˆY]Ü—ØÛÛ›Û\WÚÙ^\Ê—˜ÈŠBˆÛÜYYÛX]ÚHØZ]ØÛ\›Ø\™İ^
+‘ÕRWÔÓSÒÑWÔÑSPÕP“WÕÒÑSˆ[™HHŠBˆYˆÛÜYYÛX]ÚOH‘ÕRWÔÓSÒÑWÔÑSPÕP“WÕÒÑSˆ[™HH‚ˆ˜Z\ÙH\ÜÙ\[Û‘\œ›ÜŠˆ˜Ûİ[›İÙ[Xİ[™ÛÜHÛİ\˜ÙH^[ˆHš[\™YY]Üˆ‚ˆˆ˜Û\›Ø\™^ØÛÜYYÛX]Ú\ŸKØÜ™Y[^ØÛÜWÜØÜ™Y[—ÜÚ[KšY]×ÜÚ[^ØÛÜWİšY]×ÜÚ[K‚ˆˆ›XZ[—Ù[˜X›Y^ÛXZ[—Ù[˜X›YKY]Ü—Ù[˜X›Y^ÙY]Ü—Ù[˜X›YK‚ˆˆšY]Ï^ÙY]Ü—İšY]ÎˆŞKÛ\ÜÏ^İÚ[ŒÌ™İZK‘Ù]Û\ÜÓ˜[YJY]Ü—İšY]ÊH\ŸK‚ˆˆœ™Xİ^ÊšY]×ÛYšY]×İÜšY]×ÜšYÚšY]×Ø›İÛJ_H‚ˆ
+BˆÈY][™È[™\İ[™È[ÈHš[\™YÛİ\˜ÙH\È[İÙYˆHİ[BˆÈš[\ˆ™\İ[\ÈÛX\™Y^ÜÚ[™È[›İÜÈ™Y›Ü™HHÛİ\˜ÙHÚ[™Ù\Ë‚ˆY]Ü—ØÛÛ›Û\WÚÙ^\Ê—ÒÓQ_HŠBˆY]Ü—ØÛÛ›Û\WÚÙ^\ÊÑS‘HŠBˆÚ[ŒÌ˜Û\›Ø\™“Ü[Û\›Ø\™
+
+BˆN‚ˆÚ[ŒÌ˜Û\›Ø\™‘[\PÛ\›Ø\™
+
+BˆÚ[ŒÌ˜Û\›Ø\™”Ù]Û\›Ø\™^
+——‘ÕRWÔÓSÒÑWÔÑSPÕP“WÕÒÑSˆ[™HH‹Ú[ŒÌ˜ÛÛ‹Ñ—ÕS’PÓÑUV
+Bˆš[˜[N‚ˆÚ[ŒÌ˜Û\›Ø\™ÛÜÙPÛ\›Ø\™
+
+BˆY]Ü—ØÛÛ›Û\WÚÙ^\Ê—ˆŠBˆ\İYÜÛİ\˜ÙWİ^HY]YÙØİ[Y[œ™\XÙJˆ‘ÕRWÔÓSÒÑWÔÑSPÕP“WÕÒÑSˆ[™HW—ˆ‹ˆ‘ÕRWÔÓSÒÑWÔÑSPÕP“WÕÒÑSˆ[™HW—‘ÕRWÔÓSÒÑWÔÑSPÕP“WÕÒÑSˆ[™HW—ˆ‹ˆKˆ
+BˆY]Ü—ØÛÛ›Û\WÚÙ^\ÊŠŞÒÓQ_HŠBˆY]Ü—ØÛÛ›Û\WÚÙ^\Ê—˜ÈŠBˆÛÜYYÚ[œÙ\YÛ[™HHˆ‚ˆÛ\›Ø\™ÙXY[™HH[YK[YJ
+H
+ÈÂˆÚ[H[YK[YJ
+HÛ\›Ø\™ÙXY[™N‚ˆÛÜYYÚ[œÙ\YÛ[™HHÛ\›Ø\™İ^
+
+BˆYˆÛÜYYÚ[œÙ\YÛ[™Kœœİš\
+——ˆŠHOH‘ÕRWÔÓSÒÑWÔÑSPÕP“WÕÒÑSˆ[™HH‚ˆœ™XZÂˆ[YKœÛY\
+ŒJBˆYˆÛÜYYÚ[œÙ\YÛ[™Kœœİš\
+——ˆŠHOH‘ÕRWÔÓSÒÑWÔÑSPÕP“WÕÒÑSˆ[™HH‚ˆ˜Z\ÙH\ÜÙ\[Û‘\œ›ÜŠˆœ\İH[ÈHš[\™YÛİ\˜ÙHY›İX]™HH[œÙ\Y[™HÙ[XİX›Nˆ‚ˆˆ˜Û\›Ø\™^ØÛÜYYÚ[œÙ\YÛ[™H\ŸH‚ˆ
+Bˆš[\—ÜØ]™YH\İYÜÛİ\˜ÙWİ^™[˜ÛÙJ˜\ØÚZHŠBˆÈÙ[Xİ[™ÛÜHÛ™H›İÈYØZ[ˆ›ÜˆHÙ\\˜]KYØİ[Y[\İHÚXÚË‚ˆY]Ü—ØÛÛ›Û\WÚÙ^\Ê—ÒÓQ_HŠBˆY]Ü—ØÛÛ›Û\WÚÙ^\ÊÑÕÓˆHŠBˆY]Ü—ØÛÛ›Û\WÚÙ^\ÊÒÓQ_JŞÑS‘HŠBˆY]Ü—ØÛÛ›Û\WÚÙ^\Ê—˜ÈŠBˆÛÜYYÛX]ÚHØZ]ØÛ\›Ø\™İ^
+‘ÕRWÔÓSÒÑWÔÑSPÕP“WÕÒÑSˆ[™HHŠBˆYˆÛÜYYÛX]ÚOH‘ÕRWÔÓSÒÑWÔÑSPÕP“WÕÒÑSˆ[™HH‚ˆ˜Z\ÙH\ÜÙ\[Û‘\œ›ÜŠˆ˜ÛÜHY\ˆY][™È[ˆš[\ˆ[ÙH˜Z[YˆØÛÜYYÛX]Ú\ŸHŠBˆÈ\İHHÛÜYY›İÈ[ÈHÙ\\˜]HØİ[Y[[™[œİ\™HHÛİ\˜ÙBˆÈš[H™[XZ[œÈ[İXÚY[[İ›
+ÔÈ\È^XÚ]H[›ÚÙY‚ˆÈØZİ\˜HÜ[œÈH™]ÈØİ[Y[[ˆHÙ\\˜]HY]Üˆ›ØÙ\ÜËˆ\Ü]ÚˆÈH˜]]™HÛÛ[X[™[ˆš[™]™]ÈÜ[]™[Ú[™İÈÛØ˜[NÂˆÈH\XØ][ÛˆØš™Xİ\È]XÚYÛ›HÈHÜšYÚ[˜[›ØÙ\ÜË‚ˆ\ÚİÜH\ÚİÜ
+˜XÚÙ[™HÚ[ŒÌˆŠBˆ^\İ[™×İÚ[™İÜÈHÂˆØ[™Y]Kš[™H›ÜˆØ[™Y]H[ˆ\ÚİÜÚ[™İÜÊ
+BˆYˆØ[™Y]Kš\×İš\ÚX›J
+H[™Ø[™Y]Kš\×Ù[˜X›Y
+
+BˆBˆÚ[ŒÌ™İZK”Ù[™Y\ÜØYÙJÚ[™İËš[™KÚ[ŒÌ˜ÛÛ‹•ÓWĞÓÓSPS‘ÌLK
+HÈ—Ñ’SS‘UÂˆXY[™HH[YK[YJ
+H
+ÈLˆ™]×İÚ[™İ×Ú[™HH›Û™BˆÚ[H[YK[YJ
+HXY[™N‚ˆ›ÜˆØ[™Y]H[ˆ\ÚİÜÚ[™İÜÊ
+N‚ˆYˆ
+Ø[™Y]Kš[™H›İ[ˆ^\İ[™×İÚ[™İÜÈ[™Ø[™Y]Kš\×İš\ÚX›J
+Bˆ[™Ø[™Y]Kš\×Ù[˜X›Y
+
+Bˆ[™Ø[™Y]K˜Û\Ü×Û˜[YJ
+HOHÚ[™İË˜Û\Ü×Û˜[YJ
+Bˆ[™Ø[\K›˜[YK˜Ø\ÙY›Û
+
+H›İ[ˆØ[™Y]KÚ[™İ×İ^
+
+K˜Ø\ÙY›Û
+
+JN‚ˆ™]×İÚ[™İ×Ú[™HHØ[™Y]Kš[™Bˆœ™XZÂˆYˆ™]×İÚ[™İ×Ú[™H\È›İ›Û™N‚ˆœ™XZÂˆ[YKœÛY\
+ŒJBˆYˆ™]×İÚ[™İ×Ú[™H\È›Û™N‚ˆ˜Z\ÙH\ÜÙ\[Û‘\œ›ÜŠ‘—Ñ’SS‘UÈY›İÜ[ˆHÙ\\˜]HØZİ\˜HY]ÜˆÚ[™İÈŠBˆ\İWİÚ[™İÈH\ÚİÜÚ[™İÊ[™O[™]×İÚ[™İ×Ú[™JBˆ\İWİÚ[™İËœÙ]Ù›Øİ\Ê
+Bˆ™]×ÙY]Ü—İšY]ÜÎˆ\İÚ[HH×BˆYˆÛÛXİÛ™]×ÙY]Ü—İšY]ÊÛ™ˆ[ØÛÛ^ˆØš™Xİ
+HOˆ›ÛÛ‚ˆYˆÚ[ŒÌ™İZK‘Ù]Û\ÜÓ˜[YJÛ™
+Kœİ\İÚ]
+”ØZİ\˜UšY]ÈŠH[™Ú[ŒÌ™İZK’\ÕÚ[™İÕš\ÚX›JÛ™
+N‚ˆ™]×ÙY]Ü—İšY]ÜË˜\[™
+Û™
+Bˆ™]\›ˆYB‚ˆÚ[ŒÌ™İZK‘[[PÚ[Ú[™İÜÊ\İWİÚ[™İËš[™KÛÛXİÛ™]×ÙY]Ü—İšY]Ë›Û™JBˆYˆ›İ™]×ÙY]Ü—İšY]ÜÎ‚ˆ˜Z\ÙH\ÜÙ\[Û‘\œ›ÜŠ›™]ÈØZİ\˜HØİ[Y[Y›İ^ÜÙHHš\ÚX›HY]ÜˆÛÛ›ÛŠBˆ™]×ÙY]Ü—ØÛÛ›ÛH\ÚİÜÚ[™İÊ[™O[™]×ÙY]Ü—İšY]ÜÖÌJBˆ™]×ÙY]Ü—ØÛÛ›ÛœÙ]Ù›Øİ\Ê
+BˆÚ[ŒÌ™İZK”Ù[™Y\ÜØYÙJ\İWİÚ[™İËš[™KÚ[ŒÌ˜ÛÛ‹•ÓWĞÓÓSPS‘ÌŒ
+HÈ—ÔTÕBˆÛÜWÙ[\™WÙØİ[Y[
+\İWİÚ[™İËš[™K™]×ÙY]Ü—ØÛÛ›Û
+Bˆ\İYİ^HØZ]ØÛ\›Ø\™İ^
+ÛÜYYÛX]Ú
+BˆYˆ\İYİ^OHÛÜYYÛX]Ú‚ˆ˜Z\ÙH\ÜÙ\[Û‘\œ›ÜŠˆœ\İ[™ÈHš[\™Y™\İ[[ÈH™]ÈØİ[Y[˜Z[YˆÜ\İYİ^\ŸHŠBˆ\İWİÚ[™İË˜Ø\\™WØ\×Ú[XYÙJ
+KœØ]™Jİ]]ÈŒYš[\‹XÛÜK\\İY[™]ËYØİ[Y[œ™ÈŠBˆYˆØ[\Kœ™XYØ]\Ê
+HOHÜšYÚ[˜[‚ˆ˜Z\ÙH\ÜÙ\[Û‘\œ›ÜŠ˜ÛÜZ[™ÈHš[\™Y™\İ[Ú[™ÙYHÜšYÚ[˜[š[HŠBˆÚ[™İËœÙ]Ù›Øİ\Ê
+BˆÛXÚ×İÛÛ˜\—Ø]ÛŠš[\—İÛÛ˜\‹š[\—Ú[™^
+BˆXY[™HH[YK[YJ
+H
+ÈÂˆÚ[H›İÚ[ŒÌ™İZK’\ÕÚ[™İÕš\ÚX›Jš[\—ÚÛ™
+H[™[YK[YJ
+HXY[™N‚ˆ[YKœÛY\
+ŒJBˆYˆ›İÚ[ŒÌ™İZK’\ÕÚ[™İÕš\ÚX›Jš[\—ÚÛ™
+N‚ˆ˜Z\ÙH\ÜÙ\[Û‘\œ›ÜŠ™š[\ˆÛÛ˜\ˆY›İ™[Ü[ˆY\ˆÜ[š[™ÈH™]ÈØİ[Y[ŠBˆ[—Ü™XİHÚ[ŒÌ™İZK‘Ù]Ú[™İÔ™Xİ
+[—Ø]ÛŠBˆ[İ\ÙK˜ÛXÚÊ]ÛH›Y‹ÛÛÜ™ÏJ
+[—Ü™XİÌH
+È[—Ü™XİÌ—JHËÈ‹
+[—Ü™XİÌWH
+È[—Ü™XİÌ×JHËÈŠJBˆXY[™HH[YK[YJ
+H
+ÈLˆ™Yš[\—Üİ]Îˆ\İÜİ—HH×BˆÚ[H[YK[YJ
+HXY[™N‚ˆ™Yš[\—Üİ]ÈHš\ÚX›WØÚ[İ^Êš[\—ÙX[ÙË”İ]XÈŠBˆYˆ
+[J¹. :!íˆ:(cˆ[ˆ^[™º(j9é.ˆˆ:(cˆ[ˆ^›Üˆ^[ˆ™Yš[\—Üİ]ÊBˆ[™Ú[ŒÌ™İZK‘Ù]Ú[™İÕ^
+[—Ø]ÛŠHOH¹©'9í(¹k§ú(c‚ˆ[™›İÚ[ŒÌ™İZK’\ÕÚ[™İÕš\ÚX›JØ[˜Ù[Ø]ÛŠJN‚ˆœ™XZÂˆ[YKœÛY\
+ŒŠBˆ[ÙN‚ˆ˜Z\ÙH\ÜÙ\[Û‘\œ›ÜŠˆ™š[\ˆ™\[ˆY\ˆÛÜKÜ\İH˜Z[YˆÜ™Yš[\—Üİ]È\ŸHŠBˆ™XÛÜ™
+™š[\™YÜÛİ\˜ÙWÙY]ØÛÜWÜ\İWØ[™Ü™\[ˆ‹Ù[XİYØ[™ØÛÜYYXÛÜYYÛX]Úˆ\İYİ^\\İYİ^ÛÜWÜ\İWÚ[×ÜÛİ\˜ÙOUYKˆ™\[—ÛX]Ú\×ØY\—ÙY]L‹ÜšYÚ[˜[Ùš[Wİ[˜Ú[™ÙY\Ø[\Kœ™XYØ]\Ê
+HOHÜšYÚ[˜[
+Bˆš[\—Ú[œ]ÈHÂˆÚ[›ÜˆÚ[[ˆš[\—ÙX[ÙË™\ØÙ[™[Ê
+BˆYˆÚ[˜Û\Ü×Û˜[YJ
+HOH‘Y]ˆ[™Ú[š\×İš\ÚX›J
+Bˆ[™Ú[Ú[™İ×İ^
+
+HOH‘ÕRWÔÓSÒÑWÔÑSPÕP“WÕÒÑS‹[™H‚ˆBˆYˆ[Šš[\—Ú[œ]ÊHOHN‚ˆ˜Z\ÙH\ÜÙ\[Û‘\œ›ÜŠˆ˜Ûİ[›İ[š\]Y[HY[YHH]™KYš[\ˆ]Y\HY]™Y›Ü™H\İ[™Èİ›
+ÔÎˆ‚ˆˆš\ÚX›HY]^Ï^İš\ÚX›WØÚ[İ^Êš[\—ÙX[ÙË	ÑY]	ÊH\ŸH‚ˆ
+BˆYˆØ[\Kœ™XYØ]\Ê
+HOHÜšYÚ[˜[‚ˆ˜Z\ÙH\ÜÙ\[Û‘\œ›ÜŠ˜Xİ]˜][™È[™\Ú[™ÈH]™Hš[\ˆÚ[™ÙYHÛİ\˜ÙHØİ[Y[ŠBˆš[\—Ú[œ]ÖÌK˜ÛXÚ×Ú[œ]
+
+Bˆ[YKœÛY\
+ŒJBˆš[\—Ú[œ]ÖÌK\WÚÙ^\Ê—œÈŠBˆXY[™HH[YK[YJ
+H
+ÈLˆÚ[HØ[\Kœ™XYØ]\Ê
+HOHš[\—ÜØ]™Y[™[YK[YJ
+HXY[™N‚ˆ[YKœÛY\
+ŒŠBˆYˆØ[\Kœ™XYØ]\Ê
+HOHš[\—ÜØ]™Y‚ˆ˜Z\ÙH\ÜÙ\[Û‘\œ›ÜŠˆİ›
+ÔÈÚ[Hš[\š[™ÈY›İØ]™HHÛÛ\]HÜšYÚ[˜[Øİ[Y[ˆ‚ˆˆ™^XİYÙš[\—ÜØ]™Y\ŸKÛİÜØ[\Kœ™XYØ]\Ê
+H\ŸH‚ˆ
+BˆÚ[™İË˜Ø\\™WØ\×Ú[XYÙJ
+KœØ]™Jİ]]ÈŒYš[\‹\™\İ[Ëœ™ÈŠBˆš[\—ØÛÛ›ÛHÛÛ˜\—Ø]ÛŠÚ[™İËĞÑŠBˆYˆš[\—ØÛÛ›Û\È›Û™N‚ˆ˜Z\ÙH\ÜÙ\[Û‘\œ›ÜŠœ™X[][YHš[\ˆÛÛ˜\ˆ]Ûˆ\Ø\X\™YÚ[Hš[\š[™ÈŠBˆš[\—İÛÛ˜\‹š[\—Ú[™^Hš[\—ØÛÛ›ÛˆÛXÚ×İÛÛ˜\—Ø]ÛŠš[\—İÛÛ˜\‹š[\—Ú[™^
+BˆYˆ›İÚ[ŒÌ™İZK’\ÕÚ[™İÕš\ÚX›Jš[\—ÚÛ™
+N‚ˆ˜Z\ÙH\ÜÙ\[Û‘\œ›ÜŠ™š[\ˆÛÛ˜\ˆY›İÜ[ˆHÜš]\šXHX[ÙÈŠBˆÛX\—Ø]ÛˆHÚ[ŒÌ™İZK‘Ù]Ò][Jš[\—ÚÛ™ĞÑPÊBˆš[\—ÙX[ÙË˜Ú[İÚ[™İÊ[™OXÛX\—Ø]ÛŠK˜ÛXÚ×Ú[œ]
+
+BˆXY[™HH[YK[YJ
+H
+ÈÂˆÚ[H[YK[YJ
+HXY[™N‚ˆÛX\—Üİ]ÈHš\ÚX›WØÚ[İ^Êš[\—ÙX[ÙË”İ]XÈŠBˆYˆ[J¹§hy.í¸à¤º*+yk¦¸àeøàiˆˆ[ˆ^›Üˆ^[ˆÛX\—Üİ]ÊN‚ˆœ™XZÂˆ[YKœÛY\
+ŒJBˆ[ÙN‚ˆ˜Z\ÙH\ÜÙ\[Û‘\œ›ÜŠˆ™š[\ˆÛX\ˆY›İ™\İÜ™HH[Ûİ\˜ÙHšY]ÎˆØÛX\—Üİ]È\ŸHŠBˆYˆÛÛ˜\—Üİ]Jš[\—İÛÛ˜\‹ĞÑŠH	ˆN‚ˆ˜Z\ÙH\ÜÙ\[Û‘\œ›ÜŠ™š[\ˆÛÛ˜\ˆİ^YYÚXÚÙYY\ˆÛX\ˆ™\İÜ™YH[Ûİ\˜ÙHŠBˆš[\—ÙX[ÙË˜Ú[İÚ[™İÊ[™OXÛÜÙWÙX[ÙÊK˜ÛXÚ×Ú[œ]
+
+BˆYˆÚ[ŒÌ™İZK’\ÕÚ[™İÕš\ÚX›Jš[\—ÚÛ™
+N‚ˆ˜Z\ÙH\ÜÙ\[Û‘\œ›ÜŠ™š[\ˆÜš]\šXHX[ÙÈY›İÛÜÙHY\ˆÛX\š[™ÈŠBˆš[\—ÛÙ™ˆHÚ[™İË˜Ø\\™WØ\×Ú[XYÙJ
+Bˆš[\—ÛÙ™‹œØ]™Jİ]]ÈŒKYš[\‹XÛX\™Y\Ûİ\˜ÙKœ™ÈŠBˆÚ[™İË˜ÛXÚ×Ú[œ]
+ÛÛÜ™ÏJLLŠJBˆÚ[™İË\WÚÙ^\ÊÒÓQ_JŞÑS‘HŠBˆÚ[™İË\WÚÙ^\Ê—˜ÈŠBˆš\œİÛ[™HHØZ]ØÛ\›Ø\™İ^
+‘ÕRWÔÓSÒÑWĞTÑSS‘H[™HHŠBˆÚ[™İË\WÚÙ^\Ê—ÑS‘HŠBˆÚ[™İË\WÚÙ^\Ê—ˆŠBˆÛÜWÙ[\™WÙØİ[Y[
+Ú[™İËš[™KY]Ü—ØÛÛ›Û
+Bˆ™\İÜ™YÙØİ[Y[HÛ\›Ø\™İ^
+
+Bˆ^XİYØY\—ØÛÜÙYÙš[\ˆHš[\—ÜØ]™Y™XÛÙJ˜\ØÚZHŠH
+Èš\œİÛ[™BˆYˆ™\İÜ™YÙØİ[Y[OH^XİYØY\—ØÛÜÙYÙš[\‚ˆ˜Z\ÙH\ÜÙ\[Û‘\œ›ÜŠˆ˜ÛÜKÜ\İHY\ˆÛÜÚ[™ÈHš[\ˆÚ[™ÙY[™^XİYÛİ\˜ÙH^ˆ‚ˆˆ™^XİYÛ[Š^XİYØY\—ØÛÜÙYÙš[\Š_HÚ\˜Xİ\œËÛÜYYÛ[Š™\İÜ™YÙØİ[Y[
+_H‚ˆ
+BˆYˆš\œİÛ[™HOH‘ÕRWÔÓSÒÑWĞTÑSS‘H[™HH‚ˆ˜Z\ÙH\ÜÙ\[Û‘\œ›ÜŠˆ˜ÛÜHY\ˆÛÜÚ[™Èš[\ˆ™]\›™Y[™^XİY^ˆÙš\œİÛ[™H\ŸHŠBˆš[\—ÜØ]™YH^XİYØY\—ØÛÜÙYÙš[\‹™[˜ÛÙJ˜\ØÚZHŠBˆÚ[™İË\WÚÙ^\Ê—œÈŠBˆXY[™HH[YK[YJ
+H
+ÈLˆÚ[HØ[\Kœ™XYØ]\Ê
+HOHš[\—ÜØ]™Y[™[YK[YJ
+HXY[™N‚ˆ[YKœÛY\
+ŒJBˆYˆØ[\Kœ™XYØ]\Ê
+HOHš[\—ÜØ]™Y‚ˆ˜Z\ÙH\ÜÙ\[Û‘\œ›ÜŠœÜİYš[\ˆ\İHØ\È›İØ]™Y\È\ÙˆHÛÛ\]HØİ[Y[ŠBˆYˆ›İÚ[™İËš\×İš\ÚX›J
+N‚ˆ˜Z\ÙH\ÜÙ\[Û‘\œ›ÜŠ›Y[KİÛÛ˜\ˆ[œ]YHXZ[ˆÚ[™İÈ[˜]˜Z[X›HŠBˆ™XÛÜ™
+œÛİ\˜ÙWİšY]×Ùš[\—ØÛÜWÜ\İWØ[™Øİ›Ü×ÜØ]™WÙ[ÙØİ[Y[‹^XİYØ]\Ï[[Šš[\—ÜØ]™Y
+KˆY]Ü—Ü^[Ù[OYY]Ü—Ù[Kˆ›Øİ\ÙYÙš[\—ÙY]Yš[\—Ú[œ]ÖÌKš[™JB‚ˆÈÙ]İ\İÛHÛÜ™›İ[™\šY\È^XÚ]HÛÈ\ÈØÙ[˜\š[È\È[™\[™[ˆÈÙˆ[›™\ˆ›Ùš[HY˜][Ë[™[˜X›H]]ÛX]XÈØ[YK]ÛÜ™YÚYÚ[™Ë‚ˆÚ[™İË›Y[WÜÙ[Xİ
+“Ü[Û‹OÛÛ[[ÛˆÙ][™ÜÈŠBˆÙ][™ÜÈH\Ú[™İÊ]OHÛÛ[[ÛˆÙ][™ÈŠBˆÙ][™ÜËØZ]
+š\ÚX›H[˜X›Y‹[Y[İ]LMJBˆÛÜ™ØÚ\œÈHÙ[XİÜÙ][™Ü×ØÛÛ›Û
+Ù][™ÜËMÍ‹‘Y]ŠBˆ]]×ÛX\šÙ\ˆHÙ[XİÜÙ][™Ü×ØÛÛ›Û
+Ù][™ÜËMÍK]ÛˆŠBˆÜšYÚ[˜[İÛÜ™ØÚ\œÈHÛÜ™ØÚ\œËÚ[™İ×İ^
+
+BˆÜšYÚ[˜[Ø]]×ÛX\šÙ\ˆH[
+]]×ÛX\šÙ\‹™Ù]ØÚXÚ×Üİ]J
+JBˆÛÜ™ØÚ\œËœÙ]ÙY]İ^
+—ËHŠBˆYˆÜšYÚ[˜[Ø]]×ÛX\šÙ\ˆOHN‚ˆ]]×ÛX\šÙ\‹˜ÛXÚÊ
+BˆÙ][™ÜË˜Ú[İÚ[™İÊÛÛ›ÛÚYLKÛ\Ü×Û˜[YOH]ÛˆŠK˜ÛXÚÊ
+BˆÙ][™ÜËØZ]Û›İ
+š\ÚX›H‹[Y[İ]LL
+B‚ˆÈ^\˜Ú\ÙHXİX[[İ\ÙH[œ]YØZ[œİHY]Ü‰ÜÈÛY[\™XK‚ˆÈHX\›Y\ˆš[\™Y\\İHØÙ[˜\š[ÜÈYH\XØ]HÚÙ[ˆ›İËÛÂˆÈHÜšYÚ[˜[\[˜]YØ[\H™[XZ[œÈÛˆ›İÈL‚ˆÚ[™İË™İX›WØÛXÚ×Ú[œ]
+ÛÛÜ™ÏJLŒÍÊJBˆÚ[™İË\WÚÙ^\Ê—˜ÈŠBˆ\[—İÛÜ™HÛ\›Ø\™İ^
+
+BˆYˆ\[—İÛÜ™OH‘ÕRKTÓSÒÑKRTSˆ‚ˆ˜Z\ÙH\ÜÙ\[Û‘\œ›ÜŠˆ˜İ\İÛH\[ˆ›İ[™\HÜ]HÛÜ™ˆÚ\[—İÛÜ™\ŸHŠB‚ˆÚ[™İË™İX›WØÛXÚ×Ú[œ]
+ÛÛÜ™ÏJLŒ
+JBˆÚ[™İË\WÚÙ^\Ê—˜ÈŠBˆ[™\œØÛÜ™WİÛÜ™HÛ\›Ø\™İ^
+
+BˆYˆ[™\œØÛÜ™WİÛÜ™OH‘ÕRWÔÓSÒÑWĞTÑSS‘H‚ˆ˜Z\ÙH\ÜÙ\[Û‘\œ›ÜŠˆ˜İ\İÛH[™\œØÛÜ™H›İ[™\HÜ]HÛÜ™ˆİ[™\œØÛÜ™WİÛÜ™\ŸHŠBˆÚ[™İË˜ÛXÚ×Ú[œ]
+ÛÛÜ™ÏJLŒ
+JBˆÚ[™İËœšYÚØÛXÚ×Ú[œ]
+ÛÛÜ™ÏJLŒ
+JBˆ[YKœÛY\
+ŒŠBˆÚ[™İË˜Ø\\™WØ\×Ú[XYÙJ
+KœØ]™Jİ]]ÈŒ‹XÛÛ^[Y[Kœ™ÈŠBˆÚ[™İË\WÚÙ^\ÊÑTĞßHŠBˆÚ[™İË™İX›WØÛXÚ×Ú[œ]
+ÛÛÜ™ÏJLŒ
+JBˆÚ[™İË™˜Y×Û[İ\ÙWÚ[œ]
+Ü˜ÏJŒŒ
+KİJMŒŒ
+JBˆÚ[™İË\WÚÙ^\Ê—˜ÈŠBˆÙ[XİYİ^HÛ\›Ø\™İ^
+
+BˆÙ[Xİ[Û—Ú[XYÙHHÚ[™İË˜Ø\\™WØ\×Ú[XYÙJ
+BˆÙ[Xİ[Û—Ú[XYÙKœØ]™Jİ]]ÈŒË[[İ\ÙK\Ù[Xİ[Û‹œ™ÈŠBˆYˆÙ[XİYİ^OH‘ÕRWÔÓSÒÑWĞTÑSS‘H‚ˆ˜Z\ÙH\ÜÙ\[Û‘\œ›ÜŠˆ›[İ\ÙH˜YÈY›İÙ[XİH[[™Y[ÛÜ™ˆÜÙ[XİYİ^\ŸHŠBˆXY[™HH[YK[YJ
+H
+ÈÂˆ[İ\ÙWÜÙ[Xİ[Û—Üİ]\ÈHİ]\×Ø˜\—İ^
+Û™
+BˆÚ[H¹d":*"9.íˆˆ›İ[ˆ[İ\ÙWÜÙ[Xİ[Û—Üİ]\È[™[YK[YJ
+HXY[™N‚ˆ[YKœÛY\
+ŒJBˆ[İ\ÙWÜÙ[Xİ[Û—Üİ]\ÈHİ]\×Ø˜\—İ^
+Û™
+BˆYˆ¹d":*"9.íˆˆ›İ[ˆ[İ\ÙWÜÙ[Xİ[Û—Üİ]\Î‚ˆ˜Z\ÙH\ÜÙ\[Û‘\œ›ÜŠˆ›[İ\ÙHÙ[Xİ[ÛˆY›İÚİÈHX]Ú[™ÈØØİ\œ™[˜Ù\ÎˆÛ[İ\ÙWÜÙ[Xİ[Û—Üİ]\È\ŸHŠBˆÚ[™İË˜Ø\\™WØ\×Ú[XYÙJ
+KœØ]™Jİ]]ÈŒË[[İ\ÙK\Ù[Xİ[Û‹[ØØİ\œ™[˜ÙKXÛİ[œ™ÈŠB‚ˆÈÙ[XİHİ\œ™[[™HÚ]HÙ^X›Ø\™[™[œİ\™HHÛİ[›ÛİÜÂˆÈÙ^X›Ø\™XÜ™X]YÙ[Xİ[ÛœÈÛË[˜ÛY[™ÈİXœÙ\]Y[Z[™Yœ™\Ú\Ë‚ˆÚ[™İË˜ÛXÚ×Ú[œ]
+ÛÛÜ™ÏJŒŒ
+JBˆÚ[™İË\WÚÙ^\ÊÒÓQ_JŞÑS‘HŠBˆXY[™HH[YK[YJ
+H
+ÈÂˆÙ^X›Ø\™ÜÙ[Xİ[Û—Üİ]\ÈHİ]\×Ø˜\—İ^
+Û™
+BˆÚ[H¹d":*"H9.íˆˆ›İ[ˆÙ^X›Ø\™ÜÙ[Xİ[Û—Üİ]\È[™[YK[YJ
+HXY[™N‚ˆ[YKœÛY\
+ŒJBˆÙ^X›Ø\™ÜÙ[Xİ[Û—Üİ]\ÈHİ]\×Ø˜\—İ^
+Û™
+BˆYˆ¹d":*"H9.íˆˆ›İ[ˆÙ^X›Ø\™ÜÙ[Xİ[Û—Üİ]\Î‚ˆ˜Z\ÙH\ÜÙ\[Û‘\œ›ÜŠˆšÙ^X›Ø\™Ù[Xİ[ÛˆY›İÚİÈ]ÈØØİ\œ™[˜ÙHÛİ[ˆÚÙ^X›Ø\™ÜÙ[Xİ[Û—Üİ]\È\ŸHŠBˆÚ[™İË˜Ø\\™WØ\×Ú[XYÙJ
+KœØ]™Jİ]]ÈŒËZÙ^X›Ø\™\Ù[Xİ[Û‹[ØØİ\œ™[˜ÙKXÛİ[œ™ÈŠBˆX\šÙ\—ØÜ›ÜHÙ[Xİ[Û—Ú[XYÙK˜ÛÛ™\
+”‘ĞˆŠK˜Ü›Ü
+
+Ì‹LŒLL
+JBˆØ\›WÛX\šÙ\—Ü^[ÈHİ[JˆH›Üˆ™YÜ™Y[‹›YH[ˆX\šÙ\—ØÜ›Ü™Ù]]J
+BˆYˆ™YHN[™™YHÜ™Y[ˆHÍH[™Ü™Y[ˆHH[™›YHHLLˆ
+BˆYˆØ\›WÛX\šÙ\—Ü^[ÈL‚ˆ˜Z\ÙH\ÜÙ\[Û‘\œ›ÜŠˆ˜]]ÛX]XÈØ[YK]ÛÜ™YÚYÚ[™ÈØ\È›İš\ÚX›H[ˆH™X[Y]ÜˆØÜ™Y[œÚİˆ‚ˆˆØ\›HX\šÙ\ˆ^[Ï^İØ\›WÛX\šÙ\—Ü^[ßH‚ˆ
+BˆÈ™\İÜ™HH[›™\‰ÜÈÜšYÚ[˜[˜[Y\ÈY\ˆ›İš[™ÈH™X]\™K‚ˆÚ[™İË›Y[WÜÙ[Xİ
+“Ü[Û‹OÛÛ[[ÛˆÙ][™ÜÈŠBˆÙ][™ÜÈH\Ú[™İÊ]OHÛÛ[[ÛˆÙ][™ÈŠBˆÙ][™ÜËØZ]
+š\ÚX›H[˜X›Y‹[Y[İ]LMJBˆÛÜ™ØÚ\œÈHÙ[XİÜÙ][™Ü×ØÛÛ›Û
+Ù][™ÜËMÍ‹‘Y]ŠBˆ]]×ÛX\šÙ\ˆHÙ[XİÜÙ][™Ü×ØÛÛ›Û
+Ù][™ÜËMÍK]ÛˆŠBˆÛÜ™ØÚ\œËœÙ]ÙY]İ^
+ÜšYÚ[˜[İÛÜ™ØÚ\œÊBˆYˆ[
+]]×ÛX\šÙ\‹™Ù]ØÚXÚ×Üİ]J
+JHOHÜšYÚ[˜[Ø]]×ÛX\šÙ\‚ˆ]]×ÛX\šÙ\‹˜ÛXÚÊ
+BˆÙ][™ÜË˜Ú[İÚ[™İÊÛÛ›ÛÚYLKÛ\Ü×Û˜[YOH]ÛˆŠK˜ÛXÚÊ
+BˆÙ][™ÜËØZ]Û›İ
+š\ÚX›H‹[Y[İ]LL
+Bˆ™XÛÜ™
+ˆ˜İ\İÛWİÛÜ™Ø›İ[™\šY\×Ø[™Ø]]ÛX]X×ÜØ[YWİÛÜ™ÚYÚYÚ‹ˆÛÛ™šYİ\™YİÛÜ™ØÚ\œÏH—ËH‹ˆ\[—ÙİX›WØÛXÚÏZ\[—İÛÜ™ˆ[™\œØÛÜ™WÙİX›WØÛXÚÏ][™\œØÛÜ™WİÛÜ™ˆ˜YÙÙYİ^\Ù[XİYİ^ˆØ\›WÛX\šÙ\—Ü^[Ï]Ø\›WÛX\šÙ\—Ü^[ËˆÜšYÚ[˜[İ˜[Y\×Ü™\İÜ™YUYKˆ
+B‚ˆÚ[™İËœÙ]Ù›Øİ\Ê
+BˆÚ[™İË\WÚÙ^\Ê—ÑS‘HŠBˆÚ[™İË\WÚÙ^\Ê‘ÕRWÔÓSÒÑWÑQUQ‹Ú]ÜÜXÙ\ÏUYJBˆÚ[™İË\WÚÙ^\Ê—œÈŠBˆXY[™HH[YK[YJ
+H
+ÈLˆY]YHØ[\Kœ™XYØ]\Ê
+BˆÚ[Hˆ‘ÕRWÔÓSÒÑWÑQUQˆ›İ[ˆY]Y[™[YK[YJ
+HXY[™N‚ˆ[YKœÛY\
+ŒŠBˆY]YHØ[\Kœ™XYØ]\Ê
+BˆYˆˆ‘ÕRWÔÓSÒÑWÑQUQˆ›İ[ˆY]Y‚ˆ˜Z\ÙH\ÜÙ\[Û‘\œ›ÜŠšÙ^X›Ø\™[œ][™İ›
+ÔÈY›İ\]HHÜ[™Yš[HŠBˆYˆY]YOHš[\—ÜØ]™Y
+Èˆ‘ÕRWÔÓSÒÑWÑQUQ‚ˆ˜Z\ÙH\ÜÙ\[Û‘\œ›ÜŠˆšÙ^X›Ø\™Y]Ú[™ÙY[™^XİYÛİ\˜ÙH]\ÎˆÙY]Y\ŸHŠBˆÚ[™İË˜Ø\\™WØ\×Ú[XYÙJ
+KœØ]™Jİ]]ÈŒYY]Yœ™ÈŠBˆ™XÛÜ™
+šÙ^X›Ø\™ÙY]Ø[™ÜØ]™H‹Ø]™YØ]\Ï[[ŠY]Y
+JB‚ˆ[™×ØÛİ[Hˆ[™Û™HHØ[\Kœ™XYØ]\Ê
+Bˆ›ÜˆÈ[ˆ˜[™ÙJ[Šˆ‘ÕRWÔÓSÒÑWÑQUQŠH
+ÈŠN‚ˆYˆ[™Û™HOHš[\—ÜØ]™Y‚ˆœ™XZÂˆ™]š[İ\ÈH[™Û™BˆÚ[™İË\WÚÙ^\Ê—ˆŠBˆÚ[™İË\WÚÙ^\Ê—œÈŠBˆ[YKœÛY\
+ŒMJBˆ[™Û™HHØ[\Kœ™XYØ]\Ê
+Bˆ[™×ØÛİ[
+ÏHBˆYˆ›İ[™Û™Kœİ\İÚ]
+š[\—ÜØ]™Y
+HÜˆ[Š[™Û™JHH[Š™]š[İ\ÊN‚ˆ˜Z\ÙH\ÜÙ\[Û‘\œ›ÜŠˆİ›
+ÖˆY›İ›ÙÜ™\ÜÚ]™[H[™ÈH\[™Y^ˆİ[™Û™H\ŸHŠBˆYˆ[™Û™HOHš[\—ÜØ]™Y‚ˆ˜Z\ÙH\ÜÙ\[Û‘\œ›ÜŠˆ˜›İ[™Yİ›
+ÖˆÙ\]Y[˜ÙHY›İ™\İÜ™HÜšYÚ[˜[]\Îˆİ[™Û™H\ŸHŠBˆÚ[™İË˜Ø\\™WØ\×Ú[XYÙJ
+KœØ]™Jİ]]ÈŒK][™Ëœ™ÈŠBˆ™XÛÜ™
+[™×Ø[™ÜØ]™H‹[™×Üİ\Ï][™×ØÛİ[
+B‚ˆ›ÜˆÈ[ˆ˜[™ÙJ[™×ØÛİ[
+N‚ˆ™]š[İ\ÈHØ[\Kœ™XYØ]\Ê
+BˆÚ[™İË\WÚÙ^\Ê—HŠBˆÚ[™İË\WÚÙ^\Ê—œÈŠBˆ[YKœÛY\
+ŒMJBˆ™YÛ™HHØ[\Kœ™XYØ]\Ê
+BˆYˆ›İ™YÛ™Kœİ\İÚ]
+™]š[İ\ÊHÜˆ[Š™YÛ™JHH[Š™]š[İ\ÊN‚ˆ˜Z\ÙH\ÜÙ\[Û‘\œ›ÜŠˆİ›
+ÖHY›İ›ÙÜ™\ÜÚ]™[H™YÈH^ˆÜ™YÛ™H\ŸHŠBˆ™YÛ™HHØ[\Kœ™XYØ]\Ê
+BˆYˆ™YÛ™HOHš[\—ÜØ]™Y
+Èˆ‘ÕRWÔÓSÒÑWÑQUQ‚ˆ˜Z\ÙH\ÜÙ\[Û‘\œ›ÜŠˆ˜›İ[™Yİ›
+ÖHÙ\]Y[˜ÙHY›İ™\İÜ™HHY]Y^ˆÜ™YÛ™H\ŸHŠBˆÚ[™İË˜Ø\\™WØ\×Ú[XYÙJ
+KœØ]™Jİ]]ÈŒL\™YËœ™ÈŠBˆ™XÛÜ™
+œ™Y×Ø[™ÜØ]™H‹™Y×Üİ\Ï][™×ØÛİ[
+B‚ˆÚ[™İË˜ÛÜÙJ
+Bˆ\ØZ]Ù›Ü—Ü›ØÙ\Ü×Ù^]
+[Y[İ]LŒ
+Bˆ™XÛÜ™
+˜ÛÜÙWØ\XØ][ÛˆŠB‚ˆ\H\XØ][ÛŠ˜XÚÙ[™HÚ[ŒÌˆŠKœİ\
+ˆ‰ÈÙ^_HˆÜØ[\_H‰Ë[Y[İ]LÌˆ
+BˆÚ[™İÈH\ÜİÚ[™İÊ
+BˆÚ[™İËØZ]
+š\ÚX›H[˜X›Y‹[Y[İ]MJBˆÚ[™İËœÙ]Ù›Øİ\Ê
+Bˆ™\İ\YHÚ[™İË˜Ø\\™WØ\×Ú[XYÙJ
+Bˆ™\İ\YœØ]™Jİ]]ÈŒLK\™\İ\œ™ÈŠBˆYˆˆ‘ÕRWÔÓSÒÑWÑQUQˆ›İ[ˆØ[\Kœ™XYØ]\Ê
+N‚ˆ˜Z\ÙH\ÜÙ\[Û‘\œ›ÜŠœØ]™YØİ[Y[ÛÛ[Ø\È›İ™\Ù\™YY\ˆ™\İ\ŠBˆ™XÛÜ™
+œ™\İ\Ø[™Ü™[Ü[—ÜØ]™YÙØİ[Y[‹ØÜ™Y[œÚİÜÚ^™O[\İ
+™\İ\YœÚ^™JJBˆÚ[™İË˜ÛÜÙJ
+Bˆ\ØZ]Ù›Ü—Ü›ØÙ\Ü×Ù^]
+[Y[İ]LŒ
+Bˆ™XÛÜ™
+˜ÛÜÙWØY\—Ü™\İ\ŠB‚ˆİ\›ÜØ[\HHİ]]È™İZK\Û[ÚÙK˜İ\›‚ˆİ\›ÜÛİ\˜ÙHH
+ˆ	ŞÕ^šY[˜[YHH›ÚÈŸW—‰Âˆ	ŞÕ^™[˜[YHHŸW—‰ÂˆØØ[
+˜[YW_W—ˆ‚ˆ
+Bˆİ\›ÜØ[\KÜš]Wİ^
+İ\›ÜÛİ\˜ÙK[˜ÛÙ[™ÏH˜\ØÚZH‹™]Û[™OHˆŠBˆ\H\XØ][ÛŠ˜XÚÙ[™HÚ[ŒÌˆŠKœİ\
+ˆ‰ÈÙ^_HˆØİ\›ÜØ[\_H‰Ë[Y[İ]LÌˆ
+BˆÚ[™İÈH\ÜİÚ[™İÊ
+BˆÚ[™İËØZ]
+š\ÚX›H[˜X›Y‹[Y[İ]MJBˆXY[™HH[YK[YJ
+H
+ÈLˆÚ[Hİ\›ÜØ[\K›˜[YK˜Ø\ÙY›Û
+
+H›İ[ˆÚ[™İËÚ[™İ×İ^
+
+K˜Ø\ÙY›Û
+
+H[™[YK[YJ
+HXY[™N‚ˆ[YKœÛY\
+ŒŠBˆÚ[™İÈH\ÜİÚ[™İÊ
+BˆYˆİ\›ÜØ[\K›˜[YK˜Ø\ÙY›Û
+
+H›İ[ˆÚ[™İËÚ[™İ×İ^
+
+K˜Ø\ÙY›Û
+
+N‚ˆ˜Z\ÙH\ÜÙ\[Û‘\œ›ÜŠˆ”ØZİ\˜HY›İÜ[ˆHİ\›š^\™NˆİÚ[™İËÚ[™İ×İ^
+
+H\ŸHŠBˆÚ[™İËœÙ]Ù›Øİ\Ê
+BˆÚ[™İË›X^[Z^™J
+Bˆ[YKœÛY\
+JBˆİ\›ÛÜ[—Ú[XYÙHHÚ[™İË˜Ø\\™WØ\×Ú[XYÙJ
+Bˆİ\›ÛÜ[—Ú[XYÙKœØ]™Jİ]]ÈŒL‹Xİ\›[Ü[‹œ™ÈŠBˆİ\›ØÛÛ›ÛHÛÛ˜\—Ø]ÛŠÚ[™İËĞÑ‘ŠBˆYˆİ\›ØÛÛ›Û\È›Û™N‚ˆ˜Z\ÙH\ÜÙ\[Û‘\œ›ÜŠİ\›™X[][YHŞ[^ÛÛ˜\ˆ]ÛˆØ\È›İ›İ[™ŠBˆİ\›İÛÛ˜\‹İ\›Ú[™^Hİ\›ØÛÛ›Ûˆİ\›Üİ]WØ™Y›Ü™HHÛÛ˜\—Üİ]Jİ\›İÛÛ˜\‹ĞÑ‘ŠBˆYˆ›İİ\›Üİ]WØ™Y›Ü™H	ˆN‚ˆYˆ›İİ\›Üİ]WØ™Y›Ü™H	ˆ‚ˆ˜Z\ÙH\ÜÙ\[Û‘\œ›ÜŠˆİ\›ÛÛ˜\ˆ]Ûˆ\È˜]]™[H\ØX›Yˆ—ÑÑUÕUOLØİ\›Üİ]WØ™Y›Ü™NŒHŠBˆÛXÚ×İÛÛ˜\—Ø]ÛŠİ\›İÛÛ˜\‹İ\›Ú[™^
+BˆXY[™HH[YK[YJ
+H
+ÈLˆİ\›Üİ]WØY\ˆHÛÛ˜\—Üİ]Jİ\›İÛÛ˜\‹ĞÑ‘ŠBˆÚ[H›İİ\›Üİ]WØY\ˆ	ˆH[™[YK[YJ
+HXY[™N‚ˆ[YKœÛY\
+ŒŠBˆİ\›Üİ]WØY\ˆHÛÛ˜\—Üİ]Jİ\›İÛÛ˜\‹ĞÑ‘ŠBˆYˆ›İİ\›Üİ]WØY\ˆ	ˆN‚ˆ˜Z\ÙH\ÜÙ\[Û‘\œ›ÜŠˆİ\›™X[][YHŞ[^ÛÛ˜\ˆY›İ™XÛÛYHÚXÚÙYY\ˆ[İ\ÙHÛXÚÎˆ‚ˆˆ•—ÑÑUÕUH™Y›Ü™OLØİ\›Üİ]WØ™Y›Ü™NŒKY\LØİ\›Üİ]WØY\ŒK‚ˆˆš][WÜ™Xİ^Øİ\›İÛÛ˜\‹˜]ÛŠİ\›Ú[™^
+Kœ™Xİ[™ÛJ
+_K‚ˆˆÛÛ˜\—Ü™Xİ^İÚ[ŒÌ™İZK‘Ù]Ú[™İÔ™Xİ
+İ\›İÛÛ˜\‹š[™J_H‚ˆ
+BˆXY[™HH[YK[YJ
+H
+ÈLˆ\œ›Ü—Û\İÈHÂˆÚ[›ÜˆÚ[[ˆÚ[™İË™\ØÙ[™[Ê
+BˆYˆÚ[˜Û\Ü×Û˜[YJ
+HOH”Ş\Ó\İšY]ÌÌˆˆ[™Ú[š\×İš\ÚX›J
+BˆBˆÚ[H›İ\œ›Ü—Û\İÈ[™[YK[YJ
+HXY[™N‚ˆ[YKœÛY\
+ŒŠBˆ\œ›Ü—Û\İÈHÂˆÚ[›ÜˆÚ[[ˆÚ[™İË™\ØÙ[™[Ê
+BˆYˆÚ[˜Û\Ü×Û˜[YJ
+HOH”Ş\Ó\İšY]ÌÌˆˆ[™Ú[š\×İš\ÚX›J
+BˆBˆÛÛ˜\—Ù\œ›Ü—Ü›İÜÈH[
+\œ›Ü—Û\İÖÌKœÙ[™ÛY\ÜØYÙJL
+JHYˆ\œ›Ü—Û\İÈ[ÙHˆX[X[Ù\œ›Ü—Ü›İÜÈHˆYˆÛÛ˜\—Ù\œ›Ü—Ü›İÜÈOH‚ˆÈXYÛ›ÜİXÈÛ›Nˆ\İ[™İZ\ÚHÛÛ˜\ˆ›İYšXØ][Ûˆ˜Z[\™Hœ›ÛBˆÈHØİ[Y[İ\KØÛÛ™šYİ\˜][Ûˆ›Ø›[HÚ]İ]™X][™È]\È\ÜË‚ˆÚ[™İËœÙ[™ÛY\ÜØYÙJLLKÌMMÌK
+HÈÓWĞÓÓSPS‘È—ĞÕT“ÔÖS•VÔ•S‚ˆXY[™HH[YK[YJ
+H
+ÈLˆÚ[H[YK[YJ
+HXY[™N‚ˆ\œ›Ü—Û\İÈHÂˆÚ[›ÜˆÚ[[ˆÚ[™İË™\ØÙ[™[Ê
+BˆYˆÚ[˜Û\Ü×Û˜[YJ
+HOH”Ş\Ó\İšY]ÌÌˆˆ[™Ú[š\×İš\ÚX›J
+BˆBˆYˆ\œ›Ü—Û\İÎ‚ˆX[X[Ù\œ›Ü—Ü›İÜÈH[
+\œ›Ü—Û\İÖÌKœÙ[™ÛY\ÜØYÙJL
+JBˆœ™XZÂˆ[YKœÛY\
+ŒŠBˆİ\›ÜŞ[^Ú[XYÙHHÚ[™İË˜Ø\\™WØ\×Ú[XYÙJ
+Bˆİ\›ÜŞ[^Ú[XYÙKœØ]™Jİ]]ÈŒLËXİ\›\™X[[YK\Ş[^œ™ÈŠBˆYˆÛÛ˜\—Ù\œ›Ü—Ü›İÜÈ‚ˆ˜Z\ÙH\ÜÙ\[Û‘\œ›ÜŠˆİ\›™X[][YHŞ[^Y›İÚİÈH^XİYÛÈXYÛ›ÜİXÜÎˆ‚ˆˆÛÛ˜\—Ü›İÜÏ^İÛÛ˜\—Ù\œ›Ü—Ü›İÜßKX[X[ØÛÛ[X[™Ü›İÜÏ^ÛX[X[Ù\œ›Ü—Ü›İÜßK‚ˆˆ•—ÑÑUÕUH™Y›Ü™OLØİ\›Üİ]WØ™Y›Ü™NŒKY\LØİ\›Üİ]WØY\ŒK‚ˆˆÛÛ˜\—ÚÛ™^Øİ\›İÛÛ˜\‹š[™_KÛÛ˜\—Ü™Xİ^İÚ[ŒÌ™İZK‘Ù]Ú[™İÔ™Xİ
+İ\›İÛÛ˜\‹š[™J_H‚ˆ
+Bˆ™XÛÜ™
+˜İ\›Û]™WÜŞ[^ÙXYÛ›ÜİX×Û\İ‹ÛÛ˜\—ØÚXÚÙYX›ÛÛ
+İ\›Üİ]WØY\ˆ	ˆJKˆXYÛ›ÜİX×Ü›İÜÏ]ÛÛ˜\—Ù\œ›Ü—Ü›İÜÊB‚ˆ˜Z[˜›İ×ØÛÛ›ÛHÛÛ˜\—Ø]ÛŠÚ[™İËĞÑ‘
+BˆYˆ˜Z[˜›İ×ØÛÛ›Û\È›Û™N‚ˆ˜Z\ÙH\ÜÙ\[Û‘\œ›ÜŠœ˜Z[˜›İÈœ˜XÚÙ]ÛÛ˜\ˆ]ÛˆØ\È›İ™\Ù[ŠBˆ˜Z[˜›İ×İÛÛ˜\‹˜Z[˜›İ×Ú[™^H˜Z[˜›İ×ØÛÛ›Ûˆ˜Z[˜›İ×Üİ]HHÛÛ˜\—Üİ]J˜Z[˜›İ×İÛÛ˜\‹ĞÑ‘
+BˆYˆ›İ˜Z[˜›İ×Üİ]H	ˆN‚ˆYˆ›İ˜Z[˜›İ×Üİ]H	ˆ‚ˆ˜Z\ÙH\ÜÙ\[Û‘\œ›ÜŠˆ”˜Z[˜›İÈÛÛ˜\ˆ]Ûˆ\È˜]]™[H\ØX›Yˆ—ÑÑUÕUOLÜ˜Z[˜›İ×Üİ]NŒHŠBˆÛXÚ×İÛÛ˜\—Ø]ÛŠ˜Z[˜›İ×İÛÛ˜\‹˜Z[˜›İ×Ú[™^
+Bˆ[YKœÛY\
+JBˆ˜Z[˜›İ×Üİ]HHÛÛ˜\—Üİ]J˜Z[˜›İ×İÛÛ˜\‹ĞÑ‘
+BˆYˆ›İ˜Z[˜›İ×Üİ]H	ˆN‚ˆ˜Z\ÙH\ÜÙ\[Û‘\œ›ÜŠœ˜Z[˜›İÈœ˜XÚÙ]ÛÛ˜\ˆY›İ™XÛÛYHÚXÚÙYY\ˆ[İ\ÙHÛXÚÈŠBˆ˜Z[˜›İ×Ú[XYÙHHÚ[™İË˜Ø\\™WØ\×Ú[XYÙJ
+Bˆ˜Z[˜›İ×Ú[XYÙKœØ]™Jİ]]ÈŒM\˜Z[˜›İËXœ˜XÚÙ]Ëœ™ÈŠBˆœ˜XÚÙ]Ü^[ÈHÂˆ˜Z[˜›İ×Ú[XYÙK˜ÛÛ™\
+”‘ĞˆŠK˜Ü›Ü
+›Ş
+K™Ù]]J
+Bˆ›Üˆ›Ş[ˆ
+
+Ì‹LL
+K
+N‹LŒ‹L
+JBˆBˆØ]\˜]YØœ˜XÚÙ]Ü^[ÈHİ[JˆH›Üˆ^[È[ˆœ˜XÚÙ]Ü^[È›Üˆ™YÜ™Y[‹›YH[ˆ^[ÂˆYˆX^
+™YÜ™Y[‹›YJHHZ[Š™YÜ™Y[‹›YJHHˆ
+BˆYˆØ]\˜]YØœ˜XÚÙ]Ü^[È‚ˆ˜Z\ÙH\ÜÙ\[Û‘\œ›ÜŠˆœ˜Z[˜›İÈœ˜XÚÙ]ÛÛÜœÈÙ\™H›İš\ÚX›HÛˆH™X[İ\›Ûİ\˜ÙHØÜ™Y[œÚİˆ‚ˆˆœØ]\˜]Y^[Ï^ÜØ]\˜]YØœ˜XÚÙ]Ü^[ßH‚ˆ
+Bˆ™XÛÜ™
+œ˜Z[˜›İ×Øœ˜XÚÙ]İÛÛ˜\—Ø[™ØÛÛÜ—Ü^[È‹ÛÛ˜\—ØÚXÚÙYX›ÛÛ
+˜Z[˜›İ×Üİ]H	ˆJKˆØ]\˜]YØœ˜XÚÙ]Ü^[Ï\Ø]\˜]YØœ˜XÚÙ]Ü^[ÊBˆÚ[™İË˜ÛÜÙJ
+Bˆ\ØZ]Ù›Ü—Ü›ØÙ\Ü×Ù^]
+[Y[İ]LŒ
+Bˆ™XÛÜ™
+˜ÛÜÙWØİ\›İ\İØ\XØ][ÛˆŠB‚ˆ›ÛÜØ[\HHİ]]È™İZK\Û[ÚÙKY›Û˜Ü‚ˆ›ÛÛÜšYÚ[˜[H
+ˆš[XZ[Š
+H×—ˆ‚ˆˆ[˜[YHHN×—ˆ‚ˆˆYˆ
+˜[YJH×—ˆ‚ˆˆ˜[YHH×—ˆ‚ˆˆW—ˆ‚ˆˆ™]\›ˆ˜[YN×—ˆ‚ˆŸW—ˆ‚ˆ
+K™[˜ÛÙJ˜\ØÚZHŠBˆ›ÛÜØ[\KÜš]WØ]\Ê›ÛÛÜšYÚ[˜[
+Bˆ\H\XØ][ÛŠ˜XÚÙ[™HÚ[ŒÌˆŠKœİ\
+‰ÈÙ^_HˆÙ›ÛÜØ[\_H‰Ë[Y[İ]LÌ
+BˆÚ[™İÈH\ÜİÚ[™İÊ
+BˆÚ[™İËØZ]
+š\ÚX›H[˜X›Y‹[Y[İ]MJBˆXY[™HH[YK[YJ
+H
+ÈLˆÚ[H›ÛÜØ[\K›˜[YK˜Ø\ÙY›Û
+
+H›İ[ˆÚ[™İËÚ[™İ×İ^
+
+K˜Ø\ÙY›Û
+
+H[™[YK[YJ
+HXY[™N‚ˆ[YKœÛY\
+ŒŠBˆÚ[™İÈH\ÜİÚ[™İÊ
+BˆYˆ›ÛÜØ[\K›˜[YK˜Ø\ÙY›Û
+
+H›İ[ˆÚ[™İËÚ[™İ×İ^
+
+K˜Ø\ÙY›Û
+
+N‚ˆ˜Z\ÙH\ÜÙ\[Û‘\œ›ÜŠˆ”ØZİ\˜HY›İÜ[ˆHÛÙKY›Ûš^\™NˆİÚ[™İËÚ[™İ×İ^
+
+H\ŸHŠBˆ][Xİ\œÛÜ—ØÛÛ›ÛHÛÛ˜\—Ø]ÛŠÚ[™İËĞÑÊHÈ™]\™YÛÛ˜\ˆÛÛ[X[™QˆYˆ][Xİ\œÛÜ—ØÛÛ›Û\È›İ›Û™N‚ˆ˜Z\ÙH\ÜÙ\[Û‘\œ›ÜŠ›][KXİ\œÛÜˆÛÛ˜\ˆ]ÛˆÚİ[™H™[[İ™YŠBˆ™XÛÜ™
+›][WØİ\œÛÜ—İÛÛ˜\—Ø]Û—Ü™[[İ™YŠBˆÈ›Û[™È\È[[[Û˜[H\ØX›YHY˜][È[˜X›H]^XÚ]BˆÈ\™HÛÈ\È[YÜ˜][ÛˆØ\ÙH\İÈ›Û[™ÈÚ]˜Z[˜›İÈœ˜XÚÙ]Ë‚ˆÚ[™İËœÙ]Ù›Øİ\Ê
+Bˆ[YKœÛY\
+ŒÊBˆÚ[™İË›X^[Z^™J
+BˆÚ[™İË˜ÛXÚ×Ú[œ]
+ÛÛÜ™ÏJLLŠJBˆ›ÛØÛÛ›ÛHÛÛ˜\—Ø]ÛŠÚ[™İËÌMMÍJHÈ—ĞÓÑQ“ÓÕÑÑÓBˆYˆ›ÛØÛÛ›Û\È›Û™N‚ˆ˜Z\ÙH\ÜÙ\[Û‘\œ›ÜŠ˜ÛÙKY›ÛÛÛ˜\ˆ]ÛˆØ\È›İ›İ[™ŠBˆ›ÛİÛÛ˜\‹›ÛÚ[™^H›ÛØÛÛ›ÛˆYˆ›İ
+ÛÛ˜\—Üİ]J›ÛİÛÛ˜\‹ÌMMÍJH	ˆ
+N‚ˆ˜Z\ÙH\ÜÙ\[Û‘\œ›ÜŠ¹¢¦8à¢¸àgøàgøàoÈÛÛ˜\ˆXİ[Ûˆ\È\ØX›YÚ[H›Û[™È\È]]ÈY˜][[Ù™ˆİ]HŠBˆ›ÛÚ[š]X[HÚ[™İË˜Ø\\™WØ\×Ú[XYÙJ
+BˆÛXÚ×İÛÛ˜\—Ø]ÛŠ›ÛİÛÛ˜\‹›ÛÚ[™^
+Bˆ[YKœÛY\
+ŒÊBˆ›ÛÙš\œİØÛXÚÈHÚ[™İË˜Ø\\™WØ\×Ú[XYÙJ
+BˆYˆ›İ
+ÛÛ˜\—Üİ]J›ÛİÛÛ˜\‹ÌMMÍJH	ˆJN‚ˆ˜Z\ÙH\ÜÙ\[Û‘\œ›ÜŠ¹¢¦8à¢¸àgøàgøàoÈÛÛ˜\ˆ]ÛˆY›İİ^Hİ[šÙ[ˆY\ˆÛÛ\Ú[™ÈŠBˆš\œİØÛXÚ×ØÚ[™ÙHHİ[J[XYÙTİ]”İ]
+[XYÙPÚÜË™Y™™\™[˜ÙJˆ›ÛÚ[š]X[˜ÛÛ™\
+”‘ĞˆŠK˜Ü›Ü
+
+KÌÌ
+JKˆ›ÛÙš\œİØÛXÚË˜ÛÛ™\
+”‘ĞˆŠK˜Ü›Ü
+
+KÌÌ
+JKˆ
+JKœİ[JBˆYˆš\œİØÛXÚ×ØÚ[™ÙHL‚ˆ˜Z\ÙH\ÜÙ\[Û‘\œ›ÜŠHš\œİ9¢¦8à¢¸àgøàgøàoÈÛXÚÈY›İ[˜X›H[™›ÛHİ\œ™[›ØÚÈŠBˆÚ[™İË›Y[WÜÙ[Xİ
+“Ü[Û‹OÛÛ[[ÛˆÙ][™ÜÈŠBˆÙ][™ÜÈH\Ú[™İÊ]OHÛÛ[[ÛˆÙ][™ÈŠBˆÙ][™ÜËØZ]
+š\ÚX›H[˜X›Y‹[Y[İ]LMJBˆ›ÛÙ™X]\™HHÙ[XİÜÙ][™Ü×ØÛÛ›Û
+Ù][™ÜËMÍŒK]ÛˆŠBˆYˆ[
+›ÛÙ™X]\™K™Ù]ØÚXÚ×Üİ]J
+JHOHN‚ˆ˜Z\ÙH\ÜÙ\[Û‘\œ›ÜŠ\Ú[™È9¢¦8à¢¸àgøàgøàoÈY›İ[˜X›HHÛÙKY›Û™X]\™HŠBˆÙ][™ÜË˜Ú[İÚ[™İÊÛÛ›ÛÚYLŠK˜ÛXÚ×Ú[œ]
+
+BˆÙ][™ÜËØZ]Û›İ
+š\ÚX›H‹[Y[İ]LL
+BˆÛXÚ×İÛÛ˜\—Ø]ÛŠ›ÛİÛÛ˜\‹›ÛÚ[™^
+Bˆ[YKœÛY\
+ŒÊBˆ›ÛØ™Y›Ü™HHÚ[™İË˜Ø\\™WØ\×Ú[XYÙJ
+BˆÈHÚ]œ›ÛˆÚ]È[ˆHÚY\ˆÛËXÛÛ[[ˆİ]\È\İHÙXÛÛ™ÛÛ[[ˆÛË‚ˆÚ[™İË˜ÛXÚ×Ú[œ]
+ÛÛÜ™ÏJMKLŠJBˆ[YKœÛY\
+ŒÊBˆİ]\—ØÛÛ\ÙYHÚ[™İË˜Ø\\™WØ\×Ú[XYÙJ
+Bˆİ]\—ØÚ[™ÙHHİ[J[XYÙTİ]”İ]
+[XYÙPÚÜË™Y™™\™[˜ÙJˆ›ÛØ™Y›Ü™K˜ÛÛ™\
+”‘ĞˆŠK˜Ü›Ü
+
+ÌÌ
+JKˆİ]\—ØÛÛ\ÙY˜ÛÛ™\
+”‘ĞˆŠK˜Ü›Ü
+
+ÌÌ
+JKˆ
+JKœİ[JBˆYˆİ]\—ØÚ[™ÙHL‚ˆ˜Z\ÙH\ÜÙ\[Û‘\œ›ÜŠˆ˜ÛXÚÚ[™ÈHš\ÚX›H›Ûİ]\ˆY›İÛÛ\ÙHH›ØÚÎˆÙİ]\—ØÚ[™Ù_HŠBˆÚ[™İË˜ÛXÚ×Ú[œ]
+ÛÛÜ™ÏJŒ‹LŠJBˆ[YKœÛY\
+ŒÊBˆİ]\—Ù^[™YHÚ[™İË˜Ø\\™WØ\×Ú[XYÙJ
+Bˆİ]\—Ü™\İÜ™WØÚ[™ÙHHİ[J[XYÙTİ]”İ]
+[XYÙPÚÜË™Y™™\™[˜ÙJˆ›ÛØ™Y›Ü™K˜ÛÛ™\
+”‘ĞˆŠK˜Ü›Ü
+
+ÌÌ
+JKˆİ]\—Ù^[™Y˜ÛÛ™\
+”‘ĞˆŠK˜Ü›Ü
+
+ÌÌ
+JKˆ
+JKœİ[JBˆYˆİ]\—Ü™\İÜ™WØÚ[™ÙHˆİ]\—ØÚ[™ÙN‚ˆ˜Z\ÙH\ÜÙ\[Û‘\œ›ÜŠ˜ÛXÚÚ[™ÈHšYÚYÙHÙˆH›Ûİ]\ˆY›İ™\İÜ™HH›ØÚÈŠBˆYˆ›ÛÜØ[\Kœ™XYØ]\Ê
+HOH›ÛÛÜšYÚ[˜[‚ˆ˜Z\ÙH\ÜÙ\[Û‘\œ›ÜŠ™İ]\ˆ›Û[™ÈÚ[™ÙYHÛİ\˜ÙHš[HŠBˆÛXÚ×İÛÛ˜\—Ø]ÛŠ›ÛİÛÛ˜\‹›ÛÚ[™^
+Bˆ[YKœÛY\
+JBˆ›ÛØÛÛ\ÙYHÚ[™İË˜Ø\\™WØ\×Ú[XYÙJ
+Bˆ›ÛØÛÛ\ÙYœØ]™Jİ]]ÈŒM‹XÛÙY›ÛXÛÛ\ÙYœ™ÈŠBˆ›ÛØÚ[™ÙHHİ[J[XYÙTİ]”İ]
+[XYÙPÚÜË™Y™™\™[˜ÙJˆ›ÛØ™Y›Ü™K˜ÛÛ™\
+”‘ĞˆŠK˜Ü›Ü
+
+KÌÌ
+JKˆ›ÛØÛÛ\ÙY˜ÛÛ™\
+”‘ĞˆŠK˜Ü›Ü
+
+KÌÌ
+JKˆ
+JKœİ[JBˆYˆ›ÛØÚ[™ÙHL‚ˆ˜Z\ÙH\ÜÙ\[Û‘\œ›ÜŠˆ˜ÛÙKY›ÛÛÛ˜\ˆXİ[ÛˆY›İš\ÚX›HÚ[™ÙHHY]ÜˆÙ›ÛØÚ[™Ù_HŠBˆYˆ›ÛÜØ[\Kœ™XYØ]\Ê
+HOH›ÛÛÜšYÚ[˜[‚ˆ˜Z\ÙH\ÜÙ\[Û‘\œ›ÜŠ˜ÛÛ\Ú[™ÈH›ØÚÈÚ[™ÙYHØ]™YÛİ\˜ÙH^ŠBˆ˜Z[˜›İ×ØÛÛ›ÛHÛÛ˜\—Ø]ÛŠÚ[™İËĞÑ‘
+BˆYˆ˜Z[˜›İ×ØÛÛ›Û\È›Û™N‚ˆ˜Z\ÙH\ÜÙ\[Û‘\œ›ÜŠœ˜Z[˜›İÈœ˜XÚÙ]ÛÛ˜\ˆ]ÛˆØ\È›İ™\Ù[™\ÚYHH›ÛÛÛ›ÛŠBˆ˜Z[˜›İ×İÛÛ˜\‹˜Z[˜›İ×Ú[™^H˜Z[˜›İ×ØÛÛ›ÛˆYˆÛÛ˜\—Üİ]J˜Z[˜›İ×İÛÛ˜\‹ĞÑ‘
+H	ˆN‚ˆÛXÚ×İÛÛ˜\—Ø]ÛŠ˜Z[˜›İ×İÛÛ˜\‹˜Z[˜›İ×Ú[™^
+BˆÛXÚ×İÛÛ˜\—Ø]ÛŠ˜Z[˜›İ×İÛÛ˜\‹˜Z[˜›İ×Ú[™^
+Bˆ[YKœÛY\
+ŒÊBˆ›ÛYİÚ]Ü˜Z[˜›İÈHÚ[™İË˜Ø\\™WØ\×Ú[XYÙJ
+Bˆ[\˜Xİ[Û—ØÚ[™ÙHHİ[J[XYÙTİ]”İ]
+[XYÙPÚÜË™Y™™\™[˜ÙJˆ›ÛØÛÛ\ÙY˜ÛÛ™\
+”‘ĞˆŠK˜Ü›Ü
+
+KÌÌ
+JKˆ›ÛYİÚ]Ü˜Z[˜›İË˜ÛÛ™\
+”‘ĞˆŠK˜Ü›Ü
+
+KÌÌ
+JKˆ
+JKœİ[JBˆYˆ[\˜Xİ[Û—ØÚ[™ÙHH›ÛØÚ[™ÙN‚ˆ˜Z\ÙH\ÜÙ\[Û‘\œ›ÜŠˆ™[˜X›[™È˜Z[˜›İÈœ˜XÚÙ]È^[™YÜˆİXœİ[X[HÚ[™ÙYH›ÛY›ØÚÎˆ‚ˆˆ™›Û[O^Ù›ÛØÚ[™Ù_K[\˜Xİ[Ûˆ[O^Ú[\˜Xİ[Û—ØÚ[™Ù_H‚ˆ
+BˆÛXÚ×İÛÛ˜\—Ø]ÛŠ›ÛİÛÛ˜\‹›ÛÚ[™^
+Bˆ[YKœÛY\
+ŒÊBˆ›ÛÙ^[™YHÚ[™İË˜Ø\\™WØ\×Ú[XYÙJ
+BˆYˆÛÛ˜\—Üİ]J›ÛİÛÛ˜\‹ÌMMÍJH	ˆN‚ˆ˜Z\ÙH\ÜÙ\[Û‘\œ›ÜŠ¹¢¦8à¢¸àgøàgøàoÈÛÛ˜\ˆ]Ûˆİ^YYİ[šÙ[ˆY\ˆ^[™[™ÈŠBˆ›ÛÙ^[™YœØ]™Jİ]]ÈŒMËXÛÙY›ÛY^[™Yœ™ÈŠBˆ›ÛÙ^[™ØÚ[™ÙWİÚ]Ü˜Z[˜›İÈHİ[J[XYÙTİ]”İ]
+[XYÙPÚÜË™Y™™\™[˜ÙJˆ›ÛYİÚ]Ü˜Z[˜›İË˜ÛÛ™\
+”‘ĞˆŠK˜Ü›Ü
+
+KÌÌ
+JKˆ›ÛÙ^[™Y˜ÛÛ™\
+”‘ĞˆŠK˜Ü›Ü
+
+KÌÌ
+JKˆ
+JKœİ[JBˆYˆ›ÛÙ^[™ØÚ[™ÙWİÚ]Ü˜Z[˜›İÈL‚ˆ˜Z\ÙH\ÜÙ\[Û‘\œ›ÜŠˆ˜ÛÙKY›Û^[™Xİ[ÛˆY›İš\ÚX›H™\İÜ™HH›ØÚÈÚ[H˜Z[˜›İÈœ˜XÚÙ]ÈÙ\™H[˜X›Yˆ‚ˆˆ™[O^Ù›ÛÙ^[™ØÚ[™ÙWİÚ]Ü˜Z[˜›İßH‚ˆ
+BˆÛXÚ×İÛÛ˜\—Ø]ÛŠ˜Z[˜›İ×İÛÛ˜\‹˜Z[˜›İ×Ú[™^
+BˆÚ[™İË›Y[WÜÙ[Xİ
+“Ü[Û‹OÛÛ[[ÛˆÙ][™ÜÈŠBˆÙ][™ÜÈH\Ú[™İÊ]OHÛÛ[[ÛˆÙ][™ÈŠBˆÙ][™ÜËØZ]
+š\ÚX›H[˜X›Y‹[Y[İ]LMJBˆ›ÛÙ™X]\™HHÙ[XİÜÙ][™Ü×ØÛÛ›Û
+Ù][™ÜËMÍŒK]ÛˆŠBˆYˆ[
+›ÛÙ™X]\™K™Ù]ØÚXÚ×Üİ]J
+JHOH‚ˆ›ÛÙ™X]\™K˜ÛXÚ×Ú[œ]
+
+BˆYˆ[
+›ÛÙ™X]\™K™Ù]ØÚXÚ×Üİ]J
+JHOH‚ˆ˜Z\ÙH\ÜÙ\[Û‘\œ›ÜŠ˜Ûİ[›İ™\İÜ™HÛÙH›Û[™ÈÈ]È\ØX›YY˜][Y\ˆ[\˜Xİ[Ûˆ\İŠBˆÙ][™ÜË˜Ú[İÚ[™İÊÛÛ›ÛÚYLJK˜ÛXÚÊ
+BˆÙ][™ÜËØZ]Û›İ
+š\ÚX›H‹[Y[İ]LL
+Bˆ™XÛÜ™
+˜ÛÙWÙ›ÛØÛÛ\ÙWÙ^[™Ø[™ÜÛİ\˜ÙWÜ™\Ù\˜][Ûˆ‹ˆÛÛ\ÙYÜ^[Ù[OY›ÛØÚ[™ÙKˆ^[™YİÚ[WÜ˜Z[˜›İ×Ü^[Ù[OY›ÛÙ^[™ØÚ[™ÙWİÚ]Ü˜Z[˜›İËˆ›ÛYİÚ]Ü˜Z[˜›İ×Ü^[Ù[OZ[\˜Xİ[Û—ØÚ[™ÙK^[™YİÚ[WÜ˜Z[˜›İ×Ù[˜X›YUYKˆÚYWÙİ]\—ÙYÙWØÛXÚÏUYJBˆÚ[™İË˜ÛÜÙJ
+Bˆ\ØZ]Ù›Ü—Ü›ØÙ\Ü×Ù^]
+[Y[İ]LŒ
+B‚ˆÜİ—ÜØ[\HHİ]]È™İZK\Û[ÚÙK˜Üİˆ‚ˆÜİ—ÛÜšYÚ[˜[Hˆ“˜[YK˜[YW—˜[KW—˜™]K——ˆ‚ˆÜİ—ÜØ[\KÜš]WØ]\ÊÜİ—ÛÜšYÚ[˜[
+Bˆ\H\XØ][ÛŠ˜XÚÙ[™HÚ[ŒÌˆŠKœİ\
+‰ÈÙ^_HˆØÜİ—ÜØ[\_H‰Ë[Y[İ]LÌ
+BˆÚ[™İÈH\ÜİÚ[™İÊ
+BˆÚ[™İËØZ]
+š\ÚX›H[˜X›Y‹[Y[İ]MJBˆXY[™HH[YK[YJ
+H
+ÈLˆÚ[HÜİ—ÜØ[\K›˜[YK˜Ø\ÙY›Û
+
+H›İ[ˆÚ[™İËÚ[™İ×İ^
+
+K˜Ø\ÙY›Û
+
+H[™[YK[YJ
+HXY[™N‚ˆ[YKœÛY\
+ŒŠBˆÚ[™İÈH\ÜİÚ[™İÊ
+BˆYˆÜİ—ÜØ[\K›˜[YK˜Ø\ÙY›Û
+
+H›İ[ˆÚ[™İËÚ[™İ×İ^
+
+K˜Ø\ÙY›Û
+
+N‚ˆ˜Z\ÙH\ÜÙ\[Û‘\œ›ÜŠˆ”ØZİ\˜HY›İÜ[ˆHÔÕˆš^\™NˆİÚ[™İËÚ[™İ×İ^
+
+H\ŸHŠBˆÚ[™İË›X^[Z^™J
+BˆÜİ—ØÛÛ[X[™ÚYÈHÌÌNNM‹ÌNNMÌNNMKÌNNLËÌNNL‹ÌNNLWBˆYˆ[JÛÛ˜\—Ø]ÛŠÚ[™İËÛÛ[X[™ÚY
+H\È›İ›Û™H›ÜˆÛÛ[X[™ÚY[ˆÜİ—ØÛÛ[X[™ÚYÊN‚ˆ˜Z\ÙH\ÜÙ\[Û‘\œ›ÜŠ›Û™HÜˆ[Ü™HÔÕˆÛÛ[X[™È\™Hİ[ÚİÛˆ\È[š[˜Ù[Y[]ÛÛ˜\ˆ]ÛœÈŠBˆXZ[—ÛY[HHÚ[ŒÌ™İZK‘Ù]Y[JÚ[™İËš[™JBˆÜÛ]™[ÛX™[ÈHÂˆY[WÚ][Wİ^
+XZ[—ÛY[K[™^
+Bˆœ™\XÙJ‰ˆ‹ˆŠKœİš\
+
+Kœ™[[İ™\İY™š^
+ŠŠHŠKœ™[[İ™\İY™š^
+Š
+HŠBˆ›Üˆ[™^[ˆ˜[™ÙJÚ[ŒÌ™İZK‘Ù]Y[R][PÛİ[
+XZ[—ÛY[JJBˆBˆYˆÔÕˆˆ›İ[ˆÜÛ]™[ÛX™[ÈÜˆÜÛ]™[ÛX™[Ëš[™^
+ÔÕˆŠHOHÜÛ]™[ÛX™[Ëš[™^
+’[ŠH
+ÈN‚ˆ˜Z\ÙH\ÜÙ\[Û‘\œ›ÜŠˆÔÕˆÜ[]™[Y[H\È›İ[[YYX][HÈHšYÚÙˆ[ˆİÜÛ]™[ÛX™[È\ŸHŠBˆÜİ—İÜÚ[™^HÜÛ]™[ÛX™[Ëš[™^
+ÔÕˆŠBˆÜİ—ÛY[HHÚ[ŒÌ™İZK‘Ù]İX“Y[JXZ[—ÛY[KÜİ—İÜÚ[™^
+BˆYˆ›İÜİ—ÛY[N‚ˆ˜Z\ÙH\ÜÙ\[Û‘\œ›ÜŠÔÕˆÜ[]™[Y[H\È›È˜]]™HÜ\[™HŠBˆÈØZİ\˜HZ[ÈİÛ™\‹Y˜]ÛˆİX›Y[H[šY\ÈÛˆÓWÒS’UQS•TÔTˆÜ[‚ˆÈHXİX[Y[H™Y›Ü™H[œÜXİ[™È]ÈÛÛ[X[™QÈÜˆZÚ[™È]šY[˜ÙK‚ˆÛXÚ×ÛY[WÜÜÚ][ÛŠÚ[™İËš[™KXZ[—ÛY[KÜİ—İÜÚ[™^
+BˆXY[™HH[YK[YJ
+H
+ÈBˆÚ[HÚ[ŒÌ™İZK‘Ù]Y[R][PÛİ[
+Üİ—ÛY[JHOHˆ[™[YK[YJ
+HXY[™N‚ˆ[YKœÛY\
+ŒJBˆ^XİYØÜİ—Ú][\ÈHÂˆ•ÙÙÛHÔÕˆX›HšY]È‹ÔÕˆ\Ü^HÜ[ÛœË‹‹ˆ‹•˜[Y]HÔÕˆ‹ˆ‘š[\ˆİ\œ™[ÛÛ[[‹‹‹ˆ‹”ÛÜİ\œ™[ÛÛ[[‹‹‹ˆ‹‘Y]›İÜÈ[™ÛÛ[[œË‹‹ˆ‹ˆBˆ^XİYØÜİ—ÚYÈHÌÌNNM‹ÌNNMÌNNMKÌNNLËÌNNL‹ÌNNLWBˆÜİ—ØÛÛ[X[™ÚY×Ú[—ÛY[HHÂˆÚ[ŒÌ™İZK‘Ù]Y[R][RQ
+Üİ—ÛY[K[™^
+Bˆ›Üˆ[™^[ˆ˜[™ÙJÚ[ŒÌ™İZK‘Ù]Y[R][PÛİ[
+Üİ—ÛY[JJBˆBˆYˆÜİ—ØÛÛ[X[™ÚY×Ú[—ÛY[HOH^XİYØÜİ—ÚYÎ‚ˆ˜Z\ÙH\ÜÙ\[Û‘\œ›ÜŠˆÔÕˆY[HÛÛ[X[™QËÛÜ™\ˆY™™\ˆœ›ÛHH^XİYÛÛ[X[™Îˆ‚ˆˆØÜİ—ØÛÛ[X[™ÚY×Ú[—ÛY[H\ŸH‚ˆ
+Bˆ][WÜ™XİÈHÛY[WÚ][WÜ™Xİ
+Ú[™İËš[™KÜİ—ÛY[K[™^
+H›Üˆ[™^[ˆ˜[™ÙJŠWBˆY[WÜØÜ™Y[œÚİH[XYÙQÜ˜X‹™Ü˜XŠ
+K˜ÛÛ™\
+”‘ĞˆŠBˆY[WØ›İ[™ÈH
+ˆZ[Š™XİÌH›Üˆ™Xİ[ˆ][WÜ™XİÊHHˆZ[Š™XİÌWH›Üˆ™Xİ[ˆ][WÜ™XİÊHHˆX^
+™XİÌ—H›Üˆ™Xİ[ˆ][WÜ™XİÊH
+ÈˆX^
+™XİÌ×H›Üˆ™Xİ[ˆ][WÜ™XİÊH
+Èˆ
+BˆY[WØÜ›ÜHY[WÜØÜ™Y[œÚİ˜Ü›Ü
+Y[WØ›İ[™ÊBˆY[WØÜ›ÜœØ]™Jİ]]ÈŒNXÜİ‹[Y[K[Ü[‹œ™ÈŠBˆYˆX^
+[XYÙTİ]”İ]
+Y[WØÜ›Ü
+Kœİ]ŠH‚ˆ˜Z\ÙH\ÜÙ\[Û‘\œ›ÜŠHÜ[™YÔÕˆİX›Y[HØÜ™Y[œÚİ\È›[šÈÜˆ[šY›Ü›HŠBˆÈÛÛ[X[™X™[È\™HİÛ™\‹Y˜]Ûˆ[™Ù]Y[Tİš[™ÕÈ\È[[[Û˜[BˆÈ[\H›ÜˆÜÙH[šY\ÎÈÛXÚÚ[™ÈHZ\ˆ˜]]™HQÈ™\šYšY\ÈXXÚˆÈ™[™\™Y[HÚ[HH™X[›ÜİÛˆØÜ™Y[œÚİ™]Z[œÈH^‚ˆÛXÚ×ÛY[WÜÜÚ][ÛŠÚ[™İËš[™KÜİ—ÛY[K
+BˆXY[™HH[YK[YJ
+H
+ÈLˆÜİ—İX›\ÈH×BˆÜİ—Ü›İ×ØÛİ[HˆÜİ—ØÛÛ[[—ØÛİ[HˆÚ[H[YK[YJ
+HXY[™N‚ˆÜİ—İX›\ÈHØÚ[›ÜˆÚ[[ˆÚ[™İË™\ØÙ[™[Ê
+BˆYˆÚ[˜Û\Ü×Û˜[YJ
+HOH”Ş\Ó\İšY]ÌÌˆˆ[™Ú[š\×İš\ÚX›J
+WBˆYˆÜİ—İX›\Î‚ˆÜİ—Ü›İ×ØÛİ[H[
+Üİ—İX›\ÖÌKœÙ[™ÛY\ÜØYÙJL
+JHÈ“WÑÑUUSPÓÕS•ˆÜİ—ÚXY\ˆH[
+Üİ—İX›\ÖÌKœÙ[™ÛY\ÜØYÙJLQŠJHÈ“WÑÑUPQT‚ˆÜİ—ØÛÛ[[—ØÛİ[H[
+Ú[ŒÌ™İZK”Ù[™Y\ÜØYÙJÜİ—ÚXY\‹LŒ
+JHYˆÜİ—ÚXY\ˆ[ÙHˆÈHY˜][ÔÕˆÙ][™ÜÈ™X]Hš\œİ[™H\È]H[™ˆÈHX›HYÈHXY[™È›İË[[X™\ˆÛÛ[[ˆX™[YˆÈ‹‚ˆYˆÜİ—Ü›İ×ØÛİ[OHÈ[™Üİ—ØÛÛ[[—ØÛİ[OHÎ‚ˆœ™XZÂˆ[YKœÛY\
+ŒŠBˆYˆ›İÜİ—İX›\ÈÜˆÜİ—Ü›İ×ØÛİ[OHÈÜˆÜİ—ØÛÛ[[—ØÛİ[OHÎ‚ˆ˜Z\ÙH\ÜÙ\[Û‘\œ›ÜŠˆÔÕˆX›HY›İ\Ü^H™YHÛİ\˜ÙH›İÜÈ[™H›İË[[X™\ˆ\ÈÛÈ]HÛÛ[[œÎˆ‚ˆˆœ›İÜÏ^ØÜİ—Ü›İ×ØÛİ[KÛÛ[[œÏ^ØÜİ—ØÛÛ[[—ØÛİ[H‚ˆ
+BˆÚ[™İË˜Ø\\™WØ\×Ú[XYÙJ
+KœØ]™Jİ]]ÈŒNKXÜİ‹]X›Kœ™ÈŠBˆYˆÜİ—ÜØ[\Kœ™XYØ]\Ê
+HOHÜİ—ÛÜšYÚ[˜[‚ˆ˜Z\ÙH\ÜÙ\[Û‘\œ›ÜŠ›Ü[š[™ÈHÔÕˆX›H™]Ü›İHHÛİ\˜ÙHØİ[Y[ŠB‚ˆÜ\ØÛÛ[X[™ÈHÌÌNNMÌNNLËÌNNL‹ÌNNLWBˆ›ÜˆÛÛ[X[™ÚY[ˆÜ\ØÛÛ[X[™Î‚ˆÛXÚ×ÛY[WÜÜÚ][ÛŠÚ[™İËš[™KXZ[—ÛY[KÜİ—İÜÚ[™^
+BˆYˆÚ[ŒÌ™İZK‘Ù]Y[R][PÛİ[
+Üİ—ÛY[JHOH‚ˆ˜Z\ÙH\ÜÙ\[Û‘\œ›ÜŠÔÕˆİX›Y[HØ\È›İÜ[]YÚ[ˆ™[Ü[™YŠBˆ][WÚ[™^H^XİYØÜİ—ÚYËš[™^
+ÛÛ[X[™ÚY
+BˆÛXÚ×ÛY[WÜÜÚ][ÛŠÚ[™İËš[™KÜİ—ÛY[K][WÚ[™^
+Bˆ[YKœÛY\
+ŒŠBˆÚ[ŒÌ˜\KšÙ^X™Ù]™[
+Ú[ŒÌ˜ÛÛ‹•’×ÑTĞĞTK
+BˆÚ[ŒÌ˜\KšÙ^X™Ù]™[
+Ú[ŒÌ˜ÛÛ‹•’×ÑTĞĞTKÚ[ŒÌ˜ÛÛ‹’ÑVQU‘S•—ÒÑVUT
+Bˆ[YKœÛY\
+ŒMJBˆYˆ›İ[JÚ[˜Û\Ü×Û˜[YJ
+HOH”Ş\Ó\İšY]ÌÌˆˆ[™Ú[š\×İš\ÚX›J
+Bˆ›ÜˆÚ[[ˆÚ[™İË™\ØÙ[™[Ê
+JN‚ˆ˜Z\ÙH\ÜÙ\[Û‘\œ›ÜŠˆÔÕˆY[HÛÛ[X[™ØÛÛ[X[™ÚYŒHY›İ™]\›ˆÈHX›HŠB‚ˆÛXÚ×ÛY[WÜÜÚ][ÛŠÚ[™İËš[™KXZ[—ÛY[KÜİ—İÜÚ[™^
+BˆÛXÚ×ÛY[WÜÜÚ][ÛŠÚ[™İËš[™KÜİ—ÛY[K^XİYØÜİ—ÚYËš[™^
+ÌNNMJJBˆXY[™HH[YK[YJ
+H
+ÈLˆš\ÚX›WÛ\İÈH×BˆÚ[H[YK[YJ
+HXY[™N‚ˆš\ÚX›WÛ\İÈHØÚ[›ÜˆÚ[[ˆÚ[™İË™\ØÙ[™[Ê
+BˆYˆÚ[˜Û\Ü×Û˜[YJ
+HOH”Ş\Ó\İšY]ÌÌˆˆ[™Ú[š\×İš\ÚX›J
+WBˆYˆ[Šš\ÚX›WÛ\İÊHH‚ˆœ™XZÂˆ[YKœÛY\
+ŒŠBˆYˆ[Šš\ÚX›WÛ\İÊH‚ˆ˜Z\ÙH\ÜÙ\[Û‘\œ›ÜŠÔÕˆ˜[Y][ÛˆY[HY›İÚİÈ]È˜[Y][Ûˆ™\İ[\İŠBˆÚ[™İË˜Ø\\™WØ\×Ú[XYÙJ
+KœØ]™Jİ]]ÈŒŒXÜİ‹]˜[Y][Û‹[Y[Kœ™ÈŠBˆ™XÛÜ™
+˜Üİ—ÛY[WØÛÛ[X[™×Ø[™İ˜[Y][Û—Ü[™[‹ˆÜ\ØÛÛ[X[™Ï\Ü\ØÛÛ[X[™Ëš\ÚX›WÛ\İİšY]ÜÏ[[Šš\ÚX›WÛ\İÊJB‚ˆ\İİšY]Ü×Ø™Y›Ü™WİÙÙÛHHÂˆÚ[›ÜˆÚ[[ˆÚ[™İË™\ØÙ[™[Ê
+BˆYˆÚ[˜Û\Ü×Û˜[YJ
+HOH”Ş\Ó\İšY]ÌÌˆˆ[™Ú[š\×İš\ÚX›J
+BˆBˆÛXÚ×ÛY[WÜÜÚ][ÛŠÚ[™İËš[™KXZ[—ÛY[KÜİ—İÜÚ[™^
+BˆÛXÚ×ÛY[WÜÜÚ][ÛŠÚ[™İËš[™KÜİ—ÛY[K^XİYØÜİ—ÚYËš[™^
+ÌNNMŠJBˆXY[™HH[YK[YJ
+H
+ÈBˆ\İİšY]Ü×ØY\—İÙÙÛHH\İİšY]Ü×Ø™Y›Ü™WİÙÙÛBˆÚ[H[YK[YJ
+HXY[™N‚ˆ\İİšY]Ü×ØY\—İÙÙÛHHÂˆÚ[›ÜˆÚ[[ˆÚ[™İË™\ØÙ[™[Ê
+BˆYˆÚ[˜Û\Ü×Û˜[YJ
+HOH”Ş\Ó\İšY]ÌÌˆˆ[™Ú[š\×İš\ÚX›J
+BˆBˆYˆ[Š\İİšY]Ü×ØY\—İÙÙÛJH[Š\İİšY]Ü×Ø™Y›Ü™WİÙÙÛJN‚ˆœ™XZÂˆ[YKœÛY\
+ŒJBˆYˆ[Š\İİšY]Ü×ØY\—İÙÙÛJHH[Š\İİšY]Ü×Ø™Y›Ü™WİÙÙÛJN‚ˆ˜Z\ÙH\ÜÙ\[Û‘\œ›ÜŠˆÔÕˆX›HÙÙÛHY›İ™[[İ™H]ÈX›HÛÛ›Ûœ›ÛHH^Y]Üˆ‚ˆˆ›\İšY]ÜÈ™Y›Ü™O^Û[Š\İİšY]Ü×Ø™Y›Ü™WİÙÙÛJ_K‚ˆˆ˜Y\^Û[Š\İİšY]Ü×ØY\—İÙÙÛJ_H‚ˆ
+BˆYˆÜİ—ÜØ[\Kœ™XYØ]\Ê
+HOHÜİ—ÛÜšYÚ[˜[‚ˆ˜Z\ÙH\ÜÙ\[Û‘\œ›ÜŠ›X]š[™ÈÔÕˆX›H[ÙH™]Ü›İHHÛİ\˜ÙHØİ[Y[ŠBˆ™XÛÜ™
+˜Üİ—İX›WİšY]×Ü›İÜ×ØÛÛ[[œ×İÙÙÛWØ[™ÜÛİ\˜ÙWÜ™\Ù\˜][Ûˆ‹ˆ›İÜÏXÜİ—Ü›İ×ØÛİ[ÛÛ[[œÏXÜİ—ØÛÛ[[—ØÛİ[
+BˆÚ[™İË˜ÛÜÙJ
+Bˆ\ØZ]Ù›Ü—Ü›ØÙ\Ü×Ù^]
+[Y[İ]LŒ
+Bˆ]šY[˜ÙVÈœİ]\È—HHœ\ÜÙY‚ˆ™]\›ˆˆ^Ù\^Ù\[Ûˆ\È^ÎˆÈ™]Z[ˆ˜Z[\™H]šY[˜ÙHœ›ÛHH™X[[›™\‚ˆ]šY[˜ÙVÈœİ]\È—HH™˜Z[Y‚ˆ]šY[˜ÙVÈ™\œ›Üˆ—HHˆİ\J^ÊK—×Û˜[YW×ßNˆÙ^ßH‚ˆYˆ\\È›İ›Û™N‚ˆN‚ˆÚ[™İÈH\ÜİÚ[™İÊ
+Bˆ]šY[˜ÙVÈ™˜Z[\™WİÚ[™İ×İ]H—HHÚ[™İËÚ[™İ×İ^
+
+BˆÚ[™İË˜Ø\\™WØ\×Ú[XYÙJ
+KœØ]™Jİ]]È™˜Z[\™K]Ú[™İËœ™ÈŠBˆ^Ù\^Ù\[Ûˆ\ÈØ\\™WÙ^Î‚ˆ]šY[˜ÙVÈ™˜Z[\™WØØ\\™WÙ\œ›Üˆ—HHİŠØ\\™WÙ^ÊBˆ˜Z\ÙBˆš[˜[N‚ˆ
+İ]]ÈZK\Û[ÚÙKšœÛÛˆŠKÜš]Wİ^
+ˆœÛÛ‹™[\Ê]šY[˜ÙK[œİ\™WØ\ØÚZOQ˜[ÙK[™[LŠK[˜ÛÙ[™ÏH]‹N‚ˆ
+BˆYˆ›ØÙ\Ü×Ú[™N‚ˆĞÓÔÑWÒS‘J›ØÙ\Ü×Ú[™JBˆYˆ\\È›İ›Û™N‚ˆN‚ˆ\šÚ[
+
+Bˆ^Ù\^Ù\[Û‚ˆ\ÜÂ‚‚šYˆ×Û˜[YW×ÈOH—×ÛXZ[—×È‚ˆ˜Z\ÙHŞ\İ[Q^]
+XZ[Š
+JB
