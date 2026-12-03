@@ -414,7 +414,9 @@ def main() -> int:
             (x, y)
             for y in range(item_capture.height)
             for x in range(item_capture.width)
-            if max(item_capture.getpixel((x, y))) < 120
+            if 3 <= x < item_capture.width - 3
+            and 2 <= y < item_capture.height - 2
+            and max(item_capture.getpixel((x, y))) < 120
         ]
         if not dark_pixels:
             raise AssertionError("selected rainbow button label was not drawn")
