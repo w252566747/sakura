@@ -23,6 +23,7 @@ from pywinauto import Application, Desktop, mouse
 
 
 USER32 = ctypes.WinDLL("user32", use_last_error=True)
+KERNEL32 = ctypes.WinDLL("kernel32", use_last_error=True)
 _GET_MENU_STRING = USER32.GetMenuStringW
 _GET_MENU_STRING.argtypes = [
     wintypes.HMENU,
@@ -40,6 +41,15 @@ _GET_MENU_ITEM_RECT.argtypes = [
     ctypes.POINTER(wintypes.RECT),
 ]
 _GET_MENU_ITEM_RECT.restype = wintypes.BOOL
+_OPEN_PROCESS = KERNEL32.OpenProcess
+_OPEN_PROCESS.argtypes = [wintypes.DWORD, wintypes.BOOL, wintypes.DWORD]
+_OPEN_PROCESS.restype = wintypes.HANDLE
+_GET_EXIT_CODE_PROCESS = KERNEL32.GetExitCodeProcess
+_GET_EXIT_CODE_PROCESS.argtypes = [wintypes.HANDLE, ctypes.POINTER(wintypes.DWORD)]
+_GET_EXIT_CODE_PROCESS.restype = wintypes.BOOL
+_CLOSE_HANDLE = KERNEL32.CloseHandle
+_CLOSE_HANDLE.argtypes = [wintypes.HANDLE]
+_CLOSE_HANDLE.restype = wintypes.BOOL
 
 
 def menu_item_rect(hwnd: int, menu: int, index: int) -> tuple[int, int, int, int]:
@@ -58,6 +68,19 @@ def menu_item_text(menu: int, index: int) -> str:
     buffer = ctypes.create_unicode_buffer(512)
     _GET_MENU_STRING(menu, index, buffer, len(buffer), win32con.MF_BYPOSITION)
     return buffer.value
+
+
+def process_exit_code(process_id: int) -> int | None:
+    process = _OPEN_PROCESS(0x1000, False, process_id)  # PROCESS_QUERY_LIMITED_INFORMATION
+    if not process:
+        return None
+    try:
+        exit_code = wintypes.DWORD()
+        if not _GET_EXIT_CODE_PROCESS(process, ctypes.byref(exit_code)):
+            return None
+        return int(exit_code.value)
+    finally:
+        _CLOSE_HANDLE(process)
 
 
 def click_system_menu_command(hwnd: int, command_id: int) -> None:
@@ -210,6 +233,7 @@ def main() -> int:
         if not window_exists or not window_visible:
             process_id = app.process if app is not None else 0
             process_running = app.is_process_running() if app is not None else False
+            exit_code = process_exit_code(process_id) if process_id and not process_running else None
             process_windows: list[dict[str, object]] = []
 
             def collect_process_windows(candidate: int, _: object) -> bool:
@@ -228,7 +252,7 @@ def main() -> int:
                 f"Sakura main window became unavailable after toolbar menu click: "
                 f"exists={window_exists}, visible={window_visible}, "
                 f"menu_index={item_index}, menu_text={item_text!r}, hwnd={hwnd}, "
-                f"process_id={process_id}, process_running={process_running}, "
+                f"process_id={process_id}, process_running={process_running}, exit_code={exit_code}, "
                 f"process_windows={process_windows!r}"
             )
 
