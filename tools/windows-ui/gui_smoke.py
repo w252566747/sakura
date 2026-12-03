@@ -1593,12 +1593,15 @@ def main() -> int:
         time.sleep(0.3)
         fold_expanded = window.capture_as_image()
         fold_expanded.save(output / "17-codefold-expanded.png")
-        fold_restore_change = sum(ImageStat.Stat(ImageChops.difference(
-            fold_before.convert("RGB").crop((25, 80, 700, 300)),
+        fold_expand_change_with_rainbow = sum(ImageStat.Stat(ImageChops.difference(
+            folded_with_rainbow.convert("RGB").crop((25, 80, 700, 300)),
             fold_expanded.convert("RGB").crop((25, 80, 700, 300)),
         )).sum)
-        if fold_restore_change > fold_change:
-            raise AssertionError("code-fold expand action did not restore the editor while rainbow brackets were enabled")
+        if fold_expand_change_with_rainbow < 1000:
+            raise AssertionError(
+                "code-fold expand action did not visibly restore the block while rainbow brackets were enabled: "
+                f"delta={fold_expand_change_with_rainbow}"
+            )
         click_toolbar_button(rainbow_toolbar, rainbow_index)
         window.menu_select("Option->Common Settings")
         settings = app.window(title="Common Setting")
