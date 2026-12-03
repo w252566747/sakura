@@ -143,8 +143,38 @@ jobs:
           New-ItemProperty -Path $dumpKey -Name DumpType -PropertyType DWord -Value 2 -Force | Out-Null
           New-ItemProperty -Path $dumpKey -Name DumpCount -PropertyType DWord -Value 3 -Force | Out-Null
 
+      - name: Start ProcDump crash monitor
+        run: |
+          $download = Join-Path $env:RUNNER_TEMP "procdump.zip"
+          $extract = Join-Path $env:RUNNER_TEMP "procdump"
+          Invoke-WebRequest -Uri "https://download.sysinternals.com/files/Procdump.zip" -OutFile $download
+          Expand-Archive -Path $download -DestinationPath $extract -Force
+          $monitor = Start-Process -FilePath (Join-Path $extract "procdump.exe") `
+              -ArgumentList @("-accepteula", "-e", "-ma", "-w", "sakura.exe", (Join-Path $env:GITHUB_WORKSPACE "test-output\crash-dumps")) `
+              -PassThru -WindowStyle Hidden
+          Set-Content -Path (Join-Path $env:GITHUB_WORKSPACE "test-output\crash-dumps\procdump-monitor-pid.txt") -Value $monitor.Id
+
       - name: Launch and exercise the Win32 editor
         run: python tools/windows-ui/gui_smoke.py --exe Win32/Release/sakura.exe --output test-output/windows-gui
+
+      - name: Analyze Sakura crash dump
+        if: always()
+        run: |
+          $dump = Get-ChildItem -Path "test-output\crash-dumps" -Filter "sakura.exe_*.dmp" -ErrorAction SilentlyContinue | Select-Object -First 1
+          if (-not $dump) {
+              Write-Host "No ProcDump file was created."
+              exit 0
+          }
+          $cdbCandidates = @(
+              (Join-Path ${env:ProgramFiles(x86)} "Windows Kits\10\Debuggers\x86\cdb.exe"),
+              (Join-Path $env:ProgramFiles "Windows Kits\10\Debuggers\x86\cdb.exe")
+          )
+          $cdb = $cdbCandidates | Where-Object { Test-Path $_ -PathType Leaf } | Select-Object -First 1
+          if (-not $cdb) {
+              Write-Host "cdb.exe is unavailable; the full dump will be retained as an artifact."
+              exit 0
+          }
+          & $cdb -z $dump.FullName -c ".ecxr; k; q" 2>&1 | Tee-Object -FilePath "test-output\crash-dumps\cdb-stack.txt"
 
       - name: Upload Windows GUI evidence
         if: always()
