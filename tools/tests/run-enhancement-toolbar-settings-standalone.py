@@ -69,6 +69,13 @@ def check_toolbar_wiring() -> None:
     assert "m_bLayingOutMarkerControls" in toolbar
     assert "if (m_bLayingOutMarkerControls) return;" in toolbar
     assert "desiredSpacerWidth != sepWidth" in toolbar
+    visibility_layout = toolbar.split("void CMainToolBar::UpdateMarkerVisibility()", 1)[1].split(
+        "void CMainToolBar::LayoutMarkerControls()", 1)[0]
+    marker_layout = toolbar.split("void CMainToolBar::LayoutMarkerControls()", 1)[1].split(
+        "void CMainToolBar::HandleMarkerColorChange", 1)[0]
+    assert "TB_AUTOSIZE" not in visibility_layout
+    assert "TB_AUTOSIZE" not in marker_layout
+    assert "currentToolbar.left != leftLimit || currentToolbar.top != y" in marker_layout
     assert "TOOLBAR_MENU_CURL_SYNTAX = 0xE601" in toolbar
     assert "TOOLBAR_MENU_CODEFOLD = 0xE605" in toolbar
     assert "TOOLBAR_MENU_FILTER = 0x7CF4" not in toolbar

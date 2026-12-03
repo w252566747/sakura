@@ -383,6 +383,20 @@ def main() -> int:
         visibility_before = {command: toolbar_state(rainbow_toolbar, command) & 0x08
                              for command in visibility_commands}
         toolbar_rectangles_before = toolbar_button_rectangles(rainbow_toolbar, visibility_commands)
+        # The editor refreshes toolbar states every 300 ms while active. Keep
+        # sampling across several timer ticks to catch layout oscillation that
+        # a single resize or visibility-toggle check would miss.
+        for sample_index in range(8):
+            time.sleep(0.35)
+            toolbar_rectangles_during_refresh = toolbar_button_rectangles(rainbow_toolbar, visibility_commands)
+            if toolbar_rectangles_during_refresh != toolbar_rectangles_before:
+                raise AssertionError(
+                    "enhancement toolbar buttons moved during periodic toolbar refresh: "
+                    f"sample={sample_index + 1}, before={toolbar_rectangles_before!r}, "
+                    f"after={toolbar_rectangles_during_refresh!r}"
+                )
+        record("toolbar_layout_stable_during_periodic_updates", samples=8,
+               rectangles=toolbar_rectangles_before)
         for menu_index, command in enumerate(visibility_commands):
             toggle_toolbar_visibility_menu(rainbow_toolbar, menu_index)
             hidden_after_toggle = toolbar_state(rainbow_toolbar, command) & 0x08

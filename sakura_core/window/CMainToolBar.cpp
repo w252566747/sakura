@@ -1499,7 +1499,6 @@ void CMainToolBar::UpdateMarkerVisibility()
 				::SendMessage(m_hwndEnhancementToolBar, TB_HIDEBUTTON, button.idCommand, MAKELONG(TRUE, 0));
 			}
 		}
-		::SendMessage(m_hwndEnhancementToolBar, TB_AUTOSIZE, 0, 0);
 		return;
 	}
 	for (const UINT command : { WORDMARKER_AUTO_BUTTON, WORDMARKER_CLEAR_BUTTON, WORDMARKER_OVERFLOW_BUTTON }) {
@@ -1537,7 +1536,6 @@ void CMainToolBar::UpdateMarkerVisibility()
 		textInfo.dwMask = TBIF_TEXT;
 		textInfo.pszText = const_cast<LPWSTR>(overflowLabel.c_str());
 		::SendMessage(m_hwndEnhancementToolBar, TB_SETBUTTONINFO, WORDMARKER_OVERFLOW_BUTTON, reinterpret_cast<LPARAM>(&textInfo));
-		::SendMessage(m_hwndEnhancementToolBar, TB_AUTOSIZE, 0, 0);
 		RECT overflowRect{};
 		if (::SendMessage(m_hwndEnhancementToolBar, TB_GETITEMRECT, overflowIndex, reinterpret_cast<LPARAM>(&overflowRect))) {
 			overflowWidth = overflowRect.right - overflowRect.left;
@@ -1553,7 +1551,6 @@ void CMainToolBar::UpdateMarkerVisibility()
 	}
 
 	const bool visibilityChanged = visibleCount != m_nVisibleMarkerCount;
-	const bool labelChanged = overflowLabel != m_markerOverflowLabel;
 	if (visibilityChanged) {
 		for (size_t i = 0; i < markerCount; ++i) {
 			TBBUTTONINFO stateInfo{};
@@ -1566,7 +1563,6 @@ void CMainToolBar::UpdateMarkerVisibility()
 				WORDMARKER_BUTTON_BASE + static_cast<UINT>(i), reinterpret_cast<LPARAM>(&stateInfo));
 		}
 	}
-	if (visibilityChanged || labelChanged) ::SendMessage(m_hwndEnhancementToolBar, TB_AUTOSIZE, 0, 0);
 	m_nVisibleMarkerCount = visibleCount;
 	m_markerOverflowLabel = std::move(overflowLabel);
 	m_markerOverflowButtonWidth = overflowWidth;
@@ -1607,14 +1603,19 @@ void CMainToolBar::LayoutMarkerControls()
 	const int width = client.right - leftLimit;
 	const int y = toolbar.top + (toolbar.bottom - toolbar.top - height) / 2;
 	::ShowWindow(m_hwndEnhancementToolBar, SW_SHOW);
-	::SetWindowPos(m_hwndEnhancementToolBar, HWND_TOP, leftLimit, y, width, height, SWP_NOACTIVATE);
+	RECT currentToolbar{};
+	::GetWindowRect(m_hwndEnhancementToolBar, &currentToolbar);
+	::MapWindowPoints(nullptr, parent, reinterpret_cast<POINT*>(&currentToolbar), 2);
+	if (currentToolbar.left != leftLimit || currentToolbar.top != y ||
+		currentToolbar.right != leftLimit + width || currentToolbar.bottom != y + height) {
+		::SetWindowPos(m_hwndEnhancementToolBar, HWND_TOP, leftLimit, y, width, height, SWP_NOACTIVATE);
+	}
 
 	// Keep the current spacer while measuring. Resetting it to 3 px on each pass
 	// makes the Marker group jump left and right during every layout refresh.
 	TBBUTTONINFO spacer{};
 	spacer.cbSize = sizeof(spacer);
 	spacer.dwMask = TBIF_SIZE;
-	::SendMessage(m_hwndEnhancementToolBar, TB_AUTOSIZE, 0, 0);
 	UpdateMarkerVisibility();
 	const int count = static_cast<int>(::SendMessage(m_hwndEnhancementToolBar, TB_BUTTONCOUNT, 0, 0));
 	if (count > 0) {
@@ -1628,7 +1629,6 @@ void CMainToolBar::LayoutMarkerControls()
 			if (desiredSpacerWidth != sepWidth) {
 				spacer.cx = static_cast<WORD>(desiredSpacerWidth);
 				::SendMessage(m_hwndEnhancementToolBar, TB_SETBUTTONINFO, WORDMARKER_SPACER_BUTTON, reinterpret_cast<LPARAM>(&spacer));
-				::SendMessage(m_hwndEnhancementToolBar, TB_AUTOSIZE, 0, 0);
 			}
 		}
 	}
