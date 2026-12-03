@@ -193,7 +193,7 @@ def main() -> int:
         deadline = time.time() + 3
         while time.time() < deadline and win32gui.IsWindowVisible(popup):
             time.sleep(0.05)
-        if win32gui.IsWindow(hwnd) is False or not window.is_visible():
+        if not win32gui.IsWindow(hwnd) or not win32gui.IsWindowVisible(hwnd):
             raise AssertionError("Sakura closed while changing toolbar button visibility")
 
     def toolbar_button_rectangles(toolbar, commands: list[int]) -> dict[int, tuple[int, int, int, int]]:
