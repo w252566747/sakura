@@ -169,8 +169,9 @@ def main() -> int:
         mouse.click(button="left", coords=(x, y))
 
     def toggle_toolbar_visibility_menu(toolbar, item_index: int) -> None:
-        # Right-click a stable toolbar separator, then choose by keyboard so
-        # the test covers the actual native popup and its command routing.
+        # Right-click a stable toolbar separator and click the actual native
+        # menu item. Sending keys through the editor wrapper can miss a popup
+        # menu and make the visibility check report a false failure.
         item = toolbar.button(0).rectangle()
         owner = win32gui.GetWindowRect(toolbar.handle)
         x = owner[0] + (item.left + item.right) // 2
@@ -185,7 +186,10 @@ def main() -> int:
             time.sleep(0.05)
         if not popup or not win32gui.IsWindowVisible(popup):
             raise AssertionError("toolbar right-click did not open the visibility menu")
-        window.type_keys("{HOME}" + "{DOWN}" * item_index + "{ENTER}")
+        popup_menu = int(win32gui.SendMessage(popup, 0x01E1, 0, 0))  # MN_GETHMENU
+        if not popup_menu:
+            raise AssertionError("toolbar visibility popup did not expose its native menu handle")
+        click_menu_position(hwnd, popup_menu, item_index)
         deadline = time.time() + 3
         while time.time() < deadline and win32gui.IsWindowVisible(popup):
             time.sleep(0.05)
@@ -333,11 +337,11 @@ def main() -> int:
         item_capture = screen_capture.crop(item_box)
         item_capture.save(output / "01-rainbow-selected-button.png")
         center_pixel = item_capture.getpixel((4, item_capture.height // 2))
-        corner_pixel = item_capture.getpixel((0, 0))
+        near_corner_pixel = item_capture.getpixel((1, 1))
         if min(center_pixel) < 248:
             raise AssertionError(f"selected rainbow button has no white interior: {center_pixel!r}")
-        if max(corner_pixel) > min(center_pixel) - 5:
-            raise AssertionError(f"selected rainbow button has no visible rounded corner: {corner_pixel!r} vs {center_pixel!r}")
+        if min(near_corner_pixel) < 248:
+            raise AssertionError(f"selected rainbow button background is not square-cornered: {near_corner_pixel!r}")
         dark_pixels = [
             (x, y)
             for y in range(item_capture.height)
@@ -357,7 +361,7 @@ def main() -> int:
         if not rainbow_was_checked:
             click_toolbar_button(rainbow_toolbar, rainbow_index)
         record("rainbow_button_selected_custom_draw", image="01-rainbow-selected-button.png",
-               interior_rgb=list(center_pixel), corner_rgb=list(corner_pixel),
+               interior_rgb=list(center_pixel), near_corner_rgb=list(near_corner_pixel),
                label_center=text_center, button_width=item_capture.width)
 
         visibility_commands = [0x7CFF, 0x7CFD, 0x7D23, 0x7CF6, 31575]
