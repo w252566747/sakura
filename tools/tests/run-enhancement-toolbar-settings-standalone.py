@@ -78,6 +78,7 @@ def check_toolbar_wiring() -> None:
     assert menu_layout.count("LayoutMarkerControls();") == 0
     assert "PostMessageW(m_pOwner->GetHwnd(), WM_APP_ENHANCEMENT_TOOLBAR_VISIBILITY_CHANGED" in menu_layout
     assert "case WM_APP_ENHANCEMENT_TOOLBAR_VISIBILITY_CHANGED:" in toolbar
+    assert "command >= TOOLBAR_MENU_CURL_SYNTAX && command <= TOOLBAR_MENU_CODEFOLD) return 0L" in toolbar
     assert 'L"EnhancementToolbar", L"VisibilityMask"' in settings_io
     assert "enhancementtoolbar::SetVisibilityMask" in settings_io
     assert "enhancementtoolbar::GetVisibilityMask" in settings_io

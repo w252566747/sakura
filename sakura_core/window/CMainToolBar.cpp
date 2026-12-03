@@ -303,6 +303,10 @@ LRESULT CALLBACK CMainToolBar::ToolBarWndProc(HWND hWnd, UINT msg, WPARAM wParam
 		}
 		break;
 	case WM_COMMAND:
+		if (self && hWnd == self->m_pOwner->GetHwnd() && HIWORD(wParam) == 0 && lParam == 0) {
+			const UINT command = LOWORD(wParam);
+			if (command >= TOOLBAR_MENU_CURL_SYNTAX && command <= TOOLBAR_MENU_CODEFOLD) return 0L;
+		}
 		if (self && HIWORD(wParam) == 0) {
 			const UINT command = LOWORD(wParam);
 			const bool fromEnhancementToolbar = reinterpret_cast<HWND>(lParam) == self->m_hwndEnhancementToolBar;
