@@ -28,7 +28,10 @@ void CEditView::SetBracketPairPos( bool flag )
 
 	// 03/03/06 ai すべて置換、すべて置換後のUndo&Redoがかなり遅い問題に対応
 	if( m_bDoing_UndoRedo || !GetDrawSwitch() ){
-		invalidateRainbowPairBox();
+		if( m_bRainbowBracketPairBoxDrawn ){
+			::InvalidateRect( GetHwnd(), &m_rcRainbowBracketPairBox, FALSE );
+			m_bRainbowBracketPairBoxDrawn = false;
+		}
 		return;
 	}
 
@@ -423,7 +426,6 @@ void CEditView::DrawBracketPair( bool bDraw )
 						}
 					}
 				}
-			}
 			const bool caretOpens = caretBracket == L'(' || caretBracket == L'[' || caretBracket == L'{';
 			const bool pairOpens = pairBracket == L'(' || pairBracket == L'[' || pairBracket == L'{';
 			if( caretOpens != pairOpens ){
