@@ -423,6 +423,7 @@ def main() -> int:
                label_center=text_center, button_width=item_capture.width)
 
         visibility_commands = [0x7CFF, 0x7CFD, 0x7D23, 0x7CF6, 31575]
+        visibility_menu_indices = [0, 1, 2, 3, 5]  # Menu item 4 is the separator.
         visibility_before = {command: toolbar_state(rainbow_toolbar, command) & 0x08
                              for command in visibility_commands}
         toolbar_rectangles_before = toolbar_button_rectangles(rainbow_toolbar, visibility_commands)
@@ -440,7 +441,7 @@ def main() -> int:
                 )
         record("toolbar_layout_stable_during_periodic_updates", samples=8,
                rectangles=toolbar_rectangles_before)
-        for menu_index, command in enumerate(visibility_commands):
+        for menu_index, command in zip(visibility_menu_indices, visibility_commands):
             toggle_toolbar_visibility_menu(rainbow_toolbar, menu_index)
             hidden_after_toggle = toolbar_state(rainbow_toolbar, command) & 0x08
             if hidden_after_toggle == visibility_before[command]:
