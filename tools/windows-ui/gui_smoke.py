@@ -1174,7 +1174,7 @@ def main() -> int:
         filter_off = window.capture_as_image()
         filter_off.save(output / "05-filter-cleared-source.png")
         window.click_input(coords=(100, 92))
-        window.type_keys("+{END}")
+        window.type_keys("{HOME}+{END}")
         window.type_keys("^c")
         first_line = wait_clipboard_text("GUI_SMOKE_BASELINE line 01")
         window.type_keys("^{END}")
