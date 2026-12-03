@@ -16,6 +16,7 @@ import win32api
 import win32clipboard
 import win32con
 import win32gui
+import win32process
 from PIL import ImageChops
 from PIL import ImageStat, ImageGrab
 from pywinauto import Application, Desktop, mouse
@@ -207,10 +208,28 @@ def main() -> int:
         window_exists = bool(win32gui.IsWindow(hwnd))
         window_visible = bool(win32gui.IsWindowVisible(hwnd)) if window_exists else False
         if not window_exists or not window_visible:
+            process_id = app.process if app is not None else 0
+            process_running = app.is_process_running() if app is not None else False
+            process_windows: list[dict[str, object]] = []
+
+            def collect_process_windows(candidate: int, _: object) -> bool:
+                _, candidate_pid = win32process.GetWindowThreadProcessId(candidate)
+                if candidate_pid == process_id:
+                    process_windows.append({
+                        "hwnd": candidate,
+                        "visible": bool(win32gui.IsWindowVisible(candidate)),
+                        "title": win32gui.GetWindowText(candidate),
+                        "class": win32gui.GetClassName(candidate),
+                    })
+                return True
+
+            win32gui.EnumWindows(collect_process_windows, None)
             raise AssertionError(
                 f"Sakura main window became unavailable after toolbar menu click: "
                 f"exists={window_exists}, visible={window_visible}, "
-                f"menu_index={item_index}, menu_text={item_text!r}, hwnd={hwnd}"
+                f"menu_index={item_index}, menu_text={item_text!r}, hwnd={hwnd}, "
+                f"process_id={process_id}, process_running={process_running}, "
+                f"process_windows={process_windows!r}"
             )
 
     def toolbar_button_rectangles(toolbar, commands: list[int]) -> dict[int, tuple[int, int, int, int]]:
