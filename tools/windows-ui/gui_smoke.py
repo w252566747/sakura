@@ -191,14 +191,16 @@ def main() -> int:
             raise AssertionError("toolbar visibility popup did not expose its native menu handle")
         item_text = menu_item_text(popup_menu, item_index)
         popup_rect = win32gui.GetWindowRect(popup)
-        item_rect = menu_item_rect(hwnd, popup_menu, item_index)
+        # TrackPopupMenu is called with the enhancement toolbar as its owner,
+        # so use that same HWND when asking Windows for the menu item bounds.
+        item_rect = menu_item_rect(toolbar.handle, popup_menu, item_index)
         if not (popup_rect[0] <= item_rect[0] < item_rect[2] <= popup_rect[2] and
                 popup_rect[1] <= item_rect[1] < item_rect[3] <= popup_rect[3]):
             raise AssertionError(
                 f"toolbar menu item rectangle is outside its popup: item={item_rect!r}, "
                 f"popup={popup_rect!r}, text={item_text!r}"
             )
-        click_menu_position(hwnd, popup_menu, item_index)
+        click_menu_position(toolbar.handle, popup_menu, item_index)
         deadline = time.time() + 3
         while time.time() < deadline and win32gui.IsWindowVisible(popup):
             time.sleep(0.05)
