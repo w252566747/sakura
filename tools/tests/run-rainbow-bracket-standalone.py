@@ -15,6 +15,7 @@ def check_ui_and_persistence_wiring() -> None:
     bracket_view = (ROOT / "sakura_core/view/CEditView_Paint_Bracket.cpp").read_text(encoding="utf-8-sig")
     nesting = (ROOT / "sakura_core/doc/layout/BracketNestingState.h").read_text(encoding="utf-8-sig")
     mouse_view = (ROOT / "sakura_core/view/CEditView_Mouse.cpp").read_text(encoding="utf-8-sig")
+    selection = (ROOT / "sakura_core/view/CViewSelect.cpp").read_text(encoding="utf-8-sig")
     colors = (ROOT / "sakura_core/view/colors/CColorStrategy.cpp").read_text(encoding="utf-8-sig")
     color_header = (ROOT / "sakura_core/view/colors/CColorStrategy.h").read_text(encoding="utf-8-sig")
     paint = (ROOT / "sakura_core/view/CEditView_Paint.cpp").read_text(encoding="utf-8-sig")
@@ -44,6 +45,10 @@ def check_ui_and_persistence_wiring() -> None:
     assert "::CreatePen(PS_SOLID, DpiScaleX(2), RGB(0, 0, 0))" in bracket_view
     assert "R2_NOTXORPEN" in bracket_view
     assert "ColorInfoIni{ STR_COLOR_RAINBOW_BRACKET_ENABLE,\t{ false," in type_defaults
+    restore_pair = selection.split("if( !IsTextSelecting() ){", 1)[1].split(
+        "//\tJul. 9, 2005", 1)[0]
+    assert restore_pair.index("pView->DrawBracketPair( false )") < restore_pair.index("pView->SetBracketPairPos( true )")
+    assert "NeedsRainbowBracketDefaultMigration" in (ROOT / "sakura_core/env/CShareData_IO.cpp").read_text(encoding="utf-8-sig")
     assert bracket_view.count("IsDisplayHiddenLine(pt.y)") == 1
     assert "IsDisplayHiddenLine(m_ptBracketPairPos_PHY.y)" in bracket_view
     assert "IsDisplayHiddenLine(logicPos.y)" in bracket_view

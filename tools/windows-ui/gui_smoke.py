@@ -168,6 +168,41 @@ def main() -> int:
         y = owner[1] + (item.top + item.bottom) // 2
         mouse.click(button="left", coords=(x, y))
 
+    def toggle_toolbar_visibility_menu(toolbar, item_index: int) -> None:
+        # Right-click a stable toolbar separator, then choose by keyboard so
+        # the test covers the actual native popup and its command routing.
+        item = toolbar.button(0).rectangle()
+        owner = win32gui.GetWindowRect(toolbar.handle)
+        x = owner[0] + (item.left + item.right) // 2
+        y = owner[1] + (item.top + item.bottom) // 2
+        mouse.click(button="right", coords=(x, y))
+        deadline = time.time() + 3
+        popup = 0
+        while time.time() < deadline:
+            popup = win32gui.FindWindow("#32768", None)
+            if popup and win32gui.IsWindowVisible(popup):
+                break
+            time.sleep(0.05)
+        if not popup or not win32gui.IsWindowVisible(popup):
+            raise AssertionError("toolbar right-click did not open the visibility menu")
+        window.type_keys("{HOME}" + "{DOWN}" * item_index + "{ENTER}")
+        deadline = time.time() + 3
+        while time.time() < deadline and win32gui.IsWindowVisible(popup):
+            time.sleep(0.05)
+        if win32gui.IsWindow(hwnd) is False or not window.is_visible():
+            raise AssertionError("Sakura closed while changing toolbar button visibility")
+
+    def toolbar_button_rectangles(toolbar, commands: list[int]) -> dict[int, tuple[int, int, int, int]]:
+        rectangles: dict[int, tuple[int, int, int, int]] = {}
+        for command_id in commands:
+            control = toolbar_button(window, command_id)
+            if control is None:
+                continue
+            _, index = control
+            rect = toolbar.button(index).rectangle()
+            rectangles[command_id] = (rect.left, rect.top, rect.right, rect.bottom)
+        return rectangles
+
     def clipboard_text() -> str:
         win32clipboard.OpenClipboard()
         try:
@@ -259,6 +294,8 @@ def main() -> int:
         rainbow_toolbar, rainbow_index = rainbow_control
         rainbow_state_before = toolbar_state(rainbow_toolbar, 0x7CFD)
         rainbow_was_checked = bool(rainbow_state_before & 0x01)
+        if rainbow_was_checked:
+            raise AssertionError("rainbow bracket coloring is enabled by default")
         if not rainbow_was_checked:
             click_toolbar_button(rainbow_toolbar, rainbow_index)
         time.sleep(0.25)
@@ -322,6 +359,27 @@ def main() -> int:
         record("rainbow_button_selected_custom_draw", image="01-rainbow-selected-button.png",
                interior_rgb=list(center_pixel), corner_rgb=list(corner_pixel),
                label_center=text_center, button_width=item_capture.width)
+
+        visibility_commands = [0x7CFF, 0x7CFD, 0x7D23, 0x7CF6, 31575]
+        visibility_before = {command: toolbar_state(rainbow_toolbar, command) & 0x08
+                             for command in visibility_commands}
+        toolbar_rectangles_before = toolbar_button_rectangles(rainbow_toolbar, visibility_commands)
+        for menu_index, command in enumerate(visibility_commands):
+            toggle_toolbar_visibility_menu(rainbow_toolbar, menu_index)
+            hidden_after_toggle = toolbar_state(rainbow_toolbar, command) & 0x08
+            if hidden_after_toggle == visibility_before[command]:
+                raise AssertionError(f"toolbar visibility menu did not toggle command 0x{command:04x}")
+            toggle_toolbar_visibility_menu(rainbow_toolbar, menu_index)
+            if (toolbar_state(rainbow_toolbar, command) & 0x08) != visibility_before[command]:
+                raise AssertionError(f"toolbar visibility menu did not restore command 0x{command:04x}")
+        toolbar_rectangles_after = toolbar_button_rectangles(rainbow_toolbar, visibility_commands)
+        if toolbar_rectangles_after != toolbar_rectangles_before:
+            raise AssertionError(
+                "enhancement toolbar buttons moved after hide/show cycles: "
+                f"before={toolbar_rectangles_before!r}, after={toolbar_rectangles_after!r}"
+            )
+        record("toolbar_visibility_menu_no_crash_or_jumping",
+               command_ids=visibility_commands, rectangles=toolbar_rectangles_after)
 
         # Check the migrated feature default before titlebar checks can fail.
         window.menu_select("Option->Common Settings")
@@ -547,16 +605,21 @@ def main() -> int:
                 raise AssertionError("running scan did not show only the cancel control")
         elif win32gui.GetWindowText(run_button) != "検索実行":
             raise AssertionError("filter run/cancel state is inconsistent")
-        filter_deadline = time.time() + 10
-        while time.time() < filter_deadline:
-            initial_stats = visible_child_texts(filter_dialog, "Static")
-            if (any("一致 26 行" in text and "全 26 行" in text for text in initial_stats)
-                    and win32gui.GetWindowText(run_button) == "検索実行"
-                    and not win32gui.IsWindowVisible(cancel_button)):
-                break
-            time.sleep(0.1)
-        else:
-            raise AssertionError(f"explicit initial filter search did not complete: {initial_stats!r}")
+        filter_deadline = time.time() + 3
+        while time.time() < filter_deadline and win32gui.IsWindowVisible(cancel_button):
+            time.sleep(0.05)
+        if win32gui.IsWindowVisible(cancel_button) or not win32gui.IsWindowVisible(run_button):
+            raise AssertionError("empty filter search did not return to the idle Clear state")
+        if toolbar_state(filter_toolbar, 0x7CF6) & 0x01:
+            raise AssertionError("empty filter search did not turn off the フィルター toolbar button")
+        copy_entire_document(window.handle, window)
+        copied_empty_filter_document = wait_clipboard_text(original_text)
+        if copied_empty_filter_document != original_text:
+            raise AssertionError("empty filter search did not restore the complete original document")
+        window.set_focus()
+        record("empty_filter_search_equivalent_to_clear",
+               filter_button_checked=False, full_document_restored=True,
+               run_button_visible=True, cancel_button_visible=False)
         filter_image = filter_dialog.capture_as_image()
         filter_image.save(output / "03-filter-dialog.png")
         filter_rect = win32gui.GetWindowRect(filter_hwnd)
@@ -607,12 +670,13 @@ def main() -> int:
                search_size=list(search_size) if search_hwnd and win32gui.IsWindowVisible(search_hwnd) else None)
         record("filter_export_buttons_removed", remaining_controls=[])
         record("explicit_filter_search_button", idle_text="検索実行", active_text="処理を中止",
-               final_text=win32gui.GetWindowText(run_button), scan_complete_hidden_cancel=not bool(win32gui.IsWindowVisible(cancel_button)))
+               after_empty_text=win32gui.GetWindowText(run_button), scan_not_started=True,
+               cancel_hidden=not bool(win32gui.IsWindowVisible(cancel_button)))
         filter_edit_hwnd = win32gui.GetDlgItem(filter_hwnd, 0x7CE2)
         exclude_edit_hwnd = win32gui.GetDlgItem(filter_hwnd, 0x7CE3)
         source_status = status_bar_text(window.handle)
-        if not (filter_state_after & 0x01):
-            raise AssertionError("real filter toolbar click did not check the filter button")
+        if toolbar_state(filter_toolbar, 0x7CF6) & 0x01:
+            raise AssertionError("empty-keyword Clear behavior did not leave the filter button off")
         if not filter_edit_hwnd or not win32gui.IsWindowVisible(filter_edit_hwnd):
             raise AssertionError("filter dialog did not expose the include-query edit")
         include_style = win32gui.GetWindowLong(filter_edit_hwnd, win32con.GWL_STYLE)
@@ -676,7 +740,8 @@ def main() -> int:
             stats_texts = visible_child_texts(filter_dialog, "Static")
             if (any("一致 1 行" in text and "表示 1 行" in text for text in stats_texts)
                     and win32gui.GetWindowText(run_button) == "検索実行"
-                    and not win32gui.IsWindowVisible(cancel_button)):
+                    and not win32gui.IsWindowVisible(cancel_button)
+                    and (toolbar_state(filter_toolbar, 0x7CF6) & 0x01)):
                 break
             time.sleep(0.2)
         else:
@@ -1358,16 +1423,6 @@ def main() -> int:
         record("multi_cursor_toolbar_button_removed")
         # Folding is intentionally disabled by default; enable it explicitly
         # here so this integration case tests folding with rainbow brackets.
-        window.menu_select("Option->Common Settings")
-        settings = app.window(title="Common Setting")
-        settings.wait("visible enabled", timeout=15)
-        fold_feature = select_settings_control(settings, 1761, "Button")
-        if int(fold_feature.get_check_state()) == 0:
-            fold_feature.click_input()
-        if int(fold_feature.get_check_state()) != 1:
-            raise AssertionError("could not enable code folding for the folding/rainbow interaction test")
-        settings.child_window(control_id=1).click()
-        settings.wait_not("visible", timeout=10)
         window.set_focus()
         time.sleep(0.3)
         window.maximize()
@@ -1376,6 +1431,28 @@ def main() -> int:
         if fold_control is None:
             raise AssertionError("code-fold toolbar button was not found")
         fold_toolbar, fold_index = fold_control
+        if not (toolbar_state(fold_toolbar, 31575) & 0x04):
+            raise AssertionError("折りたたみ toolbar action is disabled while folding is at its default-off state")
+        fold_initial = window.capture_as_image()
+        click_toolbar_button(fold_toolbar, fold_index)
+        time.sleep(0.3)
+        fold_first_click = window.capture_as_image()
+        first_click_change = sum(ImageStat.Stat(ImageChops.difference(
+            fold_initial.convert("RGB").crop((25, 80, 700, 300)),
+            fold_first_click.convert("RGB").crop((25, 80, 700, 300)),
+        )).sum)
+        if first_click_change < 1000:
+            raise AssertionError("the first 折りたたみ click did not enable and fold the current block")
+        window.menu_select("Option->Common Settings")
+        settings = app.window(title="Common Setting")
+        settings.wait("visible enabled", timeout=15)
+        fold_feature = select_settings_control(settings, 1761, "Button")
+        if int(fold_feature.get_check_state()) != 1:
+            raise AssertionError("using 折りたたみ did not enable the code-fold feature")
+        settings.child_window(control_id=1).click()
+        settings.wait_not("visible", timeout=10)
+        click_toolbar_button(fold_toolbar, fold_index)
+        time.sleep(0.3)
         fold_before = window.capture_as_image()
         # The chevron sits in a wider two-column gutter; test the second column too.
         window.click_input(coords=(15, 92))

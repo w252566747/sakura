@@ -308,6 +308,7 @@ public:
 	void NotifyRealtimeFilterDocumentLoadFinished(CEditDoc* document);
 	void AcceptRealtimeFilterResult();
 	void InvalidateRealtimeFilterResults(bool keepAppendCache = false);
+	void ClearRealtimeFilterConditions();
 	void StartRealtimeFilterScan();
 	void ContinueRealtimeFilterScan();
 	void UpdateRealtimeFilterLayout();

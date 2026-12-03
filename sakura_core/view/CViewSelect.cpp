@@ -267,6 +267,8 @@ void CViewSelect::DrawSelectArea(bool bDrawBracketCursorLine)
 		// ただし選択ロック中はここでは強調表示されない
 		m_bDrawSelectArea = false;
 		if( bDrawBracketCursorLine ){
+			// Remove the previous reversible highlight before registering a new match.
+			pView->DrawBracketPair( false );
 			pView->SetBracketPairPos( true );
 			pView->DrawBracketPair( true );
 		}

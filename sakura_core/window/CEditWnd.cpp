@@ -940,6 +940,18 @@ void CEditWnd::UpdateRealtimeFilterLayout()
 	::ShowWindow(m_hwndRealtimeFilterList, SW_HIDE);
 }
 
+void CEditWnd::ClearRealtimeFilterConditions()
+{
+	m_bRealtimeFilterButtonOn = false;
+	if (m_hwndRealtimeFilterInclude) ::SetWindowTextW(m_hwndRealtimeFilterInclude, L"");
+	if (m_hwndRealtimeFilterExclude) ::SetWindowTextW(m_hwndRealtimeFilterExclude, L"");
+	if (m_hwndRealtimeFilterLogic) ::SendMessageW(m_hwndRealtimeFilterLogic, CB_SETCURSEL, 0, 0);
+	if (m_hwndRealtimeFilterCase) ::SendMessageW(m_hwndRealtimeFilterCase, BM_SETCHECK, BST_UNCHECKED, 0);
+	if (m_hwndRealtimeFilterRegex) ::SendMessageW(m_hwndRealtimeFilterRegex, BM_SETCHECK, BST_UNCHECKED, 0);
+	if (m_hwndRealtimeFilterContext) ::SendMessageW(m_hwndRealtimeFilterContext, CB_SETCURSEL, 0, 0);
+	InvalidateRealtimeFilterResults();
+}
+
 void CEditWnd::StartRealtimeFilterScan()
 {
 	if (!m_bRealtimeFilterMode || m_bRealtimeFilterDocumentLoading || !GetDocument() || m_bRealtimeFilterScanActive) return;
@@ -959,6 +971,12 @@ void CEditWnd::StartRealtimeFilterScan()
 		};
 		options.includeTerms = readTerms(m_hwndRealtimeFilterInclude);
 		options.excludeTerms = readTerms(m_hwndRealtimeFilterExclude);
+		if (options.includeTerms.empty() && options.excludeTerms.empty()) {
+			ClearRealtimeFilterConditions();
+			return;
+		}
+		m_bRealtimeFilterButtonOn = true;
+		m_cToolbar.UpdateToolbar();
 		options.logic = ::SendMessageW(m_hwndRealtimeFilterLogic, CB_GETCURSEL, 0, 0) == 1
 			? textfilter::Logic::Or : textfilter::Logic::And;
 		options.caseSensitive = ::SendMessageW(m_hwndRealtimeFilterCase, BM_GETCHECK, 0, 0) == BST_CHECKED;
@@ -4993,14 +5011,7 @@ void CEditWnd::OnCommand( WORD wNotifyCode, WORD wID , HWND hwndCtl )
 	if (hwndCtl && wNotifyCode == BN_CLICKED) {
 		switch (wID) {
 		case IDC_REALTIME_FILTER_CLEAR:
-			m_bRealtimeFilterButtonOn = false;
-			::SetWindowTextW(m_hwndRealtimeFilterInclude, L"");
-			::SetWindowTextW(m_hwndRealtimeFilterExclude, L"");
-			::SendMessageW(m_hwndRealtimeFilterLogic, CB_SETCURSEL, 0, 0);
-			::SendMessageW(m_hwndRealtimeFilterCase, BM_SETCHECK, BST_UNCHECKED, 0);
-			::SendMessageW(m_hwndRealtimeFilterRegex, BM_SETCHECK, BST_UNCHECKED, 0);
-			::SendMessageW(m_hwndRealtimeFilterContext, CB_SETCURSEL, 0, 0);
-			InvalidateRealtimeFilterResults();
+			ClearRealtimeFilterConditions();
 			return;
 		case IDC_REALTIME_FILTER_RUN:
 			StartRealtimeFilterScan();

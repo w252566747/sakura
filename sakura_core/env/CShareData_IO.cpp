@@ -144,11 +144,17 @@ bool CShareData_IO::ShareData_IO_2( bool bRead )
 					enhancementtoolbar::SetEnabledMask(static_cast<std::uint32_t>(parsedMask));
 			} catch (...) { }
 		}
-		std::wstring enhancementFeatureDefaultsVersion;
-		const bool hasCurrentEnhancementFeatureDefaults =
-			cProfile.GetProfileData(L"EnhancementFeatures", L"DefaultsVersion", enhancementFeatureDefaultsVersion) &&
-			enhancementFeatureDefaultsVersion == L"2";
-		if (!hasCurrentEnhancementFeatureDefaults) {
+		unsigned enhancementFeatureDefaultsVersion = 0;
+		std::wstring enhancementFeatureDefaultsVersionText;
+		if (cProfile.GetProfileData(L"EnhancementFeatures", L"DefaultsVersion", enhancementFeatureDefaultsVersionText)) {
+			try {
+				std::size_t parsedLength = 0;
+				const auto parsedVersion = std::stoul(enhancementFeatureDefaultsVersionText, &parsedLength);
+				if (parsedLength == enhancementFeatureDefaultsVersionText.size())
+					enhancementFeatureDefaultsVersion = static_cast<unsigned>(parsedVersion);
+			} catch (...) { }
+		}
+		if (enhancementtoolbar::NeedsCodeFoldingDefaultMigration(enhancementFeatureDefaultsVersion)) {
 			const auto codeFoldingBit = static_cast<std::uint32_t>(enhancementtoolbar::Group::CodeFolding);
 			enhancementtoolbar::SetEnabledMask(enhancementtoolbar::GetEnabledMask() & ~codeFoldingBit);
 		}
@@ -325,7 +331,8 @@ bool CShareData_IO::ShareData_IO_2( bool bRead )
 			std::to_wstring(enhancementtoolbar::GetVisibilityMask()));
 		cProfile.SetProfileData(L"EnhancementFeatures", L"EnabledMask",
 			std::to_wstring(enhancementtoolbar::GetEnabledMask()));
-		cProfile.SetProfileData(L"EnhancementFeatures", L"DefaultsVersion", L"2");
+		cProfile.SetProfileData(L"EnhancementFeatures", L"DefaultsVersion",
+			std::to_wstring(enhancementtoolbar::DEFAULTS_VERSION));
 		const auto& markers = CWordMarker::Instance().Entries();
 		for (size_t i = 0; i < markers.size() && i < 32; ++i) {
 			cProfile.SetProfileData(L"WordMarker", std::to_wstring(i),
@@ -1537,6 +1544,20 @@ void CShareData_IO::ShareData_IO_Types( CDataProfile& cProfile )
 	DLLSHAREDATA* pShare = &GetDllShareData();
 	int		i;
 	WCHAR	szKey[32];
+	unsigned enhancementFeatureDefaultsVersion = 0;
+	if (cProfile.IsReadingMode()) {
+		std::wstring versionText;
+		if (cProfile.GetProfileData(L"EnhancementFeatures", L"DefaultsVersion", versionText)) {
+			try {
+				std::size_t parsedLength = 0;
+				const auto parsedVersion = std::stoul(versionText, &parsedLength);
+				if (parsedLength == versionText.size())
+					enhancementFeatureDefaultsVersion = static_cast<unsigned>(parsedVersion);
+			} catch (...) { }
+		}
+	}
+	const bool resetRainbowBracketDefault = cProfile.IsReadingMode() &&
+		enhancementtoolbar::NeedsRainbowBracketDefaultMigration(enhancementFeatureDefaultsVersion);
 	
 	int nCountOld = pShare->m_nTypesCount;
 	if( !cProfile.IOProfileData( L"Other", L"nTypesCount", pShare->m_nTypesCount ) ){
@@ -1563,6 +1584,8 @@ void CShareData_IO::ShareData_IO_Types( CDataProfile& cProfile )
 		STypeConfig& type = *(types[i]);
 		ShareData_IO_Type_One(cProfile, type, szKey);
 		if( cProfile.IsReadingMode() ){
+			if (resetRainbowBracketDefault && COLORIDX_RAINBOW_BRACKET_ENABLE < type.m_nColorInfoArrNum)
+				type.m_ColorInfoArr[COLORIDX_RAINBOW_BRACKET_ENABLE].m_bDisp = false;
 			type.m_nIdx = i;
 			if( i == 0 ){
 				pShare->m_TypeBasis = type;

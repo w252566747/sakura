@@ -72,8 +72,7 @@ require(filter_template, '"クリア"', "label the condition reset action as Cle
 require(filter_template, '"該当行マーク"', "provide a filter-match bookmark action")
 require(source, "case IDC_REALTIME_FILTER_MARK:", "handle filter-match bookmark action")
 clear_filter = source.split("case IDC_REALTIME_FILTER_CLEAR:", 1)[1].split("case IDC_REALTIME_FILTER_RUN:", 1)[0]
-require(clear_filter, "m_bRealtimeFilterButtonOn = false", "turn off the filter control only from Clear")
-require(clear_filter, "InvalidateRealtimeFilterResults()", "clear applied results only from the explicit Clear action")
+require(clear_filter, "ClearRealtimeFilterConditions();", "clear conditions and applied results from the explicit Clear action")
 require(source, "CBookmarkGetter(line).IsBookmarked()", "inspect bookmark state for matching rows")
 require(source, "CBookmarkSetter(line).SetBookmark(setBookmarks)", "toggle matching-row bookmarks on or off")
 require(source, 'setBookmarks ? L"設定しました。" : L"解除しました。"', "report bookmark toggle direction")
@@ -93,6 +92,18 @@ require(source, "m_bRealtimeFilterScanComplete && wID == F_COPY", "only intercep
 require(source, "if (focus == m_hwndRealtimeFilterInclude || focus == m_hwndRealtimeFilterExclude)", "route clipboard commands to a focused filter edit")
 require(matcher, "std::vector<std::wstring> ParseTerms(std::wstring_view delimitedTerms)", "shared multi-term parser")
 require(source, "textfilter::ParseTerms(value)", "use the tested parser for UI conditions")
+start_filter = source.split("void CEditWnd::StartRealtimeFilterScan()", 1)[1].split(
+    "void CEditWnd::ToggleCSVTableMode()", 1)[0]
+require(start_filter, "options.includeTerms.empty() && options.excludeTerms.empty()",
+        "treat a filter execution with no keyword terms as Clear")
+require(start_filter, "ClearRealtimeFilterConditions();", "reuse the explicit Clear action for empty criteria")
+require(start_filter, "m_bRealtimeFilterButtonOn = true", "turn filtering on again when non-empty criteria are executed")
+require(start_filter, "m_cToolbar.UpdateToolbar()", "refresh filter button state after non-empty execution")
+clear_helper = source.split("void CEditWnd::ClearRealtimeFilterConditions()", 1)[1].split(
+    "void CEditWnd::StartRealtimeFilterScan()", 1)[0]
+for fragment in ("m_bRealtimeFilterButtonOn = false", "SetWindowTextW(m_hwndRealtimeFilterInclude, L\"\")",
+                 "SetWindowTextW(m_hwndRealtimeFilterExclude, L\"\")", "InvalidateRealtimeFilterResults()"):
+    require(clear_helper, fragment, "empty filter restores the same state as the Clear button")
 require(source, "m_bRealtimeFilterScanActive = false;", "clear scan-active state on error paths")
 require(source, "::SetFocus(m_hwndRealtimeFilterInclude);", "restore condition editing after a completed search")
 

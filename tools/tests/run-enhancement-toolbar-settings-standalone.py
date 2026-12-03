@@ -16,7 +16,7 @@ def check_toolbar_wiring() -> None:
     assert returned_menu_calls
     assert all("TPM_RETURNCMD" in flags and "TPM_NONOTIFY" in flags for flags in returned_menu_calls)
     resource_ids = (ROOT / "src/main/resources/sakura_rc.h").read_text(encoding="utf-8-sig")
-    assert "TOOLBAR_MENU_CURL_SYNTAX = 0x7CF1" in toolbar
+    assert "TOOLBAR_MENU_CURL_SYNTAX = 0xE601" in toolbar
     assert "IDC_REALTIME_FILTER_RUN          0x7CF1" in resource_ids
     assert "IDC_REALTIME_FILTER_MARK         0x7CF2" in resource_ids
     assert "ShowEnhancementToolbarMenu(point)" in toolbar
@@ -28,7 +28,7 @@ def check_toolbar_wiring() -> None:
     assert "self->DrawEnhancementToolbarTextButtons();" in toolbar
     assert "TB_GETITEMRECT, index" in toolbar
     assert "CDRF_NOTIFYITEMDRAW" in toolbar and "CDRF_SKIPDEFAULT" in toolbar
-    assert "::RoundRect(customDraw->nmcd.hdc" in toolbar
+    assert "::FillRect(customDraw->nmcd.hdc, &backgroundRect, brush)" in toolbar
     assert "checked ? RGB(255, 255, 255)" in toolbar
     assert "DT_CENTER | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX" in toolbar
     assert "const bool centeredTextOnly = command == RAINBOW_BRACKET_BUTTON" in toolbar
@@ -59,6 +59,23 @@ def check_toolbar_wiring() -> None:
         assert f"case {command}:" in commander
     assert "enhancementtoolbar::Group::MultiCursor" in (ROOT / "sakura_core/prop/CPropCommon.cpp").read_text(encoding="utf-8-sig")
     assert "CODEFOLD_BUTTON = F_CODEFOLD_TOGGLE" in toolbar
+    assert "command == CODEFOLD_BUTTON && fromEnhancementToolbar" in toolbar
+    fold_click = toolbar.split("if (command == CODEFOLD_BUTTON && fromEnhancementToolbar)", 1)[1].split(
+        "if (command == CURL_SYNTAX_BUTTON)", 1)[0]
+    assert "m_pOwner->OnCommand(HIWORD(wParam), command" in fold_click
+    assert "return 0;" in fold_click
+    assert "enhancementtoolbar::SetEnabledMask(enhancementtoolbar::GetEnabledMask() |" in toolbar
+    assert "TB_ENABLEBUTTON, CODEFOLD_BUTTON, document != nullptr" in toolbar
+    assert "m_bLayingOutMarkerControls" in toolbar
+    assert "if (m_bLayingOutMarkerControls) return;" in toolbar
+    assert "desiredSpacerWidth != sepWidth" in toolbar
+    assert "TOOLBAR_MENU_CURL_SYNTAX = 0xE601" in toolbar
+    assert "TOOLBAR_MENU_CODEFOLD = 0xE605" in toolbar
+    assert "TOOLBAR_MENU_FILTER = 0x7CF4" not in toolbar
+    assert "void CMainToolBar::ShowEnhancementToolbarMenu" in toolbar
+    menu_layout = toolbar.split("void CMainToolBar::ShowEnhancementToolbarMenu", 1)[1].split(
+        "void CMainToolBar::ShowCSVOptionsMenu", 1)[0]
+    assert menu_layout.count("LayoutMarkerControls();") == 0
     assert 'L"EnhancementToolbar", L"VisibilityMask"' in settings_io
     assert "enhancementtoolbar::SetVisibilityMask" in settings_io
     assert "enhancementtoolbar::GetVisibilityMask" in settings_io
@@ -77,8 +94,11 @@ def check_runtime_feature_wiring() -> None:
     assert "~static_cast<std::uint32_t>(Group::CodeFolding)" in settings
     assert 'L"EnhancementFeatures", L"EnabledMask"' in settings_io and "SetFeatureEnabled" in settings_io
     assert 'L"EnhancementFeatures", L"DefaultsVersion"' in settings_io
-    assert 'enhancementFeatureDefaultsVersion == L"2"' in settings_io
-    assert "if (!hasCurrentEnhancementFeatureDefaults)" in settings_io
+    assert "NeedsCodeFoldingDefaultMigration(enhancementFeatureDefaultsVersion)" in settings_io
+    assert "NeedsRainbowBracketDefaultMigration(enhancementFeatureDefaultsVersion)" in settings_io
+    assert "type.m_ColorInfoArr[COLORIDX_RAINBOW_BRACKET_ENABLE].m_bDisp = false" in settings_io
+    assert "if (enhancementtoolbar::NeedsCodeFoldingDefaultMigration(enhancementFeatureDefaultsVersion))" in settings_io
+    assert 'cProfile.SetProfileData(L"EnhancementFeatures", L"DefaultsVersion"' in settings_io
     assert "HandleEnhancementToolbarNotify(pnmh, &toolbarNotifyResult)" in edit_window
     assert "RefreshCurlSyntaxRealtime" in edit_window and "RefreshScrollBarMarkerFeature" in edit_window
     assert "ToggleRealtimeFilter();" in edit_window and "ToggleCSVTableMode();" in edit_window
@@ -155,7 +175,13 @@ int main() {
   assert(enhancementtoolbar::IsVisible(Group::CurlSyntax));
   assert(enhancementtoolbar::GetEnabledMask() == enhancementtoolbar::DEFAULT_ENABLED_MASK);
   assert(enhancementtoolbar::IsEnabled(Group::CSVTable));
+  assert(enhancementtoolbar::IsEnabled(Group::RainbowBracket));
   assert(!enhancementtoolbar::IsEnabled(Group::CodeFolding));
+  assert(enhancementtoolbar::NeedsCodeFoldingDefaultMigration(1));
+  assert(!enhancementtoolbar::NeedsCodeFoldingDefaultMigration(2));
+  assert(enhancementtoolbar::NeedsRainbowBracketDefaultMigration(2));
+  assert(!enhancementtoolbar::NeedsRainbowBracketDefaultMigration(3));
+  assert(enhancementtoolbar::DEFAULTS_VERSION == 3);
   enhancementtoolbar::SetEnabledMask(0u);
   assert(!enhancementtoolbar::IsEnabled(Group::CSVTable));
   enhancementtoolbar::SetEnabledMask(0xffffffffu);

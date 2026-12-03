@@ -58,10 +58,11 @@ constexpr UINT CSV_SORT_COMMAND = F_CSV_SORT;
 constexpr UINT CSV_EDIT_COMMAND = F_CSV_EDIT;
 constexpr UINT REALTIME_FILTER_BUTTON = 0x7CF6;
 constexpr UINT ENHANCEMENT_TOOLBAR_ID = 0x7CFE;
-constexpr UINT TOOLBAR_MENU_CURL_SYNTAX = 0x7CF1;
-constexpr UINT TOOLBAR_MENU_RAINBOW = 0x7CF2;
-constexpr UINT TOOLBAR_MENU_MARKER = 0x7CF3;
-constexpr UINT TOOLBAR_MENU_FILTER = 0x7CF4;
+constexpr UINT TOOLBAR_MENU_CURL_SYNTAX = 0xE601;
+constexpr UINT TOOLBAR_MENU_RAINBOW = 0xE602;
+constexpr UINT TOOLBAR_MENU_MARKER = 0xE603;
+constexpr UINT TOOLBAR_MENU_FILTER = 0xE604;
+constexpr UINT TOOLBAR_MENU_CODEFOLD = 0xE605;
 constexpr UINT CSV_MENU_AUTO = 1;
 constexpr UINT CSV_MENU_COMMA = 2;
 constexpr UINT CSV_MENU_TAB = 3;
@@ -149,16 +150,8 @@ void DrawCustomEnhancementButton(HWND toolbar, NMTBCUSTOMDRAW* customDraw)
 		if (pressed) background = GetSysColor(COLOR_3DFACE);
 		HBRUSH brush = ::CreateSolidBrush(background);
 		if (brush) {
-			const int saved = ::SaveDC(customDraw->nmcd.hdc);
-			if (saved) {
-				HGDIOBJ oldBrush = ::SelectObject(customDraw->nmcd.hdc, brush);
-				HGDIOBJ oldPen = ::SelectObject(customDraw->nmcd.hdc, ::GetStockObject(NULL_PEN));
-				::RoundRect(customDraw->nmcd.hdc, rect.left + 1, rect.top + 1,
-					rect.right - 1, rect.bottom - 1, DpiScaleX(8), DpiScaleY(8));
-				::SelectObject(customDraw->nmcd.hdc, oldPen);
-				::SelectObject(customDraw->nmcd.hdc, oldBrush);
-				::RestoreDC(customDraw->nmcd.hdc, saved);
-			}
+			RECT backgroundRect{ rect.left + 1, rect.top + 1, rect.right - 1, rect.bottom - 1 };
+			::FillRect(customDraw->nmcd.hdc, &backgroundRect, brush);
 			::DeleteObject(brush);
 		}
 	}
@@ -315,6 +308,21 @@ LRESULT CALLBACK CMainToolBar::ToolBarWndProc(HWND hWnd, UINT msg, WPARAM wParam
 			const bool fromCSVMenu = hWnd == self->m_pOwner->GetHwnd() && lParam == 0 &&
 				command >= CSV_EDIT_COMMAND && command <= CSV_TABLE_COMMAND;
 			if (!fromEnhancementToolbar && !fromCSVMenu) break;
+			if (command == CODEFOLD_BUTTON && fromEnhancementToolbar) {
+				if (!enhancementtoolbar::IsEnabled(enhancementtoolbar::Group::CodeFolding)) {
+					enhancementtoolbar::SetEnabledMask(enhancementtoolbar::GetEnabledMask() |
+						static_cast<std::uint32_t>(enhancementtoolbar::Group::CodeFolding));
+					if (auto* document = self->m_pOwner->GetActiveView().GetDocument())
+						document->m_cLayoutMgr.ResetCodeFolds();
+					CShareData_IO::SaveShareData();
+					self->RefreshCurlSyntaxControl();
+				}
+				// Route this enhancement-toolbar command directly. Relying on the
+				// native toolbar/window command chain can leave the button enabled
+				// without invoking the editor command.
+				self->m_pOwner->OnCommand(HIWORD(wParam), command, reinterpret_cast<HWND>(lParam));
+				return 0;
+			}
 			if (command == CURL_SYNTAX_BUTTON) {
 				if (!self->m_pOwner->IsCurlSyntaxDocument()) {
 					self->m_pOwner->SendStatusMessage(L"Curl ソースでのみ構文チェックを実行できます。");
@@ -1299,11 +1307,9 @@ void CMainToolBar::RefreshCurlSyntaxControl()
 	const bool rainbowFeatureEnabled = enhancementtoolbar::IsEnabled(enhancementtoolbar::Group::RainbowBracket);
 	const bool markerFeatureEnabled = enhancementtoolbar::IsEnabled(enhancementtoolbar::Group::MarkerNavigation);
 	const bool filterFeatureEnabled = enhancementtoolbar::IsEnabled(enhancementtoolbar::Group::RealtimeFilter);
-	const bool foldFeatureEnabled = enhancementtoolbar::IsEnabled(enhancementtoolbar::Group::CodeFolding);
 	const bool rainbowEnabled = rainbowFeatureEnabled && document
 		&& document->m_cDocType.GetDocumentAttribute().m_ColorInfoArr[COLORIDX_RAINBOW_BRACKET_ENABLE].m_bDisp;
-	::SendMessage(m_hwndEnhancementToolBar, TB_ENABLEBUTTON, CODEFOLD_BUTTON,
-		foldFeatureEnabled && document && document->m_cLayoutMgr.IsCodeFoldSupported());
+	::SendMessage(m_hwndEnhancementToolBar, TB_ENABLEBUTTON, CODEFOLD_BUTTON, document != nullptr);
 	::SendMessage(m_hwndEnhancementToolBar, TB_ENABLEBUTTON, CURL_SYNTAX_BUTTON, curlFeatureEnabled);
 	if (!m_bCurlSyntaxControlInitialized || supported != m_bCurlSyntaxSupported || enabled != m_bCurlSyntaxEnabled) {
 		m_bCurlSyntaxControlInitialized = true;
@@ -1334,7 +1340,7 @@ void CMainToolBar::ShowEnhancementToolbarMenu(POINT clientPoint)
 	addItem(TOOLBAR_MENU_MARKER, enhancementtoolbar::Group::MarkerNavigation, L"Markerを表示");
 	addItem(TOOLBAR_MENU_FILTER, enhancementtoolbar::Group::RealtimeFilter, L"フィルターを表示");
 	::AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
-	addItem(0x7CD9, enhancementtoolbar::Group::CodeFolding, L"コード折りたたみを表示");
+	addItem(TOOLBAR_MENU_CODEFOLD, enhancementtoolbar::Group::CodeFolding, L"コード折りたたみを表示");
 	::ClientToScreen(m_hwndEnhancementToolBar, &clientPoint);
 	// These private menu IDs overlap filter-dialog control IDs; process only the returned ID below.
 	const UINT command = ::TrackPopupMenu(menu, TPM_RETURNCMD | TPM_NONOTIFY | TPM_RIGHTBUTTON,
@@ -1346,7 +1352,7 @@ void CMainToolBar::ShowEnhancementToolbarMenu(POINT clientPoint)
 	case TOOLBAR_MENU_RAINBOW: group = enhancementtoolbar::Group::RainbowBracket; break;
 	case TOOLBAR_MENU_MARKER: group = enhancementtoolbar::Group::MarkerNavigation; break;
 	case TOOLBAR_MENU_FILTER: group = enhancementtoolbar::Group::RealtimeFilter; break;
-	case 0x7CD9: group = enhancementtoolbar::Group::CodeFolding; break;
+	case TOOLBAR_MENU_CODEFOLD: group = enhancementtoolbar::Group::CodeFolding; break;
 	default: return;
 	}
 	enhancementtoolbar::SetVisible(group, !enhancementtoolbar::IsVisible(group));
@@ -1356,7 +1362,6 @@ void CMainToolBar::ShowEnhancementToolbarMenu(POINT clientPoint)
 	}
 	CShareData_IO::SaveShareData();
 	RefreshCurlSyntaxControl();
-	LayoutMarkerControls();
 }
 
 void CMainToolBar::ShowCSVOptionsMenu()
@@ -1553,6 +1558,12 @@ void CMainToolBar::LayoutMarkerControls()
 	HWND parent = m_pOwner ? m_pOwner->GetHwnd() : nullptr;
 	if (!m_hwndToolBar || !::IsWindow(m_hwndToolBar) || !::IsWindow(m_hwndEnhancementToolBar) ||
 		!parent || !::IsWindow(parent)) return;
+	if (m_bLayingOutMarkerControls) return;
+	m_bLayingOutMarkerControls = true;
+	struct LayoutGuard {
+		bool& active;
+		~LayoutGuard() { active = false; }
+	} layoutGuard{ m_bLayingOutMarkerControls };
 	RECT client{};
 	::GetClientRect(parent, &client);
 	RECT toolbar{};
@@ -1579,12 +1590,11 @@ void CMainToolBar::LayoutMarkerControls()
 	::ShowWindow(m_hwndEnhancementToolBar, SW_SHOW);
 	::SetWindowPos(m_hwndEnhancementToolBar, HWND_TOP, leftLimit, y, width, height, SWP_NOACTIVATE);
 
-	// Resize the native toolbar separator so the Marker group sits at the far right.
+	// Keep the current spacer while measuring. Resetting it to 3 px on each pass
+	// makes the Marker group jump left and right during every layout refresh.
 	TBBUTTONINFO spacer{};
 	spacer.cbSize = sizeof(spacer);
 	spacer.dwMask = TBIF_SIZE;
-	spacer.cx = static_cast<WORD>(DpiScaleX(3));
-	::SendMessage(m_hwndEnhancementToolBar, TB_SETBUTTONINFO, WORDMARKER_SPACER_BUTTON, reinterpret_cast<LPARAM>(&spacer));
 	::SendMessage(m_hwndEnhancementToolBar, TB_AUTOSIZE, 0, 0);
 	UpdateMarkerVisibility();
 	const int count = static_cast<int>(::SendMessage(m_hwndEnhancementToolBar, TB_BUTTONCOUNT, 0, 0));
@@ -1594,12 +1604,15 @@ void CMainToolBar::LayoutMarkerControls()
 		if (::SendMessage(m_hwndEnhancementToolBar, TB_GETITEMRECT, count - 1, reinterpret_cast<LPARAM>(&last)) &&
 			::SendMessage(m_hwndEnhancementToolBar, TB_GETITEMRECT, m_nEnhancementMarkerStart - 1, reinterpret_cast<LPARAM>(&sep))) {
 			const int sepWidth = sep.right - sep.left;
-			spacer.cx = static_cast<WORD>(std::clamp<LONG>(width - last.right + sepWidth - DpiScaleX(2), DpiScaleX(3), 60000));
-			::SendMessage(m_hwndEnhancementToolBar, TB_SETBUTTONINFO, WORDMARKER_SPACER_BUTTON, reinterpret_cast<LPARAM>(&spacer));
+			const int desiredSpacerWidth = static_cast<int>(std::clamp<LONG>(
+				width - last.right + sepWidth - DpiScaleX(2), DpiScaleX(3), 60000));
+			if (desiredSpacerWidth != sepWidth) {
+				spacer.cx = static_cast<WORD>(desiredSpacerWidth);
+				::SendMessage(m_hwndEnhancementToolBar, TB_SETBUTTONINFO, WORDMARKER_SPACER_BUTTON, reinterpret_cast<LPARAM>(&spacer));
+				::SendMessage(m_hwndEnhancementToolBar, TB_AUTOSIZE, 0, 0);
+			}
 		}
 	}
-	::SendMessage(m_hwndEnhancementToolBar, TB_AUTOSIZE, 0, 0);
-	::SetWindowPos(m_hwndEnhancementToolBar, HWND_TOP, leftLimit, y, width, height, SWP_NOACTIVATE);
 }
 
 void CMainToolBar::HandleMarkerColorChange(UINT controlId)

@@ -68,6 +68,7 @@ private:
 	HWND		m_hwndEnhancementToolBar = nullptr;
 	HIMAGELIST	m_hEnhancementImageList = nullptr;
 	int		m_nEnhancementMarkerStart = -1;
+	bool		m_bLayingOutMarkerControls = false;
 	std::vector<int>		m_markerButtonWidths;
 	int		m_markerAutoButtonWidth = 0;
 	int		m_markerClearButtonWidth = 0;
