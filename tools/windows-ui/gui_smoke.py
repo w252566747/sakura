@@ -293,6 +293,7 @@ def main() -> int:
     def copy_entire_document(owner_hwnd: int, control) -> None:
         # Ctrl+A is unreliable in the hosted editor, and an uncleared clipboard
         # can make a stale copy look like a passing assertion.
+        control.set_focus()
         win32gui.SendMessage(owner_hwnd, win32con.WM_COMMAND, 30401, 0)  # F_SELECTALL
         win32clipboard.OpenClipboard()
         try:
