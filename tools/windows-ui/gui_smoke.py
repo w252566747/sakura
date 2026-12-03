@@ -690,9 +690,15 @@ def main() -> int:
         if toolbar_state(filter_toolbar, 0x7CF6) & 0x01:
             raise AssertionError("empty filter search did not turn off the フィルター toolbar button")
         copy_entire_document(window.handle, window)
-        copied_empty_filter_document = wait_clipboard_text(original_text)
-        if copied_empty_filter_document != original_text:
-            raise AssertionError("empty filter search did not restore the complete original document")
+        expected_empty_filter_document = filter_saved.decode("ascii")
+        copied_empty_filter_document = wait_clipboard_text(expected_empty_filter_document)
+        if copied_empty_filter_document != expected_empty_filter_document:
+            raise AssertionError(
+                "empty filter search did not restore the complete in-memory source document: "
+                f"expected length={len(expected_empty_filter_document)}, "
+                f"copied length={len(copied_empty_filter_document)}, "
+                f"copied suffix={copied_empty_filter_document[-80:]!r}"
+            )
         window.set_focus()
         record("empty_filter_search_equivalent_to_clear",
                filter_button_checked=False, full_document_restored=True,
