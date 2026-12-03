@@ -1173,8 +1173,7 @@ def main() -> int:
             raise AssertionError("filter criteria dialog did not close after clearing")
         filter_off = window.capture_as_image()
         filter_off.save(output / "05-filter-cleared-source.png")
-        window.click_input(coords=(100, 260))
-        window.type_keys("^{HOME}")
+        window.click_input(coords=(100, 92))
         window.type_keys("+{END}")
         window.type_keys("^c")
         first_line = wait_clipboard_text("GUI_SMOKE_BASELINE line 01")
@@ -1220,7 +1219,7 @@ def main() -> int:
 
         # Exercise actual mouse input against the editor's client area.
         # The earlier filtered-paste scenarios add a duplicate token row, so
-        # the original hyphenated sample is now on row 11 instead of row 10.
+        # the original hyphenated sample remains on row 10.
         window.double_click_input(coords=(90, 237))
         window.type_keys("^c")
         hyphen_word = clipboard_text()
