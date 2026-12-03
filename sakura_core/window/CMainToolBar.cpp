@@ -303,7 +303,8 @@ LRESULT CALLBACK CMainToolBar::ToolBarWndProc(HWND hWnd, UINT msg, WPARAM wParam
 		}
 		break;
 	case WM_COMMAND:
-		if (self && hWnd == self->m_pOwner->GetHwnd() && HIWORD(wParam) == 0 && lParam == 0) {
+		if (self && (hWnd == self->m_pOwner->GetHwnd() || hWnd == self->m_hwndEnhancementToolBar) &&
+			HIWORD(wParam) == 0 && lParam == 0) {
 			const UINT command = LOWORD(wParam);
 			if (command >= TOOLBAR_MENU_CURL_SYNTAX && command <= TOOLBAR_MENU_CODEFOLD) return 0L;
 		}
@@ -1354,9 +1355,10 @@ void CMainToolBar::ShowEnhancementToolbarMenu(POINT clientPoint)
 	::AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
 	addItem(TOOLBAR_MENU_CODEFOLD, enhancementtoolbar::Group::CodeFolding, L"コード折りたたみを表示");
 	::ClientToScreen(m_hwndEnhancementToolBar, &clientPoint);
-	// These private menu IDs overlap filter-dialog control IDs; process only the returned ID below.
+	// Make the toolbar own the popup so menu selection cannot be dispatched as
+	// an editor command. Process the selected ID only from TrackPopupMenu's return value.
 	const UINT command = ::TrackPopupMenu(menu, TPM_RETURNCMD | TPM_NONOTIFY | TPM_RIGHTBUTTON,
-		clientPoint.x, clientPoint.y, 0, m_pOwner->GetHwnd(), nullptr);
+		clientPoint.x, clientPoint.y, 0, m_hwndEnhancementToolBar, nullptr);
 	::DestroyMenu(menu);
 	enhancementtoolbar::Group group{};
 	switch (command) {

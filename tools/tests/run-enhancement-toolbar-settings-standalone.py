@@ -79,6 +79,7 @@ def check_toolbar_wiring() -> None:
     assert "PostMessageW(m_pOwner->GetHwnd(), WM_APP_ENHANCEMENT_TOOLBAR_VISIBILITY_CHANGED" in menu_layout
     assert "case WM_APP_ENHANCEMENT_TOOLBAR_VISIBILITY_CHANGED:" in toolbar
     assert "command >= TOOLBAR_MENU_CURL_SYNTAX && command <= TOOLBAR_MENU_CODEFOLD) return 0L" in toolbar
+    assert "clientPoint.x, clientPoint.y, 0, m_hwndEnhancementToolBar, nullptr" in toolbar
     edit_window = (ROOT / "sakura_core/window/CEditWnd.cpp").read_text(encoding="utf-8-sig")
     assert "LOWORD(wParam) >= 0xE601 && LOWORD(wParam) <= 0xE605) return 0L" in edit_window
     assert 'L"EnhancementToolbar", L"VisibilityMask"' in settings_io
