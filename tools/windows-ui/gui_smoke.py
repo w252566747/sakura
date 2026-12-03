@@ -189,12 +189,27 @@ def main() -> int:
         popup_menu = int(win32gui.SendMessage(popup, 0x01E1, 0, 0))  # MN_GETHMENU
         if not popup_menu:
             raise AssertionError("toolbar visibility popup did not expose its native menu handle")
+        item_text = menu_item_text(popup_menu, item_index)
+        popup_rect = win32gui.GetWindowRect(popup)
+        item_rect = menu_item_rect(hwnd, popup_menu, item_index)
+        if not (popup_rect[0] <= item_rect[0] < item_rect[2] <= popup_rect[2] and
+                popup_rect[1] <= item_rect[1] < item_rect[3] <= popup_rect[3]):
+            raise AssertionError(
+                f"toolbar menu item rectangle is outside its popup: item={item_rect!r}, "
+                f"popup={popup_rect!r}, text={item_text!r}"
+            )
         click_menu_position(hwnd, popup_menu, item_index)
         deadline = time.time() + 3
         while time.time() < deadline and win32gui.IsWindowVisible(popup):
             time.sleep(0.05)
-        if not win32gui.IsWindow(hwnd) or not win32gui.IsWindowVisible(hwnd):
-            raise AssertionError("Sakura closed while changing toolbar button visibility")
+        window_exists = bool(win32gui.IsWindow(hwnd))
+        window_visible = bool(win32gui.IsWindowVisible(hwnd)) if window_exists else False
+        if not window_exists or not window_visible:
+            raise AssertionError(
+                f"Sakura main window became unavailable after toolbar menu click: "
+                f"exists={window_exists}, visible={window_visible}, "
+                f"menu_index={item_index}, menu_text={item_text!r}, hwnd={hwnd}"
+            )
 
     def toolbar_button_rectangles(toolbar, commands: list[int]) -> dict[int, tuple[int, int, int, int]]:
         rectangles: dict[int, tuple[int, int, int, int]] = {}
