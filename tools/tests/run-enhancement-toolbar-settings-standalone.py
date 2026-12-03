@@ -92,6 +92,10 @@ def check_toolbar_wiring() -> None:
     visibility_apply = toolbar.split("void CMainToolBar::ApplyEnhancementToolbarVisibility", 1)[1].split(
         "void CMainToolBar::ShowCSVOptionsMenu", 1)[0]
     assert "enhancementtoolbar::SetVisible(group, visible)" in visibility_apply
+    marker_visibility = visibility_apply.rsplit(
+        "case enhancementtoolbar::Group::MarkerNavigation:", 1)[1].split("break;", 1)[0]
+    assert "setButtonVisibility(WORDMARKER_PREVIOUS_BUTTON)" in marker_visibility
+    assert "setButtonVisibility(WORDMARKER_NEXT_BUTTON)" in marker_visibility
     assert "LayoutMarkerControls();" in visibility_apply
     assert "command >= TOOLBAR_MENU_CURL_SYNTAX && command <= TOOLBAR_MENU_CODEFOLD) return 0L" in toolbar
     assert "clientPoint.x, clientPoint.y, 0, m_hwndEnhancementToolBar, nullptr" in toolbar

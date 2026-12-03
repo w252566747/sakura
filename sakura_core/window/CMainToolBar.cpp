@@ -1435,6 +1435,8 @@ void CMainToolBar::ApplyEnhancementToolbarVisibility(enhancementtoolbar::Group g
 	case enhancementtoolbar::Group::MarkerNavigation:
 		m_nLastMarkerAvailableWidth = -1;
 		m_nVisibleMarkerCount = static_cast<size_t>(-1);
+		setButtonVisibility(WORDMARKER_PREVIOUS_BUTTON);
+		setButtonVisibility(WORDMARKER_NEXT_BUTTON);
 		break;
 	}
 	LayoutMarkerControls();
