@@ -70,17 +70,13 @@ def menu_item_text(menu: int, index: int) -> str:
     return buffer.value
 
 
-def process_exit_code(process_id: int) -> int | None:
-    process = _OPEN_PROCESS(0x1000, False, process_id)  # PROCESS_QUERY_LIMITED_INFORMATION
+def process_exit_code(process: wintypes.HANDLE | None) -> int | None:
     if not process:
         return None
-    try:
-        exit_code = wintypes.DWORD()
-        if not _GET_EXIT_CODE_PROCESS(process, ctypes.byref(exit_code)):
-            return None
-        return int(exit_code.value)
-    finally:
-        _CLOSE_HANDLE(process)
+    exit_code = wintypes.DWORD()
+    if not _GET_EXIT_CODE_PROCESS(process, ctypes.byref(exit_code)):
+        return None
+    return int(exit_code.value)
 
 
 def click_system_menu_command(hwnd: int, command_id: int) -> None:
@@ -233,7 +229,7 @@ def main() -> int:
         if not window_exists or not window_visible:
             process_id = app.process if app is not None else 0
             process_running = app.is_process_running() if app is not None else False
-            exit_code = process_exit_code(process_id) if process_id and not process_running else None
+            exit_code = process_exit_code(process_handle) if process_id and not process_running else None
             process_windows: list[dict[str, object]] = []
 
             def collect_process_windows(candidate: int, _: object) -> bool:
@@ -306,10 +302,12 @@ def main() -> int:
         win32gui.SendMessage(owner_hwnd, win32con.WM_COMMAND, 30602, 0)  # F_COPY
 
     app: Application | None = None
+    process_handle: wintypes.HANDLE | None = None
     try:
         app = Application(backend="win32").start(
             f'"{exe}" "{sample}"', timeout=30
         )
+        process_handle = _OPEN_PROCESS(0x1000 | 0x00100000, False, app.process)
         window = app.top_window()
         window.wait("visible enabled", timeout=45)
         deadline = time.time() + 10
@@ -1776,6 +1774,8 @@ def main() -> int:
         (output / "ui-smoke.json").write_text(
             json.dumps(evidence, ensure_ascii=False, indent=2), encoding="utf-8"
         )
+        if process_handle:
+            _CLOSE_HANDLE(process_handle)
         if app is not None:
             try:
                 app.kill()
