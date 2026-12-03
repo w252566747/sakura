@@ -146,15 +146,21 @@ void DrawCustomEnhancementButton(HWND toolbar, NMTBCUSTOMDRAW* customDraw)
 	const bool checked = (::SendMessage(toolbar, TB_ISBUTTONCHECKED, command, 0) & 0x01) != 0;
 	const bool pressed = (customDraw->nmcd.uItemState & CDIS_SELECTED) != 0;
 	const bool hot = (customDraw->nmcd.uItemState & CDIS_HOT) != 0;
-	if (checked || hot || pressed) {
-		COLORREF background = checked ? RGB(255, 255, 255) : GetSysColor(COLOR_BTNFACE);
-		if (pressed) background = GetSysColor(COLOR_3DFACE);
-		HBRUSH brush = ::CreateSolidBrush(background);
+	// The filter button uses its checked state for the persistent filtering mode,
+	// but is intentionally momentary in the toolbar: it must rise again after
+	// each click. The other check buttons stay sunken while their feature is on.
+	const bool latched = checked && command != REALTIME_FILTER_BUTTON;
+	const bool sunken = latched || pressed;
+	if (latched || pressed || hot) {
+		HBRUSH brush = ::CreateSolidBrush(GetSysColor(COLOR_BTNFACE));
 		if (brush) {
 			RECT backgroundRect{ rect.left + 1, rect.top + 1, rect.right - 1, rect.bottom - 1 };
 			::FillRect(customDraw->nmcd.hdc, &backgroundRect, brush);
 			::DeleteObject(brush);
 		}
+		RECT edgeRect = rect;
+		::DrawEdge(customDraw->nmcd.hdc, &edgeRect,
+			sunken ? EDGE_SUNKEN : EDGE_RAISED, BF_RECT);
 	}
 
 	std::wstring label;
@@ -175,15 +181,18 @@ void DrawCustomEnhancementButton(HWND toolbar, NMTBCUSTOMDRAW* customDraw)
 	int imageHeight = 0;
 	if (!centeredTextOnly && button.iBitmap >= 0 && imageList &&
 		::ImageList_GetIconSize(imageList, &imageWidth, &imageHeight)) {
-		const int imageX = rect.left + DpiScaleX(5);
-		const int imageY = rect.top + ((rect.bottom - rect.top) - imageHeight) / 2;
+		const int offset = sunken ? DpiScaleX(1) : 0;
+		const int imageX = rect.left + DpiScaleX(5) + offset;
+		const int imageY = rect.top + ((rect.bottom - rect.top) - imageHeight) / 2 + offset;
 		const UINT drawStyle = enabled ? ILD_TRANSPARENT : ILD_BLEND50;
 		::ImageList_Draw(imageList, button.iBitmap, customDraw->nmcd.hdc, imageX, imageY, drawStyle);
 		textRect.left = imageX + imageWidth + DpiScaleX(4);
 		textRect.right -= DpiScaleX(4);
 	} else {
-		textRect.left += DpiScaleX(centeredTextOnly ? 2 : 4);
+		const int offset = sunken ? DpiScaleX(1) : 0;
+		textRect.left += DpiScaleX(centeredTextOnly ? 2 : 4) + offset;
 		textRect.right -= DpiScaleX(centeredTextOnly ? 2 : 4);
+		textRect.top += sunken ? DpiScaleY(1) : 0;
 	}
 
 	if (!label.empty()) {
@@ -332,6 +341,7 @@ LRESULT CALLBACK CMainToolBar::ToolBarWndProc(HWND hWnd, UINT msg, WPARAM wParam
 				// native toolbar/window command chain can leave the button enabled
 				// without invoking the editor command.
 				self->m_pOwner->OnCommand(HIWORD(wParam), command, reinterpret_cast<HWND>(lParam));
+				self->RefreshCurlSyntaxControl();
 				return 0;
 			}
 			if (command == CURL_SYNTAX_BUTTON) {
@@ -463,44 +473,12 @@ LRESULT CALLBACK CMainToolBar::ToolBarWndProc(HWND hWnd, UINT msg, WPARAM wParam
 		break;
 	}
 	const LRESULT result = ::DefSubclassProc(hWnd, msg, wParam, lParam);
-	if (self && hWnd == self->m_hwndEnhancementToolBar && msg == WM_PAINT)
-		self->DrawEnhancementToolbarTextButtons();
 	if (self && hWnd != self->m_hwndEnhancementToolBar &&
 		(msg == WM_SIZE || msg == WM_WINDOWPOSCHANGED || msg == WM_SHOWWINDOW)) {
 		self->LayoutMarkerControls();
 	}
 	return result;
 }
-
-void CMainToolBar::DrawEnhancementToolbarTextButtons()
-{
-	if (!::IsWindow(m_hwndEnhancementToolBar)) return;
-	HDC dc = ::GetDC(m_hwndEnhancementToolBar);
-	if (!dc) return;
-	const int hotIndex = static_cast<int>(::SendMessage(m_hwndEnhancementToolBar, TB_GETHOTITEM, 0, 0));
-	for (const UINT command : { RAINBOW_BRACKET_BUTTON, CODEFOLD_BUTTON, REALTIME_FILTER_BUTTON }) {
-		const int index = static_cast<int>(::SendMessage(m_hwndEnhancementToolBar, TB_COMMANDTOINDEX, command, 0));
-		if (index < 0) continue;
-		RECT rect{};
-		if (!::SendMessage(m_hwndEnhancementToolBar, TB_GETITEMRECT, index, reinterpret_cast<LPARAM>(&rect))) continue;
-		HBRUSH background = ::CreateSolidBrush(GetSysColor(COLOR_BTNFACE));
-		if (background) {
-			::FillRect(dc, &rect, background);
-			::DeleteObject(background);
-		}
-		NMTBCUSTOMDRAW customDraw{};
-		customDraw.nmcd.hdc = dc;
-		customDraw.nmcd.rc = rect;
-		customDraw.nmcd.dwItemSpec = command;
-		TBBUTTON button{};
-		if (::SendMessage(m_hwndEnhancementToolBar, TB_GETBUTTON, index, reinterpret_cast<LPARAM>(&button)) &&
-			(button.fsState & TBSTATE_PRESSED) != 0) customDraw.nmcd.uItemState |= CDIS_SELECTED;
-		if (hotIndex == index) customDraw.nmcd.uItemState |= CDIS_HOT;
-		DrawCustomEnhancementButton(m_hwndEnhancementToolBar, &customDraw);
-	}
-	::ReleaseDC(m_hwndEnhancementToolBar, dc);
-}
-
 /* ツールバー作成
 	@date @@@ 2002.01.03 YAZAKI m_tbMyButtonなどをCShareDataからCMenuDrawerへ移動したことによる修正。
 	@date 2005.08.29 aroka ツールバーの折り返し
@@ -1289,7 +1267,7 @@ void CMainToolBar::RefreshCurlSyntaxControl()
 		buttons[3].iBitmap = I_IMAGENONE;
 		buttons[3].idCommand = CODEFOLD_BUTTON;
 		buttons[3].fsState = TBSTATE_ENABLED;
-		buttons[3].fsStyle = BTNS_BUTTON | BTNS_AUTOSIZE | BTNS_SHOWTEXT;
+		buttons[3].fsStyle = BTNS_CHECK | BTNS_AUTOSIZE | BTNS_SHOWTEXT;
 		buttons[3].iString = stringBase + 2;
 		buttons[4].iBitmap = I_IMAGENONE;
 		buttons[4].idCommand = REALTIME_FILTER_BUTTON;
@@ -1336,6 +1314,16 @@ void CMainToolBar::RefreshCurlSyntaxControl()
 	const bool rainbowEnabled = rainbowFeatureEnabled && document
 		&& document->m_cDocType.GetDocumentAttribute().m_ColorInfoArr[COLORIDX_RAINBOW_BRACKET_ENABLE].m_bDisp;
 	::SendMessage(m_hwndEnhancementToolBar, TB_ENABLEBUTTON, CODEFOLD_BUTTON, document != nullptr);
+	bool caretFoldCollapsed = false;
+	if (document) {
+		const CLogicInt caretLine = m_pOwner->GetActiveView().GetCaret().GetCaretLogicPos().y;
+		if (const auto* region = document->m_cLayoutMgr.FindCodeFoldContainingLine(caretLine)) {
+			caretFoldCollapsed = document->m_cLayoutMgr.IsCodeFoldCollapsedAtLine(
+				CLogicInt(static_cast<Int>(region->firstLine)));
+		}
+	}
+	::SendMessage(m_hwndEnhancementToolBar, TB_CHECKBUTTON, CODEFOLD_BUTTON,
+		MAKELONG(caretFoldCollapsed, 0));
 	::SendMessage(m_hwndEnhancementToolBar, TB_ENABLEBUTTON, CURL_SYNTAX_BUTTON, curlFeatureEnabled);
 	if (!m_bCurlSyntaxControlInitialized || supported != m_bCurlSyntaxSupported || enabled != m_bCurlSyntaxEnabled) {
 		m_bCurlSyntaxControlInitialized = true;

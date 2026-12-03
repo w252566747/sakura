@@ -593,6 +593,10 @@ void CEditView::OnPaint( HDC _hdc, PAINTSTRUCT *pPs, BOOL bDrawFromComptibleBmp 
 	if (GetEditWnd().m_pPrintPreview) {
 		return;
 	}
+	const bool oldPaintState = m_bBracketPairPaintInProgress;
+	const RECT oldPaintArea = m_rcBracketPairPaintArea;
+	m_bBracketPairPaintInProgress = true;
+	if( pPs ) m_rcBracketPairPaintArea = pPs->rcPaint;
 	bool bChangeFont = m_bMiniMap;
 	if( bChangeFont ){
 		SelectCharWidthCache( CWM_FONT_MINIMAP, CWM_CACHE_LOCAL );
@@ -601,6 +605,8 @@ void CEditView::OnPaint( HDC _hdc, PAINTSTRUCT *pPs, BOOL bDrawFromComptibleBmp 
 	if( bChangeFont ){
 		SelectCharWidthCache( CWM_FONT_EDIT, GetEditWnd().GetLogfontCacheMode() );
 	}
+	m_bBracketPairPaintInProgress = oldPaintState;
+	m_rcBracketPairPaintArea = oldPaintArea;
 }
 
 /*! 通常の描画処理 new
@@ -656,6 +662,7 @@ void CEditView::OnPaint2( HDC _hdc, PAINTSTRUCT *pPs, BOOL bDrawFromComptibleBmp
 	// 互換BMPからの転送のみによる作画
 	if( bDrawFromComptibleBmp
 		&& m_hdcCompatDC && m_hbmpCompatBMP ){
+		DrawBracketPair( false );
 		::BitBlt(
 			gr,
 			pPs->rcPaint.left,
@@ -672,6 +679,7 @@ void CEditView::OnPaint2( HDC _hdc, PAINTSTRUCT *pPs, BOOL bDrawFromComptibleBmp
 			/* アクティブペインは、アンダーライン描画 */
 			GetCaret().m_cUnderLine.CaretUnderLineON( true, false );
 		}
+		DrawBracketPair( true );
 		return;
 	}
 	if( (m_hdcCompatDC && nullptr == m_hbmpCompatBMP)

@@ -28,6 +28,7 @@ void CEditView::SetBracketPairPos( bool flag )
 
 	// 03/03/06 ai すべて置換、すべて置換後のUndo&Redoがかなり遅い問題に対応
 	if( m_bDoing_UndoRedo || !GetDrawSwitch() ){
+		invalidateRainbowPairBox();
 		return;
 	}
 
@@ -132,6 +133,53 @@ void CEditView::SetBracketPairPos( bool flag )
 */
 void CEditView::DrawBracketPair( bool bDraw )
 {
+	auto drawRainbowPairBox = [this]( const RECT& box ) {
+		HDC hdc = ::GetDC( GetHwnd() );
+		if( !hdc ) return false;
+		const int saved = ::SaveDC( hdc );
+		if( !saved ){
+			::ReleaseDC( GetHwnd(), hdc );
+			return false;
+		}
+		::IntersectClipRect( hdc, GetTextArea().GetAreaLeft(), GetTextArea().GetAreaTop(),
+			GetTextArea().GetAreaRight(), GetTextArea().GetAreaBottom() );
+		HPEN pen = ::CreatePen( PS_SOLID, DpiScaleX(2), RGB(0, 0, 0) );
+		if( !pen ){
+			::RestoreDC( hdc, saved );
+			::ReleaseDC( GetHwnd(), hdc );
+			return false;
+		}
+		HGDIOBJ oldPen = ::SelectObject( hdc, pen );
+		HGDIOBJ oldBrush = ::SelectObject( hdc, ::GetStockObject(NULL_BRUSH) );
+		const int oldRop = ::SetROP2( hdc, R2_COPYPEN );
+		::Rectangle( hdc, box.left, box.top, box.right, box.bottom );
+		::SetROP2( hdc, oldRop );
+		::SelectObject( hdc, oldBrush );
+		::SelectObject( hdc, oldPen );
+		::DeleteObject( pen );
+		::RestoreDC( hdc, saved );
+		::ReleaseDC( GetHwnd(), hdc );
+		return true;
+	};
+	auto invalidateRainbowPairBox = [this]() {
+		if( !m_bRainbowBracketPairBoxDrawn ) return;
+		::InvalidateRect( GetHwnd(), &m_rcRainbowBracketPairBox, FALSE );
+		m_bRainbowBracketPairBoxDrawn = false;
+	};
+
+	// Outside a paint pass, ask the normal paint pipeline to erase the old box.
+	// During paint, the update region itself erases it; retain the cached state
+	// when this paint does not cover the old box.
+	if( m_bRainbowBracketPairBoxDrawn ){
+		if( !m_bBracketPairPaintInProgress ){
+			invalidateRainbowPairBox();
+		}else{
+			RECT intersection{};
+			if( ::IntersectRect( &intersection, &m_rcBracketPairPaintArea, &m_rcRainbowBracketPairBox ) )
+				m_bRainbowBracketPairBoxDrawn = false;
+		}
+	}
+
 	// 03/03/06 ai すべて置換、すべて置換後のUndo&Redoがかなり遅い問題に対応
 	if( m_bDoing_UndoRedo || !GetDrawSwitch() ){
 		return;
@@ -145,11 +193,13 @@ void CEditView::DrawBracketPair( bool bDraw )
 	const bool rainbowGuideEnabled = rainbowEnabled && rainbowOptions.m_bUnderLine;
 	const bool highlightPair = nativePairEnabled || rainbowPairEnabled;
 	if( !highlightPair && !rainbowEnabled ){
+		invalidateRainbowPairBox();
 		return;
 	}
 
 	// 括弧の強調表示位置が未登録の場合は終了
 	if( m_ptBracketPairPos_PHY.HasNegative() || m_ptBracketCaretPos_PHY.HasNegative() ){
+		invalidateRainbowPairBox();
 		return;
 	}
 
@@ -161,11 +211,13 @@ void CEditView::DrawBracketPair( bool bDraw )
 	if( bDraw
 	 &&( GetSelectionInfo().IsTextSelected() || GetSelectionInfo().m_bDrawSelectArea || !m_bDrawBracketPairFlag
 	 || ( GetEditWnd().GetActivePane() != m_nMyIndex ) ) ){
+		invalidateRainbowPairBox();
 		return;
 	}
 
 	CGraphics gr(::GetDC(GetHwnd()));
 	bool bCaretChange = false;
+	bool rainbowPairBoxFound = false;
 	gr.SetTextBackTransparent(true);
 
 	for( int i = 0; highlightPair && i < 2; i++ )
@@ -348,22 +400,25 @@ void CEditView::DrawBracketPair( bool bDraw )
 							const int top = GetTextArea().GetAreaTop() +
 								(Int)(pairLayout.GetY2() - GetTextArea().GetViewTopLine()) * height + 1;
 							const RECT box{ left, top, left + width + 2, top + height - 2 };
-							const int saved = ::SaveDC(gr);
-							if( saved ){
-								::IntersectClipRect(gr, GetTextArea().GetAreaLeft(), GetTextArea().GetAreaTop(),
-									GetTextArea().GetAreaRight(), GetTextArea().GetAreaBottom());
-								HPEN pen = ::CreatePen(PS_SOLID, DpiScaleX(2), RGB(0, 0, 0));
-								if( pen ){
-									HGDIOBJ oldPen = ::SelectObject(gr, pen);
-									HGDIOBJ oldBrush = ::SelectObject(gr, ::GetStockObject(NULL_BRUSH));
-									const int oldRop = ::SetROP2(gr, R2_NOTXORPEN);
-									::Rectangle(gr, box.left, box.top, box.right, box.bottom);
-									::SetROP2(gr, oldRop);
-									::SelectObject(gr, oldBrush);
-									::SelectObject(gr, oldPen);
-									::DeleteObject(pen);
+							if( bDraw ){
+								rainbowPairBoxFound = true;
+								if( !m_bRainbowBracketPairBoxDrawn ||
+									m_rcRainbowBracketPairBox.left != box.left ||
+									m_rcRainbowBracketPairBox.top != box.top ||
+									m_rcRainbowBracketPairBox.right != box.right ||
+									m_rcRainbowBracketPairBox.bottom != box.bottom ){
+									if( m_bRainbowBracketPairBoxDrawn ) invalidateRainbowPairBox();
+									m_rcRainbowBracketPairBox = box;
+									if( m_bBracketPairPaintInProgress ){
+										m_bRainbowBracketPairBoxDrawn = drawRainbowPairBox( box );
+									}else{
+										::InvalidateRect( GetHwnd(), &box, FALSE );
+										m_bRainbowBracketPairBoxDrawn = false;
+									}
+								}else if( m_bBracketPairPaintInProgress ){
+									m_bRainbowBracketPairBoxDrawn = drawRainbowPairBox( box );
 								}
-								::RestoreDC(gr, saved);
+							}
 							}
 						}
 					}
@@ -404,6 +459,7 @@ void CEditView::DrawBracketPair( bool bDraw )
 			}
 		}
 	}
+	if( bDraw && !rainbowPairBoxFound ) invalidateRainbowPairBox();
 	if( bCaretChange ){
 		GetCaret().ShowCaret_( GetHwnd() );	// キャレットが一瞬消えるのを防止
 	}

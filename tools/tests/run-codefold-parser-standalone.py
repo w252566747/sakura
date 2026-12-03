@@ -15,6 +15,7 @@ def check_hidden_line_navigation_wiring() -> None:
     search = (ROOT / "sakura_core/cmd/CViewCommander_Search.cpp").read_text(encoding="utf-8-sig")
     edit_window = (ROOT / "sakura_core/window/CEditWnd.cpp").read_text(encoding="utf-8-sig")
     mouse = (ROOT / "sakura_core/view/CEditView_Mouse.cpp").read_text(encoding="utf-8-sig")
+    edit_view = (ROOT / "sakura_core/view/CEditView.cpp").read_text(encoding="utf-8-sig")
     text_area = (ROOT / "sakura_core/view/CTextArea.h").read_text(encoding="utf-8-sig")
     text_area_source = (ROOT / "sakura_core/view/CTextArea.cpp").read_text(encoding="utf-8-sig")
     text_drawer = (ROOT / "sakura_core/view/CTextDrawer.cpp").read_text(encoding="utf-8-sig")
@@ -30,6 +31,12 @@ def check_hidden_line_navigation_wiring() -> None:
     assert "document->m_cLayoutMgr.LogicToLayout(logic, &layoutPosition)" in edit_window
     assert "ToggleCodeFoldRecursivelyAtLine(foldLine)" in mouse
     assert "fwKeys & MK_SHIFT" in mouse
+    fold_click = mouse.split("bool CEditView::HandleCodeFoldGutterClick(", 1)[1].split(
+        "void CEditView::OnLBUTTONDOWN(", 1)[0]
+    assert "ToggleCodeFoldAtLine(foldLine)" in fold_click
+    double_click = edit_view.split("case WM_LBUTTONDBLCLK:", 1)[1].split("case WM_MBUTTONDOWN:", 1)[0]
+    assert "HandleCodeFoldGutterClick( wParam, xPos, yPos )" in double_click
+    assert double_click.index("HandleCodeFoldGutterClick") < double_click.index("OnLBUTTONDBLCLK")
     assert "CODE_FOLD_GUTTER_COLUMNS = 2" in text_area
     assert "bFoldGutter ? CODE_FOLD_GUTTER_COLUMNS : 0" in text_area_source
     assert mouse.count("CTextArea::CODE_FOLD_GUTTER_COLUMNS * GetTextMetrics().GetHankakuDx()") == 3

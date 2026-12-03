@@ -223,6 +223,7 @@ public:
 	CLayoutInt  OnHScroll(int nScrollCode, int nPos);							/* 水平スクロールバーメッセージ処理 */
 	//マウス
 	void OnLBUTTONDOWN(WPARAM fwKeys, int _xPos, int _yPos);				/* マウス左ボタン押下 */
+	bool HandleCodeFoldGutterClick(WPARAM fwKeys, int xPos, int yPos);
 	void OnMOUSEMOVE(WPARAM fwKeys, int xPos_, int yPos_);				/* マウス移動のメッセージ処理 */
 	void OnLBUTTONUP(WPARAM fwKeys, int xPos, int yPos);				/* マウス左ボタン開放のメッセージ処理 */
 	void OnLBUTTONDBLCLK(WPARAM fwKeys, int _xPos, int _yPos);			/* マウス左ボタンダブルクリック */
@@ -767,6 +768,10 @@ public:
 	//括弧
 	CLogicPoint		m_ptBracketCaretPos_PHY;	// 前カーソル位置の括弧の位置 (改行単位行先頭からのバイト数(0開始), 改行単位行の行番号(0開始))
 	CLogicPoint		m_ptBracketPairPos_PHY;		// 対括弧の位置 (改行単位行先頭からのバイト数(0開始), 改行単位行の行番号(0開始))
+	RECT			m_rcRainbowBracketPairBox{};
+	bool			m_bRainbowBracketPairBoxDrawn = false;
+	bool			m_bBracketPairPaintInProgress = false;
+	RECT			m_rcBracketPairPaintArea{};
 	int				m_nCurrentRainbowBracketLevel = -1;
 	BOOL			m_bDrawBracketPairFlag;		/* 対括弧の強調表示を行なうか */						// 03/02/18 ai
 

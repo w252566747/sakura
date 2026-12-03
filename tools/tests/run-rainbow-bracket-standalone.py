@@ -41,9 +41,19 @@ def check_ui_and_persistence_wiring() -> None:
     assert "matchingClose(pairBracket) == atCaret" in double_click
     assert "CLogicPoint(pairLogic.x + CLogicInt(1), pairLogic.y)" in double_click
     assert "selection.SetSelectArea(CLayoutRange(selectionFrom, selectionTo))" in double_click
-    assert "::Rectangle(gr, box.left, box.top, box.right, box.bottom)" in bracket_view
-    assert "::CreatePen(PS_SOLID, DpiScaleX(2), RGB(0, 0, 0))" in bracket_view
-    assert "R2_NOTXORPEN" in bracket_view
+    assert "::Rectangle( hdc, box.left, box.top, box.right, box.bottom )" in bracket_view
+    assert "::CreatePen( PS_SOLID, DpiScaleX(2), RGB(0, 0, 0) )" in bracket_view
+    assert "R2_COPYPEN" in bracket_view
+    assert "R2_NOTXORPEN" in bracket_view  # The separate guide line still uses XOR.
+    assert "m_bRainbowBracketPairBoxDrawn" in bracket_view
+    assert "InvalidateRect( GetHwnd(), &m_rcRainbowBracketPairBox, FALSE )" in bracket_view
+    assert "if( m_bBracketPairPaintInProgress )" in bracket_view
+    assert "drawRainbowPairBox( box )" in bracket_view
+    assert "m_bBracketPairPaintInProgress = true;" in paint
+    compatible_paint = paint.split("if( bDrawFromComptibleBmp", 1)[1].split("// To Here 2007.09.09 Moca", 1)[0]
+    assert compatible_paint.index("DrawBracketPair( false )") < compatible_paint.index("::BitBlt(")
+    assert compatible_paint.index("::BitBlt(") < compatible_paint.index("DrawBracketPair( true )")
+    assert "m_rcRainbowBracketPairBox = box;" in bracket_view
     assert "ColorInfoIni{ STR_COLOR_RAINBOW_BRACKET_ENABLE,\t{ false," in type_defaults
     restore_pair = selection.split("if( !IsTextSelecting() ){", 1)[1].split(
         "//\tJul. 9, 2005", 1)[0]

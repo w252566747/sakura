@@ -53,6 +53,44 @@
 // -- -- -- -- -- -- -- -- -- -- -- -- -- -- -- -- -- -- -- -- //
 
 /* マウス左ボタン押下 */
+bool CEditView::HandleCodeFoldGutterClick(WPARAM fwKeys, int xPos, int yPos)
+{
+	if (m_bMiniMap || !m_pcEditDoc || !m_pcEditDoc->m_cLayoutMgr.IsCodeFoldSupported()
+		|| xPos < GetTextArea().GetLeftYohaku()
+		|| xPos >= GetTextArea().GetLeftYohaku() + CTextArea::CODE_FOLD_GUTTER_COLUMNS * GetTextMetrics().GetHankakuDx()
+		|| yPos < GetTextArea().GetAreaTop() || yPos >= GetTextArea().GetAreaBottom()) return false;
+
+	CLayoutPoint foldLayoutPos;
+	GetTextArea().ClientToLayout(CMyPoint(xPos, yPos), &foldLayoutPos);
+	auto& layoutMgr = m_pcEditDoc->m_cLayoutMgr;
+	const CLayout* row = layoutMgr.SearchLineByLayoutY(foldLayoutPos.y);
+	if (!row || row->GetLogicOffset() != CLogicInt(0)) return false;
+	const CLogicInt foldLine = row->GetLogicLineNo();
+	const auto* regionPtr = layoutMgr.FindCodeFoldAtLine(foldLine);
+	if (!regionPtr) return false;
+
+	const auto region = *regionPtr;
+	const bool wasCollapsed = layoutMgr.IsCodeFoldCollapsedAtLine(foldLine);
+	const bool changed = (fwKeys & MK_SHIFT) != 0
+		? layoutMgr.ToggleCodeFoldRecursivelyAtLine(foldLine)
+		: layoutMgr.ToggleCodeFoldAtLine(foldLine);
+	if (!changed) return false;
+
+	if (!wasCollapsed) {
+		const auto caretLine = GetCaret().GetCaretLogicPos().y;
+		if (static_cast<size_t>(caretLine) > region.firstLine && static_cast<size_t>(caretLine) <= region.lastLine) {
+			GetCaret().MoveCursor(CLayoutPoint(CLayoutInt(0), CLayoutInt(static_cast<Int>(region.firstLine))), true);
+		}
+	}
+	for (int pane = 0; pane < GetEditWnd().GetAllViewCount(); ++pane) {
+		auto& view = GetEditWnd().GetView(pane);
+		const auto maxTop = t_max(CLayoutInt(0), layoutMgr.GetLineCount() + CLayoutInt(2) - view.GetTextArea().m_nViewRowNum);
+		if (view.GetTextArea().GetViewTopLine() > maxTop) view.ScrollAtV(maxTop);
+	}
+	GetEditWnd().Views_RedrawAll();
+	return true;
+}
+
 void CEditView::OnLBUTTONDOWN( WPARAM fwKeys, int _xPos , int _yPos )
 {
 	CMyPoint ptMouse(_xPos,_yPos);
@@ -77,41 +115,7 @@ void CEditView::OnLBUTTONDOWN( WPARAM fwKeys, int _xPos , int _yPos )
 		OnMOUSEMOVE( fwKeys, _xPos, _yPos );
 		return;
 	}
-	if (!m_bMiniMap && m_pcEditDoc && m_pcEditDoc->m_cLayoutMgr.IsCodeFoldSupported()
-		&& _xPos >= GetTextArea().GetLeftYohaku()
-		&& _xPos < GetTextArea().GetLeftYohaku() + CTextArea::CODE_FOLD_GUTTER_COLUMNS * GetTextMetrics().GetHankakuDx()
-		&& _yPos >= GetTextArea().GetAreaTop() && _yPos < GetTextArea().GetAreaBottom()) {
-		CLayoutPoint foldLayoutPos;
-		GetTextArea().ClientToLayout(ptMouse, &foldLayoutPos);
-		auto& layoutMgr = m_pcEditDoc->m_cLayoutMgr;
-		const CLayout* row = layoutMgr.SearchLineByLayoutY(foldLayoutPos.y);
-		if (row && row->GetLogicOffset() == CLogicInt(0)) {
-			const CLogicInt foldLine = row->GetLogicLineNo();
-			const auto* regionPtr = layoutMgr.FindCodeFoldAtLine(foldLine);
-			if (regionPtr) {
-				const auto region = *regionPtr;
-				const bool wasCollapsed = layoutMgr.IsCodeFoldCollapsedAtLine(foldLine);
-				const bool changed = (fwKeys & MK_SHIFT) != 0
-					? layoutMgr.ToggleCodeFoldRecursivelyAtLine(foldLine)
-					: layoutMgr.ToggleCodeFoldAtLine(foldLine);
-				if (changed) {
-					if (!wasCollapsed) {
-						const auto caretLine = GetCaret().GetCaretLogicPos().y;
-						if (static_cast<size_t>(caretLine) > region.firstLine && static_cast<size_t>(caretLine) <= region.lastLine) {
-							GetCaret().MoveCursor(CLayoutPoint(CLayoutInt(0), CLayoutInt(static_cast<Int>(region.firstLine))), true);
-						}
-					}
-					for (int pane = 0; pane < GetEditWnd().GetAllViewCount(); ++pane) {
-						auto& view = GetEditWnd().GetView(pane);
-						const auto maxTop = t_max(CLayoutInt(0), layoutMgr.GetLineCount() + CLayoutInt(2) - view.GetTextArea().m_nViewRowNum);
-						if (view.GetTextArea().GetViewTopLine() > maxTop) view.ScrollAtV(maxTop);
-					}
-					GetEditWnd().Views_RedrawAll();
-					return;
-				}
-			}
-		}
-	}
+	if (HandleCodeFoldGutterClick(fwKeys, _xPos, _yPos)) return;
 	const int syntaxMarkerLeft = GetTextArea().GetLineNumberWidth() + DpiScaleX(1);
 	if (m_pcEditDoc && !m_pcEditDoc->m_bCurlSyntaxResultStale && GetEditWnd().IsCurlSyntaxDocument()
 		&& _xPos >= syntaxMarkerLeft && _xPos < syntaxMarkerLeft + DpiScaleX(7)) {

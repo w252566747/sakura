@@ -700,16 +700,21 @@ LRESULT CEditView::DispatchEvent(
 		if( m_bMiniMap ){
 			return 0L;
 		}
+		{
+			const int xPos = (short)LOWORD( lParam );
+			const int yPos = (short)HIWORD( lParam );
+			const bool activateByMouse = m_bActivateByMouse;
+			if( activateByMouse ){
+				GetEditWnd().SetActivePane( m_nMyIndex );
+				m_bActivateByMouse = FALSE;
+			}
+			// Windows replaces the second WM_LBUTTONDOWN with WM_LBUTTONDBLCLK.
+			// Route fold-gutter double-clicks through the same one-click action.
+			if( HandleCodeFoldGutterClick( wParam, xPos, yPos ) ) return 0L;
+			if( activateByMouse ) OnLBUTTONDOWN( wParam, xPos, yPos );
+		}
 		// 2007.10.02 nasukoji	非アクティブウィンドウのダブルクリック時はここでカーソルを移動する
 		// 2007.10.12 genta フォーカス移動のため，OnLBUTTONDBLCLKより移動
-		if(m_bActivateByMouse){
-			/* アクティブなペインを設定 */
-			GetEditWnd().SetActivePane( m_nMyIndex );
-			// カーソルをクリック位置へ移動する
-			OnLBUTTONDOWN( wParam, (short)LOWORD( lParam ), (short)HIWORD( lParam ) );
-			// 2007.10.02 nasukoji
-			m_bActivateByMouse = FALSE;		// マウスによるアクティベートを示すフラグをOFF
-		}
 		//		MYTRACE( L" WM_LBUTTONDBLCLK wParam=%08xh, x=%d y=%d\n", wParam, LOWORD( lParam ), HIWORD( lParam ) );
 		OnLBUTTONDBLCLK( wParam, (short)LOWORD( lParam ), (short)HIWORD( lParam ) );
 		return 0L;

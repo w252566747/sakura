@@ -25,11 +25,14 @@ def check_toolbar_wiring() -> None:
     assert "HandleEnhancementToolbarNotify(header, &customDrawResult)" in toolbar
     assert "customDraw->nmcd.dwItemSpec < static_cast<UINT_PTR>(buttonCount)" in toolbar
     assert "buttonDraw.nmcd.dwItemSpec = command" in toolbar
-    assert "self->DrawEnhancementToolbarTextButtons();" in toolbar
+    assert "DrawEnhancementToolbarTextButtons" not in toolbar
     assert "TB_GETITEMRECT, index" in toolbar
     assert "CDRF_NOTIFYITEMDRAW" in toolbar and "CDRF_SKIPDEFAULT" in toolbar
     assert "::FillRect(customDraw->nmcd.hdc, &backgroundRect, brush)" in toolbar
-    assert "checked ? RGB(255, 255, 255)" in toolbar
+    assert "const bool latched = checked && command != REALTIME_FILTER_BUTTON" in toolbar
+    assert "const bool sunken = latched || pressed" in toolbar
+    assert "::DrawEdge(customDraw->nmcd.hdc, &edgeRect" in toolbar
+    assert "sunken ? EDGE_SUNKEN : EDGE_RAISED" in toolbar
     assert "DT_CENTER | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX" in toolbar
     assert "const bool centeredTextOnly = command == RAINBOW_BRACKET_BUTTON" in toolbar
     assert "if (!centeredTextOnly && button.iBitmap >= 0" in toolbar
@@ -44,6 +47,7 @@ def check_toolbar_wiring() -> None:
                   "CodeFolding"):
         assert f"enhancementtoolbar::Group::{group}" in toolbar
     assert "buttons[3].idCommand = CODEFOLD_BUTTON" in toolbar
+    assert "buttons[3].fsStyle = BTNS_CHECK | BTNS_AUTOSIZE | BTNS_SHOWTEXT" in toolbar
     assert "buttons[4].idCommand = REALTIME_FILTER_BUTTON" in toolbar
     assert "buttons[6].idCommand = WORDMARKER_PREVIOUS_BUTTON" in toolbar
     assert toolbar.index('labels.append(L"折りたたみ")') < toolbar.index('labels.append(L"フィルター")')
@@ -66,6 +70,8 @@ def check_toolbar_wiring() -> None:
     assert "return 0;" in fold_click
     assert "enhancementtoolbar::SetEnabledMask(enhancementtoolbar::GetEnabledMask() |" in toolbar
     assert "TB_ENABLEBUTTON, CODEFOLD_BUTTON, document != nullptr" in toolbar
+    assert "TB_CHECKBUTTON, CODEFOLD_BUTTON" in toolbar
+    assert "FindCodeFoldContainingLine(caretLine)" in toolbar
     assert "m_bLayingOutMarkerControls" in toolbar
     assert "if (m_bLayingOutMarkerControls) return;" in toolbar
     assert "desiredSpacerWidth != sepWidth" in toolbar

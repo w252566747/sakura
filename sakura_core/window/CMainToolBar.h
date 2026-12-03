@@ -54,7 +54,6 @@ private:
 	void RefreshCurlSyntaxControl();
 	void LoadEnhancementToolbarSettings();
 	void ApplyEnhancementToolbarVisibility(enhancementtoolbar::Group group, bool visible);
-	void DrawEnhancementToolbarTextButtons();
 	void UpdateMarkerVisibility();
 	void LayoutMarkerControls();
 	void ShowEnhancementToolbarMenu(POINT clientPoint);

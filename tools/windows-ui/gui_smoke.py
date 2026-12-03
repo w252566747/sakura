@@ -396,11 +396,20 @@ def main() -> int:
         item_capture = screen_capture.crop(item_box)
         item_capture.save(output / "01-rainbow-selected-button.png")
         center_pixel = item_capture.getpixel((4, item_capture.height // 2))
-        near_corner_pixel = item_capture.getpixel((1, 1))
-        if min(center_pixel) < 248:
-            raise AssertionError(f"selected rainbow button has no white interior: {center_pixel!r}")
-        if min(near_corner_pixel) < 248:
-            raise AssertionError(f"selected rainbow button background is not square-cornered: {near_corner_pixel!r}")
+        perimeter_pixels = [
+            item_capture.getpixel((x, y))
+            for x, y in (
+                *((x, 1) for x in range(1, item_capture.width - 1)),
+                *((x, item_capture.height - 2) for x in range(1, item_capture.width - 1)),
+                *((1, y) for y in range(1, item_capture.height - 1)),
+                *((item_capture.width - 2, y) for y in range(1, item_capture.height - 1)),
+            )
+        ]
+        if min(center_pixel) >= 248:
+            raise AssertionError(f"selected rainbow button still has the old white selected fill: {center_pixel!r}")
+        if not any(max(abs(edge[channel] - center_pixel[channel]) for channel in range(3)) >= 12
+                   for edge in perimeter_pixels):
+            raise AssertionError("selected rainbow button has no visible sunken bevel")
         dark_pixels = [
             (x, y)
             for y in range(item_capture.height)
@@ -420,7 +429,7 @@ def main() -> int:
         if not rainbow_was_checked:
             click_toolbar_button(rainbow_toolbar, rainbow_index)
         record("rainbow_button_selected_custom_draw", image="01-rainbow-selected-button.png",
-               interior_rgb=list(center_pixel), near_corner_rgb=list(near_corner_pixel),
+               interior_rgb=list(center_pixel), bevel_samples=len(perimeter_pixels),
                label_center=text_center, button_width=item_capture.width)
 
         visibility_commands = [0x7CFF, 0x7CFD, 0x7D23, 0x7CF6, 31575]
@@ -1520,6 +1529,8 @@ def main() -> int:
         click_toolbar_button(fold_toolbar, fold_index)
         time.sleep(0.3)
         fold_first_click = window.capture_as_image()
+        if not (toolbar_state(fold_toolbar, 31575) & 0x01):
+            raise AssertionError("折りたたみ toolbar button did not stay sunken after collapsing")
         first_click_change = sum(ImageStat.Stat(ImageChops.difference(
             fold_initial.convert("RGB").crop((25, 80, 700, 300)),
             fold_first_click.convert("RGB").crop((25, 80, 700, 300)),
@@ -1591,6 +1602,8 @@ def main() -> int:
         click_toolbar_button(fold_toolbar, fold_index)
         time.sleep(0.3)
         fold_expanded = window.capture_as_image()
+        if toolbar_state(fold_toolbar, 31575) & 0x01:
+            raise AssertionError("折りたたみ toolbar button stayed sunken after expanding")
         fold_expanded.save(output / "17-codefold-expanded.png")
         fold_expand_change_with_rainbow = sum(ImageStat.Stat(ImageChops.difference(
             folded_with_rainbow.convert("RGB").crop((25, 80, 700, 300)),
