@@ -76,6 +76,8 @@ def check_toolbar_wiring() -> None:
     menu_layout = toolbar.split("void CMainToolBar::ShowEnhancementToolbarMenu", 1)[1].split(
         "void CMainToolBar::ShowCSVOptionsMenu", 1)[0]
     assert menu_layout.count("LayoutMarkerControls();") == 0
+    assert "PostMessageW(m_pOwner->GetHwnd(), WM_APP_ENHANCEMENT_TOOLBAR_VISIBILITY_CHANGED" in menu_layout
+    assert "case WM_APP_ENHANCEMENT_TOOLBAR_VISIBILITY_CHANGED:" in toolbar
     assert 'L"EnhancementToolbar", L"VisibilityMask"' in settings_io
     assert "enhancementtoolbar::SetVisibilityMask" in settings_io
     assert "enhancementtoolbar::GetVisibilityMask" in settings_io

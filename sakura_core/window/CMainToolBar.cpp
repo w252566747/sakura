@@ -63,6 +63,7 @@ constexpr UINT TOOLBAR_MENU_RAINBOW = 0xE602;
 constexpr UINT TOOLBAR_MENU_MARKER = 0xE603;
 constexpr UINT TOOLBAR_MENU_FILTER = 0xE604;
 constexpr UINT TOOLBAR_MENU_CODEFOLD = 0xE605;
+constexpr UINT WM_APP_ENHANCEMENT_TOOLBAR_VISIBILITY_CHANGED = WM_APP + 1530;
 constexpr UINT CSV_MENU_AUTO = 1;
 constexpr UINT CSV_MENU_COMMA = 2;
 constexpr UINT CSV_MENU_TAB = 3;
@@ -379,6 +380,13 @@ LRESULT CALLBACK CMainToolBar::ToolBarWndProc(HWND hWnd, UINT msg, WPARAM wParam
 				self->HandleMarkerControl(command);
 				return 0;
 			}
+		}
+		break;
+	case WM_APP_ENHANCEMENT_TOOLBAR_VISIBILITY_CHANGED:
+		if (self && hWnd == self->m_pOwner->GetHwnd()) {
+			CShareData_IO::SaveShareData();
+			self->RefreshCurlSyntaxControl();
+			return 0L;
 		}
 		break;
 	case WM_RBUTTONDOWN:
@@ -1360,8 +1368,13 @@ void CMainToolBar::ShowEnhancementToolbarMenu(POINT clientPoint)
 		m_nLastMarkerAvailableWidth = -1;
 		m_nVisibleMarkerCount = static_cast<size_t>(-1);
 	}
-	CShareData_IO::SaveShareData();
-	RefreshCurlSyntaxControl();
+	// Defer profile I/O and toolbar relayout until the current toolbar mouse
+	// message has unwound. Mutating a common-controls toolbar from inside its
+	// own right-click handler can destroy the owning editor window.
+	if (!::PostMessageW(m_pOwner->GetHwnd(), WM_APP_ENHANCEMENT_TOOLBAR_VISIBILITY_CHANGED, 0, 0)) {
+		CShareData_IO::SaveShareData();
+		RefreshCurlSyntaxControl();
+	}
 }
 
 void CMainToolBar::ShowCSVOptionsMenu()
