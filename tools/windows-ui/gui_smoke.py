@@ -1533,7 +1533,7 @@ def main() -> int:
         fold_feature = select_settings_control(settings, 1761, "Button")
         if int(fold_feature.get_check_state()) != 1:
             raise AssertionError("using 折りたたみ did not enable the code-fold feature")
-        settings.child_window(control_id=1).click()
+        settings.child_window(control_id=2).click()
         settings.wait_not("visible", timeout=10)
         click_toolbar_button(fold_toolbar, fold_index)
         time.sleep(0.3)
