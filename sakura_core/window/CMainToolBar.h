@@ -10,6 +10,7 @@
 #pragma once
 
 #include "recent/CRecentSearch.h"
+#include "window/EnhancementToolbarSettings.h"
 #include <vector>
 
 class CEditWnd;
@@ -51,6 +52,7 @@ private:
 	static LRESULT CALLBACK ToolBarWndProc( HWND hWnd, UINT msg, WPARAM wParam, LPARAM lParam, UINT_PTR uIdSubclass, DWORD_PTR dwRefData );
 	void RefreshMarkerControls();
 	void RefreshCurlSyntaxControl();
+	void ApplyEnhancementToolbarVisibility(enhancementtoolbar::Group group, bool visible);
 	void DrawEnhancementToolbarTextButtons();
 	void UpdateMarkerVisibility();
 	void LayoutMarkerControls();

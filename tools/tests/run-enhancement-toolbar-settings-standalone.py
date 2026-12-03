@@ -81,10 +81,18 @@ def check_toolbar_wiring() -> None:
     assert "TOOLBAR_MENU_FILTER = 0x7CF4" not in toolbar
     assert "void CMainToolBar::ShowEnhancementToolbarMenu" in toolbar
     menu_layout = toolbar.split("void CMainToolBar::ShowEnhancementToolbarMenu", 1)[1].split(
-        "void CMainToolBar::ShowCSVOptionsMenu", 1)[0]
+        "void CMainToolBar::ApplyEnhancementToolbarVisibility", 1)[0]
     assert menu_layout.count("LayoutMarkerControls();") == 0
     assert "PostMessageW(m_pOwner->GetHwnd(), WM_APP_ENHANCEMENT_TOOLBAR_VISIBILITY_CHANGED" in menu_layout
     assert "case WM_APP_ENHANCEMENT_TOOLBAR_VISIBILITY_CHANGED:" in toolbar
+    visibility_handler = toolbar.split("case WM_APP_ENHANCEMENT_TOOLBAR_VISIBILITY_CHANGED:", 1)[1].split(
+        "case WM_RBUTTONDOWN:", 1)[0]
+    assert "ApplyEnhancementToolbarVisibility(group, lParam == TRUE)" in visibility_handler
+    assert "RefreshCurlSyntaxControl" not in visibility_handler
+    visibility_apply = toolbar.split("void CMainToolBar::ApplyEnhancementToolbarVisibility", 1)[1].split(
+        "void CMainToolBar::ShowCSVOptionsMenu", 1)[0]
+    assert "enhancementtoolbar::SetVisible(group, visible)" in visibility_apply
+    assert "LayoutMarkerControls();" in visibility_apply
     assert "command >= TOOLBAR_MENU_CURL_SYNTAX && command <= TOOLBAR_MENU_CODEFOLD) return 0L" in toolbar
     assert "clientPoint.x, clientPoint.y, 0, m_hwndEnhancementToolBar, nullptr" in toolbar
     edit_window = (ROOT / "sakura_core/window/CEditWnd.cpp").read_text(encoding="utf-8-sig")

@@ -389,8 +389,10 @@ LRESULT CALLBACK CMainToolBar::ToolBarWndProc(HWND hWnd, UINT msg, WPARAM wParam
 		break;
 	case WM_APP_ENHANCEMENT_TOOLBAR_VISIBILITY_CHANGED:
 		if (self && hWnd == self->m_pOwner->GetHwnd()) {
+			const auto group = static_cast<enhancementtoolbar::Group>(wParam);
+			if (lParam != FALSE && lParam != TRUE) return 0L;
+			self->ApplyEnhancementToolbarVisibility(group, lParam == TRUE);
 			CShareData_IO::SaveShareData();
-			self->RefreshCurlSyntaxControl();
 			return 0L;
 		}
 		break;
@@ -1369,18 +1371,50 @@ void CMainToolBar::ShowEnhancementToolbarMenu(POINT clientPoint)
 	case TOOLBAR_MENU_CODEFOLD: group = enhancementtoolbar::Group::CodeFolding; break;
 	default: return;
 	}
-	enhancementtoolbar::SetVisible(group, !enhancementtoolbar::IsVisible(group));
-	if (group == enhancementtoolbar::Group::MarkerNavigation) {
-		m_nLastMarkerAvailableWidth = -1;
-		m_nVisibleMarkerCount = static_cast<size_t>(-1);
-	}
+	const bool visible = !enhancementtoolbar::IsVisible(group);
 	// Defer profile I/O and toolbar relayout until the current toolbar mouse
 	// message has unwound. Mutating a common-controls toolbar from inside its
 	// own right-click handler can destroy the owning editor window.
-	if (!::PostMessageW(m_pOwner->GetHwnd(), WM_APP_ENHANCEMENT_TOOLBAR_VISIBILITY_CHANGED, 0, 0)) {
-		CShareData_IO::SaveShareData();
-		RefreshCurlSyntaxControl();
+	::PostMessageW(m_pOwner->GetHwnd(), WM_APP_ENHANCEMENT_TOOLBAR_VISIBILITY_CHANGED,
+		static_cast<WPARAM>(group), static_cast<LPARAM>(visible));
+}
+
+void CMainToolBar::ApplyEnhancementToolbarVisibility(enhancementtoolbar::Group group, bool visible)
+{
+	if (!::IsWindow(m_hwndEnhancementToolBar)) return;
+	const auto setButtonVisibility = [this, visible](UINT command) {
+		::SendMessage(m_hwndEnhancementToolBar, TB_HIDEBUTTON, command, MAKELONG(!visible, 0));
+	};
+	switch (group) {
+	case enhancementtoolbar::Group::CurlSyntax:
+	case enhancementtoolbar::Group::RainbowBracket:
+	case enhancementtoolbar::Group::MarkerNavigation:
+	case enhancementtoolbar::Group::RealtimeFilter:
+	case enhancementtoolbar::Group::CodeFolding:
+		break;
+	default:
+		return;
 	}
+	enhancementtoolbar::SetVisible(group, visible);
+	switch (group) {
+	case enhancementtoolbar::Group::CurlSyntax:
+		setButtonVisibility(CURL_SYNTAX_BUTTON);
+		break;
+	case enhancementtoolbar::Group::RainbowBracket:
+		setButtonVisibility(RAINBOW_BRACKET_BUTTON);
+		break;
+	case enhancementtoolbar::Group::CodeFolding:
+		setButtonVisibility(CODEFOLD_BUTTON);
+		break;
+	case enhancementtoolbar::Group::RealtimeFilter:
+		setButtonVisibility(REALTIME_FILTER_BUTTON);
+		break;
+	case enhancementtoolbar::Group::MarkerNavigation:
+		m_nLastMarkerAvailableWidth = -1;
+		m_nVisibleMarkerCount = static_cast<size_t>(-1);
+		break;
+	}
+	LayoutMarkerControls();
 }
 
 void CMainToolBar::ShowCSVOptionsMenu()
