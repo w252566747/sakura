@@ -1614,7 +1614,8 @@ def main() -> int:
         settings.child_window(control_id=1).click()
         settings.wait_not("visible", timeout=10)
         record("code_fold_collapse_expand_and_source_preservation",
-               collapsed_pixel_delta=fold_change, expanded_pixel_delta=fold_restore_change,
+               collapsed_pixel_delta=fold_change,
+               expanded_while_rainbow_pixel_delta=fold_expand_change_with_rainbow,
                folded_with_rainbow_pixel_delta=interaction_change, expanded_while_rainbow_enabled=True,
                wide_gutter_edge_click=True)
         window.close()
