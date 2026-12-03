@@ -133,6 +133,16 @@ jobs:
             Get-DisplayResolution
           }
 
+      - name: Enable Sakura crash dumps
+        run: |
+          $dumpFolder = Join-Path $env:GITHUB_WORKSPACE "test-output\crash-dumps"
+          New-Item -ItemType Directory -Force -Path $dumpFolder | Out-Null
+          $dumpKey = "HKCU:\Software\Microsoft\Windows\Windows Error Reporting\LocalDumps\sakura.exe"
+          New-Item -Path $dumpKey -Force | Out-Null
+          New-ItemProperty -Path $dumpKey -Name DumpFolder -PropertyType ExpandString -Value $dumpFolder -Force | Out-Null
+          New-ItemProperty -Path $dumpKey -Name DumpType -PropertyType DWord -Value 2 -Force | Out-Null
+          New-ItemProperty -Path $dumpKey -Name DumpCount -PropertyType DWord -Value 3 -Force | Out-Null
+
       - name: Launch and exercise the Win32 editor
         run: python tools/windows-ui/gui_smoke.py --exe Win32/Release/sakura.exe --output test-output/windows-gui
 
@@ -141,7 +151,9 @@ jobs:
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: SakuraEditor-Win32-GUI-Evidence
-          path: test-output/windows-gui/
+          path: |
+            test-output/windows-gui/
+            test-output/crash-dumps/
           if-no-files-found: warn
 
       - name: Upload sakura.exe
