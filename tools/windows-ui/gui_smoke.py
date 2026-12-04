@@ -260,7 +260,7 @@ def main() -> int:
                 continue
             _, index = control
             rect = wintypes.RECT()
-            if not toolbar.send_message(0x41D, index, ctypes.addressof(rect))
+            if not toolbar.send_message(0x41D, index, ctypes.addressof(rect)):
                 continue
             rectangles[command_id] = (rect.left, rect.top, rect.right, rect.bottom)
         return rectangles
