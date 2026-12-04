@@ -1673,11 +1673,18 @@ void CMainToolBar::UpdateMarkerVisibility()
 	const int buttonCount = static_cast<int>(::SendMessage(m_hwndEnhancementToolBar, TB_BUTTONCOUNT, 0, 0));
 	const int overflowIndex = buttonCount - 1;
 	size_t visibleCount = markerCount;
+	const size_t minimumVisibleMarkerCount = markerCount > 0 ? 1 : 0;
+	bool showAutomaticButton = m_markerAutoButtonVisible;
+	bool showClearButton = true;
 	std::wstring overflowLabel;
 	int overflowWidth = 0;
 	int markerWidth = 0;
 	for (size_t i = 0; i < markerCount; ++i) markerWidth += m_markerButtonWidths[i];
-	for (;;) {
+	auto requiredWidth = [&]() {
+		return markerWidth + (showAutomaticButton ? m_markerAutoButtonWidth : 0) +
+			(showClearButton ? m_markerClearButtonWidth : 0) + overflowWidth;
+	};
+	auto updateOverflowWidth = [&]() {
 		const size_t hiddenCount = markerCount - visibleCount;
 		overflowLabel = hiddenCount ? L"Marker +" + std::to_wstring(hiddenCount) : L"Marker";
 		TBBUTTONINFO textInfo{};
@@ -1687,17 +1694,30 @@ void CMainToolBar::UpdateMarkerVisibility()
 		::SendMessage(m_hwndEnhancementToolBar, TB_SETBUTTONINFO, WORDMARKER_OVERFLOW_BUTTON, reinterpret_cast<LPARAM>(&textInfo));
 		RECT overflowRect{};
 		if (::SendMessage(m_hwndEnhancementToolBar, TB_GETITEMRECT, overflowIndex, reinterpret_cast<LPARAM>(&overflowRect))) {
-			overflowWidth = overflowRect.right - overflowRect.left;
-			if (overflowWidth > 0) m_markerOverflowButtonWidth = overflowWidth;
-		} else {
-			overflowWidth = m_markerOverflowButtonWidth;
+			const int measuredWidth = overflowRect.right - overflowRect.left;
+			if (measuredWidth > 0) m_markerOverflowButtonWidth = measuredWidth;
 		}
-		if (overflowWidth <= 0) overflowWidth = DpiScaleX(90);
-		const int requiredWidth = markerWidth + m_markerAutoButtonWidth + m_markerClearButtonWidth + overflowWidth;
-		if (requiredWidth <= availableWidth || visibleCount == 0) break;
+		overflowWidth = m_markerOverflowButtonWidth > 0 ? m_markerOverflowButtonWidth : DpiScaleX(90);
+	};
+	updateOverflowWidth();
+	while (requiredWidth() > availableWidth && visibleCount > minimumVisibleMarkerCount) {
 		--visibleCount;
 		markerWidth -= m_markerButtonWidths[visibleCount];
+		updateOverflowWidth();
 	}
+	// Keep the first fixed marker visible when space is tight. Automatic-marker
+	// navigation and Clear remain available from the Marker overflow menu.
+	if (requiredWidth() > availableWidth && showAutomaticButton) showAutomaticButton = false;
+	if (requiredWidth() > availableWidth && showClearButton) showClearButton = false;
+	while (requiredWidth() > availableWidth && visibleCount > 0) {
+		--visibleCount;
+		markerWidth -= m_markerButtonWidths[visibleCount];
+		updateOverflowWidth();
+	}
+	::SendMessage(m_hwndEnhancementToolBar, TB_HIDEBUTTON, WORDMARKER_AUTO_BUTTON,
+		MAKELONG(!showAutomaticButton, 0));
+	::SendMessage(m_hwndEnhancementToolBar, TB_HIDEBUTTON, WORDMARKER_CLEAR_BUTTON,
+		MAKELONG(!showClearButton, 0));
 
 	const bool visibilityChanged = visibleCount != m_nVisibleMarkerCount;
 	if (visibilityChanged) {
