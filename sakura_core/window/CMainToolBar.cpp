@@ -179,6 +179,13 @@ void DrawCustomEnhancementButton(HWND toolbar, NMTBCUSTOMDRAW* customDraw)
 	const bool centeredTextOnly = command == CURL_SYNTAX_BUTTON ||
 		command == RAINBOW_BRACKET_BUTTON ||
 		command == CODEFOLD_BUTTON || command == REALTIME_FILTER_BUTTON;
+	RECT buttonRect = rect;
+	if (centeredTextOnly) {
+		// Use the toolbar's item rectangle directly. NM_CUSTOMDRAW's rc can be
+		// narrowed by the toolbar's text layout, while TB_GETITEMRECT returns the
+		// full clickable button bounds used by the native toolbar.
+		::SendMessage(toolbar, TB_GETITEMRECT, index, reinterpret_cast<LPARAM>(&buttonRect));
+	}
 	const HIMAGELIST imageList = reinterpret_cast<HIMAGELIST>(
 		::SendMessage(toolbar, TB_GETIMAGELIST, 0, 0));
 	int imageWidth = 0;
@@ -214,8 +221,8 @@ void DrawCustomEnhancementButton(HWND toolbar, NMTBCUSTOMDRAW* customDraw)
 				SIZE textSize{};
 				const int textLength = static_cast<int>(label.size());
 				if (::GetTextExtentPoint32W(customDraw->nmcd.hdc, label.c_str(), textLength, &textSize)) {
-					const int textX = rect.left + ((rect.right - rect.left) - textSize.cx) / 2;
-					const int textY = rect.top + ((rect.bottom - rect.top) - textSize.cy) / 2;
+					const int textX = buttonRect.left + ((buttonRect.right - buttonRect.left) - textSize.cx) / 2;
+					const int textY = buttonRect.top + ((buttonRect.bottom - buttonRect.top) - textSize.cy) / 2;
 					::SetTextAlign(customDraw->nmcd.hdc, TA_LEFT | TA_TOP | TA_NOUPDATECP);
 					::TextOutW(customDraw->nmcd.hdc, textX, textY, label.c_str(), textLength);
 				}

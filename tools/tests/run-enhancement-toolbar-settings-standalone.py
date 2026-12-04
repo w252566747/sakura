@@ -40,9 +40,10 @@ def check_toolbar_wiring() -> None:
                     "CODEFOLD_BUTTON", "REALTIME_FILTER_BUTTON"):
         assert command in centered_labels
     centered_draw = toolbar.split("if (centeredTextOnly) {", 1)[1].split("\n\t\t\t} else {", 1)[0]
+    assert "TB_GETITEMRECT, index, reinterpret_cast<LPARAM>(&buttonRect)" in toolbar
     assert "GetTextExtentPoint32W" in centered_draw
-    assert "const int textX = rect.left + ((rect.right - rect.left) - textSize.cx) / 2" in centered_draw
-    assert "const int textY = rect.top + ((rect.bottom - rect.top) - textSize.cy) / 2" in centered_draw
+    assert "const int textX = buttonRect.left + ((buttonRect.right - buttonRect.left) - textSize.cx) / 2" in centered_draw
+    assert "const int textY = buttonRect.top + ((buttonRect.bottom - buttonRect.top) - textSize.cy) / 2" in centered_draw
     assert "TextOutW(customDraw->nmcd.hdc, textX, textY" in centered_draw
     assert "opticalCenterOffset" not in toolbar
     assert "if (!centeredTextOnly && button.iBitmap >= 0" in toolbar
