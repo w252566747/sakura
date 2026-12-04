@@ -1348,6 +1348,7 @@ void CMainToolBar::LoadEnhancementToolbarSettings()
 	m_bEnhancementToolbarSettingsLoaded = true;
 }
 
+// Keep the visibility menu groups in the same order as the toolbar.
 void CMainToolBar::ShowEnhancementToolbarMenu(POINT clientPoint)
 {
 	if (!m_hwndEnhancementToolBar || !m_pOwner) return;
