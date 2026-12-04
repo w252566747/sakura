@@ -1270,8 +1270,20 @@ void CMainToolBar::RefreshMarkerControls()
 	overflowButton.fsStyle = BTNS_BUTTON | BTNS_AUTOSIZE | BTNS_SHOWTEXT;
 	overflowButton.iString = firstString + static_cast<int>(labelIndex);
 	buttons.push_back(overflowButton);
-	if (!buttons.empty()) ::SendMessage(m_hwndEnhancementToolBar, TB_ADDBUTTONS,
-		static_cast<WPARAM>(buttons.size()), reinterpret_cast<LPARAM>(buttons.data()));
+	if (!buttons.empty()) {
+		::SendMessage(m_hwndEnhancementToolBar, TB_ADDBUTTONS,
+			static_cast<WPARAM>(buttons.size()), reinterpret_cast<LPARAM>(buttons.data()));
+		// Bind each Marker label directly after creating its native toolbar
+		// button so it does not depend on a stale string-pool index.
+		for (size_t index = 0; index < buttons.size(); ++index) {
+			TBBUTTONINFO textInfo{};
+			textInfo.cbSize = sizeof(textInfo);
+			textInfo.dwMask = TBIF_TEXT;
+			textInfo.pszText = const_cast<LPWSTR>(labels[index].c_str());
+			::SendMessage(m_hwndEnhancementToolBar, TB_SETBUTTONINFO,
+				buttons[index].idCommand, reinterpret_cast<LPARAM>(&textInfo));
+		}
+	}
 	::SendMessage(m_hwndEnhancementToolBar, TB_AUTOSIZE, 0, 0);
 	auto buttonWidthAt = [&](int index) {
 		RECT item{};
