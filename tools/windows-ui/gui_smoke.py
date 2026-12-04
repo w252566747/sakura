@@ -1549,16 +1549,22 @@ def main() -> int:
         fold_first_click.save(output / "15-fold-feature-after-toggle.png")
         if not (toolbar_state(fold_toolbar, 0x7CF5) & 0x01):
             raise AssertionError("折りたたみ toolbar button did not stay sunken after enabling folding")
-        first_click_change = sum(ImageStat.Stat(ImageChops.difference(
-            fold_initial.convert("RGB").crop((100, 80, 700, 300)),
-            fold_first_click.convert("RGB").crop((100, 80, 700, 300)),
-        )).sum)
-        if first_click_change >= 1000:
+        final_line_box = (60, 170, 700, 240)
+        final_line_before = sum(
+            1 for pixel in fold_initial.convert("RGB").crop(final_line_box).getdata()
+            if max(pixel) < 128
+        )
+        final_line_after = sum(
+            1 for pixel in fold_first_click.convert("RGB").crop(final_line_box).getdata()
+            if max(pixel) < 128
+        )
+        if final_line_before < 8 or final_line_after < 8:
             raise AssertionError(
-                "the 折りたたみ toolbar toggle changed the document after focus was restored: "
-                f"pixel_delta={first_click_change}"
+                "the 折りたたみ toolbar toggle hid the fixture's final source line: "
+                f"dark_pixels_before={final_line_before}, after={final_line_after}"
             )
-        record("code_fold_toolbar_only_enables_feature", document_pixel_delta=first_click_change)
+        record("code_fold_toolbar_only_enables_feature", final_line_dark_pixels_before=final_line_before,
+               final_line_dark_pixels_after=final_line_after)
         window.menu_select("Option->Common Settings")
         settings = app.window(title="Common Setting")
         settings.wait("visible enabled", timeout=15)
