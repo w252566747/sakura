@@ -258,8 +258,9 @@ def main() -> int:
             control = toolbar_button(window, command_id)
             if control is None:
                 continue
+            _, index = control
             rect = wintypes.RECT()
-            if not toolbar.send_message(0x433, command_id, ctypes.addressof(rect)):
+            if not toolbar.send_message(0x41D, index, ctypes.addressof(rect))
                 continue
             rectangles[command_id] = (rect.left, rect.top, rect.right, rect.bottom)
         return rectangles
@@ -367,13 +368,13 @@ def main() -> int:
         if not (rainbow_state_after & 0x01):
             raise AssertionError(f"rainbow-bracket button did not enter checked state: 0x{rainbow_state_after:02x}")
         item_rect = wintypes.RECT()
-        if not rainbow_toolbar.send_message(0x433, 0x7CFD, ctypes.addressof(item_rect)):
-            raise AssertionError("TB_GETRECT did not return the rainbow button rectangle")
+        if not rainbow_toolbar.send_message(0x41D, rainbow_index, ctypes.addressof(item_rect)):
+            raise AssertionError("TB_GETITEMRECT did not return the rainbow button rectangle")
         toolbar_left, toolbar_top, toolbar_right, toolbar_bottom = win32gui.GetWindowRect(rainbow_toolbar.handle)
         if not (0 <= item_rect.left < item_rect.right <= toolbar_right - toolbar_left and
                 0 <= item_rect.top < item_rect.bottom <= toolbar_bottom - toolbar_top):
             raise AssertionError(
-                f"TB_GETRECT returned a rainbow button rectangle outside toolbar client coordinates: "
+                f"TB_GETITEMRECT returned a rainbow button rectangle outside toolbar client coordinates: "
                 f"item={(item_rect.left, item_rect.top, item_rect.right, item_rect.bottom)!r}, "
                 f"toolbar={(toolbar_left, toolbar_top, toolbar_right, toolbar_bottom)!r}"
             )
