@@ -423,13 +423,17 @@ def main() -> int:
         text_left = min(x for x, _ in dark_pixels)
         text_right = max(x for x, _ in dark_pixels)
         text_center = (text_left + text_right + 1) / 2
-        # The visible ink bounds of Japanese glyphs are optically asymmetric;
-        # the renderer uses DT_CENTER, so allow a few pixels around the visual
-        # ink center while still rejecting a clearly left-aligned label.
-        if abs(text_center - item_capture.width / 2) > 5:
+        text_top = min(y for _, y in dark_pixels)
+        text_bottom = max(y for _, y in dark_pixels)
+        text_center_y = (text_top + text_bottom + 1) / 2
+        button_center_x = item_capture.width / 2
+        button_center_y = item_capture.height / 2
+        if (abs(text_center - button_center_x) > 2 or
+                abs(text_center_y - button_center_y) > 2):
             raise AssertionError(
-                f"rainbow button label is not centered: text center={text_center:.1f}, "
-                f"button center={item_capture.width / 2:.1f}"
+                "rainbow button label is not centered: "
+                f"text center=({text_center:.1f}, {text_center_y:.1f}), "
+                f"button center=({button_center_x:.1f}, {button_center_y:.1f})"
             )
         if not rainbow_was_checked:
             click_toolbar_button(rainbow_toolbar, rainbow_index)

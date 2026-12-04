@@ -34,7 +34,15 @@ def check_toolbar_wiring() -> None:
     assert "::DrawEdge(customDraw->nmcd.hdc, &edgeRect" in toolbar
     assert "sunken ? EDGE_SUNKEN : EDGE_RAISED" in toolbar
     assert "DT_CENTER | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX" in toolbar
-    assert "const bool centeredTextOnly = command == RAINBOW_BRACKET_BUTTON" in toolbar
+    centered_labels = toolbar.split("const bool centeredTextOnly =", 1)[1].split(
+        "const HIMAGELIST imageList", 1)[0]
+    for command in ("CURL_SYNTAX_BUTTON", "RAINBOW_BRACKET_BUTTON",
+                    "CODEFOLD_BUTTON", "REALTIME_FILTER_BUTTON"):
+        assert command in centered_labels
+    text_only_layout = toolbar.split("const int inset =", 1)[1].split("\n\t}", 1)[0]
+    assert "textRect.left += inset" in text_only_layout
+    assert "textRect.right -= inset" in text_only_layout
+    assert "sunken" not in text_only_layout
     assert "if (!centeredTextOnly && button.iBitmap >= 0" in toolbar
     draw_filter = toolbar.split("bool IsCustomDrawEnhancementButton(UINT command)", 1)[1].split("\n}", 1)[0]
     for command in ("CURL_SYNTAX_BUTTON", "RAINBOW_BRACKET_BUTTON", "CODEFOLD_BUTTON",
