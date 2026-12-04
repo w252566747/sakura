@@ -47,7 +47,9 @@ constexpr UINT WORDMARKER_MENU_NEXT = WORDMARKER_MENU_REMOVE_BASE + 34;
 constexpr UINT WORDMARKER_MENU_CLEAR = WORDMARKER_MENU_REMOVE_BASE + 35;
 constexpr UINT CURL_SYNTAX_BUTTON = 0x7CFF;
 constexpr UINT RAINBOW_BRACKET_BUTTON = 0x7CFD;
-constexpr UINT CODEFOLD_BUTTON = F_CODEFOLD_TOGGLE;
+// Keep the feature toggle separate from F_CODEFOLD_TOGGLE, which folds the
+// block containing the caret in the editor command set.
+constexpr UINT CODEFOLD_BUTTON = 0x7CF5;
 constexpr UINT RAINBOW_UNMATCHED_MENU = 0x7CDE;
 constexpr UINT RAINBOW_CURRENT_LEVEL_MENU = 0x7CDD;
 constexpr UINT CSV_TABLE_COMMAND = F_CSV_TABLE_VIEW;
@@ -63,6 +65,7 @@ constexpr UINT TOOLBAR_MENU_RAINBOW = 0xE602;
 constexpr UINT TOOLBAR_MENU_MARKER = 0xE603;
 constexpr UINT TOOLBAR_MENU_FILTER = 0xE604;
 constexpr UINT TOOLBAR_MENU_CODEFOLD = 0xE605;
+constexpr UINT TOOLBAR_MENU_MARKER_NAVIGATION = 0xE606;
 constexpr UINT WM_APP_ENHANCEMENT_TOOLBAR_VISIBILITY_CHANGED = WM_APP + 1533;
 constexpr UINT CSV_MENU_AUTO = 1;
 constexpr UINT CSV_MENU_COMMA = 2;
@@ -315,7 +318,7 @@ LRESULT CALLBACK CMainToolBar::ToolBarWndProc(HWND hWnd, UINT msg, WPARAM wParam
 		if (self && (hWnd == self->m_pOwner->GetHwnd() || hWnd == self->m_hwndEnhancementToolBar) &&
 			HIWORD(wParam) == 0 && lParam == 0) {
 			const UINT command = LOWORD(wParam);
-			if (command >= TOOLBAR_MENU_CURL_SYNTAX && command <= TOOLBAR_MENU_CODEFOLD) return 0L;
+			if (command >= TOOLBAR_MENU_CURL_SYNTAX && command <= TOOLBAR_MENU_MARKER_NAVIGATION) return 0L;
 		}
 		if (self && HIWORD(wParam) == 0) {
 			const UINT command = LOWORD(wParam);
@@ -324,24 +327,23 @@ LRESULT CALLBACK CMainToolBar::ToolBarWndProc(HWND hWnd, UINT msg, WPARAM wParam
 				command >= CSV_EDIT_COMMAND && command <= CSV_TABLE_COMMAND;
 			if (!fromEnhancementToolbar && !fromCSVMenu) break;
 			if (command == CODEFOLD_BUTTON && fromEnhancementToolbar) {
-				if (!enhancementtoolbar::IsEnabled(enhancementtoolbar::Group::CodeFolding)) {
-					enhancementtoolbar::SetEnabledMask(enhancementtoolbar::GetEnabledMask() |
-						static_cast<std::uint32_t>(enhancementtoolbar::Group::CodeFolding));
-					if (auto* document = self->m_pOwner->GetActiveView().GetDocument())
-						document->m_cLayoutMgr.ResetCodeFolds();
-					const HWND tray = GetDllShareData().m_sHandles.m_hwndTray;
-					if (::IsWindow(tray)) {
-						::PostMessageW(tray, MYWM_SAVE_ENHANCEMENT_SETTINGS,
-							static_cast<WPARAM>(enhancementtoolbar::GetVisibilityMask()),
-							static_cast<LPARAM>(enhancementtoolbar::GetEnabledMask()));
-					}
-					self->RefreshCurlSyntaxControl();
+				const auto foldBit = static_cast<std::uint32_t>(enhancementtoolbar::Group::CodeFolding);
+				const auto enabledMask = enhancementtoolbar::GetEnabledMask();
+				const bool enableFoldFeature = (enabledMask & foldBit) == 0;
+				enhancementtoolbar::SetEnabledMask(enableFoldFeature
+					? enabledMask | foldBit
+					: enabledMask & ~foldBit);
+				// Re-layout to show or hide existing folded regions, while keeping
+				// their collapsed state intact. This button never folds a code block.
+				if (auto* document = self->m_pOwner->GetActiveView().GetDocument())
+					document->OnChangeSetting();
+				const HWND tray = GetDllShareData().m_sHandles.m_hwndTray;
+				if (::IsWindow(tray)) {
+					::PostMessageW(tray, MYWM_SAVE_ENHANCEMENT_SETTINGS,
+						static_cast<WPARAM>(enhancementtoolbar::GetVisibilityMask()),
+						static_cast<LPARAM>(enhancementtoolbar::GetEnabledMask()));
 				}
-				// Route this enhancement-toolbar command directly. Relying on the
-				// native toolbar/window command chain can leave the button enabled
-				// without invoking the editor command.
-				self->m_pOwner->OnCommand(HIWORD(wParam), command, reinterpret_cast<HWND>(lParam));
-				self->RefreshCurlSyntaxControl();
+				self->UpdateToolbar();
 				return 0;
 			}
 			if (command == CURL_SYNTAX_BUTTON) {
@@ -1301,29 +1303,22 @@ void CMainToolBar::RefreshCurlSyntaxControl()
 	setGroupVisibility(CURL_SYNTAX_BUTTON, enhancementtoolbar::Group::CurlSyntax);
 	setGroupVisibility(RAINBOW_BRACKET_BUTTON, enhancementtoolbar::Group::RainbowBracket);
 	setGroupVisibility(CODEFOLD_BUTTON, enhancementtoolbar::Group::CodeFolding);
-	setGroupVisibility(WORDMARKER_PREVIOUS_BUTTON, enhancementtoolbar::Group::MarkerNavigation);
-	setGroupVisibility(WORDMARKER_NEXT_BUTTON, enhancementtoolbar::Group::MarkerNavigation);
+	setGroupVisibility(WORDMARKER_PREVIOUS_BUTTON, enhancementtoolbar::Group::MarkerNavigationButtons);
+	setGroupVisibility(WORDMARKER_NEXT_BUTTON, enhancementtoolbar::Group::MarkerNavigationButtons);
 	setGroupVisibility(REALTIME_FILTER_BUTTON, enhancementtoolbar::Group::RealtimeFilter);
 	const bool supported = m_pOwner->IsCurlSyntaxDocument();
 	const bool enabled = curlsyntax::IsRealtimeEnabled();
 	const CEditDoc* document = m_pOwner->GetActiveView().GetDocument();
 	const bool curlFeatureEnabled = enhancementtoolbar::IsEnabled(enhancementtoolbar::Group::CurlSyntax);
 	const bool rainbowFeatureEnabled = enhancementtoolbar::IsEnabled(enhancementtoolbar::Group::RainbowBracket);
+	const bool codeFoldFeatureEnabled = enhancementtoolbar::IsEnabled(enhancementtoolbar::Group::CodeFolding);
 	const bool markerFeatureEnabled = enhancementtoolbar::IsEnabled(enhancementtoolbar::Group::MarkerNavigation);
 	const bool filterFeatureEnabled = enhancementtoolbar::IsEnabled(enhancementtoolbar::Group::RealtimeFilter);
 	const bool rainbowEnabled = rainbowFeatureEnabled && document
 		&& document->m_cDocType.GetDocumentAttribute().m_ColorInfoArr[COLORIDX_RAINBOW_BRACKET_ENABLE].m_bDisp;
 	::SendMessage(m_hwndEnhancementToolBar, TB_ENABLEBUTTON, CODEFOLD_BUTTON, document != nullptr);
-	bool caretFoldCollapsed = false;
-	if (document) {
-		const CLogicInt caretLine = m_pOwner->GetActiveView().GetCaret().GetCaretLogicPos().y;
-		if (const auto* region = document->m_cLayoutMgr.FindCodeFoldContainingLine(caretLine)) {
-			caretFoldCollapsed = document->m_cLayoutMgr.IsCodeFoldCollapsedAtLine(
-				CLogicInt(static_cast<Int>(region->firstLine)));
-		}
-	}
 	::SendMessage(m_hwndEnhancementToolBar, TB_CHECKBUTTON, CODEFOLD_BUTTON,
-		MAKELONG(caretFoldCollapsed, 0));
+		MAKELONG(codeFoldFeatureEnabled, 0));
 	::SendMessage(m_hwndEnhancementToolBar, TB_ENABLEBUTTON, CURL_SYNTAX_BUTTON, curlFeatureEnabled);
 	if (!m_bCurlSyntaxControlInitialized || supported != m_bCurlSyntaxSupported || enabled != m_bCurlSyntaxEnabled) {
 		m_bCurlSyntaxControlInitialized = true;
@@ -1362,11 +1357,14 @@ void CMainToolBar::ShowEnhancementToolbarMenu(POINT clientPoint)
 		::AppendMenuW(menu, MF_STRING | (enhancementtoolbar::IsVisible(group) ? MF_CHECKED : 0), command, label);
 	};
 	addItem(TOOLBAR_MENU_CURL_SYNTAX, enhancementtoolbar::Group::CurlSyntax, L"構文チェックを表示");
-	addItem(TOOLBAR_MENU_RAINBOW, enhancementtoolbar::Group::RainbowBracket, L"括弧色分けを表示");
-	addItem(TOOLBAR_MENU_MARKER, enhancementtoolbar::Group::MarkerNavigation, L"Markerを表示");
+	addItem(TOOLBAR_MENU_RAINBOW, enhancementtoolbar::Group::RainbowBracket, L"括弧色を表示");
+	addItem(TOOLBAR_MENU_CODEFOLD, enhancementtoolbar::Group::CodeFolding, L"折りたたみを表示");
 	addItem(TOOLBAR_MENU_FILTER, enhancementtoolbar::Group::RealtimeFilter, L"フィルターを表示");
 	::AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
-	addItem(TOOLBAR_MENU_CODEFOLD, enhancementtoolbar::Group::CodeFolding, L"コード折りたたみを表示");
+	addItem(TOOLBAR_MENU_MARKER_NAVIGATION, enhancementtoolbar::Group::MarkerNavigationButtons,
+		L"前へ／次へを表示");
+	::AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
+	addItem(TOOLBAR_MENU_MARKER, enhancementtoolbar::Group::MarkerNavigation, L"Markerを表示");
 	::ClientToScreen(m_hwndEnhancementToolBar, &clientPoint);
 	// Make the toolbar own the popup so menu selection cannot be dispatched as
 	// an editor command. Process the selected ID only from TrackPopupMenu's return value.
@@ -1377,9 +1375,10 @@ void CMainToolBar::ShowEnhancementToolbarMenu(POINT clientPoint)
 	switch (command) {
 	case TOOLBAR_MENU_CURL_SYNTAX: group = enhancementtoolbar::Group::CurlSyntax; break;
 	case TOOLBAR_MENU_RAINBOW: group = enhancementtoolbar::Group::RainbowBracket; break;
-	case TOOLBAR_MENU_MARKER: group = enhancementtoolbar::Group::MarkerNavigation; break;
 	case TOOLBAR_MENU_FILTER: group = enhancementtoolbar::Group::RealtimeFilter; break;
 	case TOOLBAR_MENU_CODEFOLD: group = enhancementtoolbar::Group::CodeFolding; break;
+	case TOOLBAR_MENU_MARKER_NAVIGATION: group = enhancementtoolbar::Group::MarkerNavigationButtons; break;
+	case TOOLBAR_MENU_MARKER: group = enhancementtoolbar::Group::MarkerNavigation; break;
 	default: return;
 	}
 	const bool visible = !enhancementtoolbar::IsVisible(group);
@@ -1400,6 +1399,7 @@ void CMainToolBar::ApplyEnhancementToolbarVisibility(enhancementtoolbar::Group g
 	case enhancementtoolbar::Group::CurlSyntax:
 	case enhancementtoolbar::Group::RainbowBracket:
 	case enhancementtoolbar::Group::MarkerNavigation:
+	case enhancementtoolbar::Group::MarkerNavigationButtons:
 	case enhancementtoolbar::Group::RealtimeFilter:
 	case enhancementtoolbar::Group::CodeFolding:
 		break;
@@ -1423,6 +1423,8 @@ void CMainToolBar::ApplyEnhancementToolbarVisibility(enhancementtoolbar::Group g
 	case enhancementtoolbar::Group::MarkerNavigation:
 		m_nLastMarkerAvailableWidth = -1;
 		m_nVisibleMarkerCount = static_cast<size_t>(-1);
+		break;
+	case enhancementtoolbar::Group::MarkerNavigationButtons:
 		setButtonVisibility(WORDMARKER_PREVIOUS_BUTTON);
 		setButtonVisibility(WORDMARKER_NEXT_BUTTON);
 		break;
@@ -1509,7 +1511,7 @@ bool CMainToolBar::GetEnhancementTooltipText(HWND hwndTooltip, UINT_PTR idFrom, 
 	} else if (id == RAINBOW_BRACKET_BUTTON) {
 		text = L"括弧の色分けを切り替えます（タイプ別設定）";
 	} else if (id == CODEFOLD_BUTTON) {
-		text = L"現在のブロックを折りたたむ／展開する";
+		text = L"コード折りたたみ機能の有効／無効を切り替えます";
 	} else if (id == REALTIME_FILTER_BUTTON) {
 		text = L"文書を変更せず、条件に一致する行だけを表示します";
 	} else if (id == WORDMARKER_PREVIOUS_BUTTON) {

@@ -46,6 +46,8 @@ def check_ui_and_persistence_wiring() -> None:
     assert "R2_COPYPEN" in bracket_view
     assert "R2_NOTXORPEN" in bracket_view  # The separate guide line still uses XOR.
     assert "m_bRainbowBracketPairBoxDrawn" in bracket_view
+    assert "m_aRainbowBracketPairBoxesPendingErase" in bracket_view
+    assert "rectContains( m_rcBracketPairPaintArea, box )" in bracket_view
     assert "InvalidateRect( GetHwnd(), &m_rcRainbowBracketPairBox, FALSE )" in bracket_view
     assert "if( m_bBracketPairPaintInProgress )" in bracket_view
     assert "drawRainbowPairBox( box )" in bracket_view

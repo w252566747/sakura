@@ -135,6 +135,21 @@ bool CShareData_IO::ShareData_IO_2( bool bRead )
 				}
 			} catch (...) { }
 		}
+		unsigned markerNavigationVisibilityVersion = 0;
+		std::wstring markerNavigationVisibilityVersionText;
+		if (cProfile.GetProfileData(L"EnhancementToolbar", L"MarkerNavigationVisibilityVersion",
+			markerNavigationVisibilityVersionText)) {
+			try {
+				std::size_t parsedLength = 0;
+				const auto parsedVersion = std::stoul(markerNavigationVisibilityVersionText, &parsedLength);
+				if (parsedLength == markerNavigationVisibilityVersionText.size())
+					markerNavigationVisibilityVersion = static_cast<unsigned>(parsedVersion);
+			} catch (...) { }
+		}
+		if (enhancementtoolbar::NeedsMarkerNavigationVisibilityMigration(markerNavigationVisibilityVersion)) {
+			enhancementtoolbar::SetVisible(enhancementtoolbar::Group::MarkerNavigationButtons,
+				enhancementtoolbar::IsVisible(enhancementtoolbar::Group::MarkerNavigation));
+		}
 		std::wstring enhancementFeatureMask;
 		if (cProfile.GetProfileData(L"EnhancementFeatures", L"EnabledMask", enhancementFeatureMask)) {
 			try {
@@ -329,6 +344,8 @@ bool CShareData_IO::ShareData_IO_2( bool bRead )
 	if( !bRead ){
 		cProfile.SetProfileData(L"EnhancementToolbar", L"VisibilityMask",
 			std::to_wstring(enhancementtoolbar::GetVisibilityMask()));
+		cProfile.SetProfileData(L"EnhancementToolbar", L"MarkerNavigationVisibilityVersion",
+			std::to_wstring(enhancementtoolbar::MARKER_NAVIGATION_VISIBILITY_VERSION));
 		cProfile.SetProfileData(L"EnhancementFeatures", L"EnabledMask",
 			std::to_wstring(enhancementtoolbar::GetEnabledMask()));
 		cProfile.SetProfileData(L"EnhancementFeatures", L"DefaultsVersion",

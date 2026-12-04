@@ -43,8 +43,8 @@ def check_toolbar_wiring() -> None:
     assert "WORDMARKER_PREVIOUS_BUTTON" not in draw_filter
     assert "WORDMARKER_NEXT_BUTTON" not in draw_filter
     assert "WORDMARKER_OVERFLOW_BUTTON" in draw_filter
-    for group in ("CurlSyntax", "RainbowBracket", "MarkerNavigation", "RealtimeFilter",
-                  "CodeFolding"):
+    for group in ("CurlSyntax", "RainbowBracket", "MarkerNavigation", "MarkerNavigationButtons",
+                  "RealtimeFilter", "CodeFolding"):
         assert f"enhancementtoolbar::Group::{group}" in toolbar
     assert "buttons[3].idCommand = CODEFOLD_BUTTON" in toolbar
     assert "buttons[3].fsStyle = BTNS_CHECK | BTNS_AUTOSIZE | BTNS_SHOWTEXT" in toolbar
@@ -62,16 +62,18 @@ def check_toolbar_wiring() -> None:
     ):
         assert f"case {command}:" in commander
     assert "enhancementtoolbar::Group::MultiCursor" in (ROOT / "sakura_core/prop/CPropCommon.cpp").read_text(encoding="utf-8-sig")
-    assert "CODEFOLD_BUTTON = F_CODEFOLD_TOGGLE" in toolbar
+    assert "CODEFOLD_BUTTON = 0x7CF5" in toolbar
     assert "command == CODEFOLD_BUTTON && fromEnhancementToolbar" in toolbar
     fold_click = toolbar.split("if (command == CODEFOLD_BUTTON && fromEnhancementToolbar)", 1)[1].split(
         "if (command == CURL_SYNTAX_BUTTON)", 1)[0]
-    assert "m_pOwner->OnCommand(HIWORD(wParam), command" in fold_click
+    assert "m_pOwner->OnCommand(HIWORD(wParam), command" not in fold_click
+    assert "document->OnChangeSetting()" in fold_click
+    assert "ResetCodeFolds()" not in fold_click
     assert "return 0;" in fold_click
-    assert "enhancementtoolbar::SetEnabledMask(enhancementtoolbar::GetEnabledMask() |" in toolbar
+    assert "enhancementtoolbar::SetEnabledMask(enableFoldFeature" in toolbar
     assert "TB_ENABLEBUTTON, CODEFOLD_BUTTON, document != nullptr" in toolbar
     assert "TB_CHECKBUTTON, CODEFOLD_BUTTON" in toolbar
-    assert "FindCodeFoldContainingLine(caretLine)" in toolbar
+    assert "FindCodeFoldContainingLine(caretLine)" not in fold_click
     assert "m_bLayingOutMarkerControls" in toolbar
     assert "if (m_bLayingOutMarkerControls) return;" in toolbar
     assert "desiredSpacerWidth != sepWidth" in toolbar
@@ -99,15 +101,24 @@ def check_toolbar_wiring() -> None:
         "void CMainToolBar::ShowCSVOptionsMenu", 1)[0]
     assert "enhancementtoolbar::SetVisible(group, visible)" in visibility_apply
     marker_visibility = visibility_apply.rsplit(
-        "case enhancementtoolbar::Group::MarkerNavigation:", 1)[1].split("break;", 1)[0]
+        "case enhancementtoolbar::Group::MarkerNavigationButtons:", 1)[1].split("break;", 1)[0]
     assert "setButtonVisibility(WORDMARKER_PREVIOUS_BUTTON)" in marker_visibility
     assert "setButtonVisibility(WORDMARKER_NEXT_BUTTON)" in marker_visibility
     assert "LayoutMarkerControls();" in visibility_apply
-    assert "command >= TOOLBAR_MENU_CURL_SYNTAX && command <= TOOLBAR_MENU_CODEFOLD) return 0L" in toolbar
+    assert "command >= TOOLBAR_MENU_CURL_SYNTAX && command <= TOOLBAR_MENU_MARKER_NAVIGATION) return 0L" in toolbar
+    menu_labels = ['L"構文チェックを表示"', 'L"括弧色を表示"', 'L"折りたたみを表示"',
+                   'L"フィルターを表示"', 'L"前へ／次へを表示"', 'L"Markerを表示"']
+    menu_positions = [menu_layout.index(label) for label in menu_labels]
+    assert menu_positions == sorted(menu_positions)
+    assert "Group::MarkerNavigationButtons" in menu_layout
+    assert "Group::MarkerNavigation" in menu_layout
+    assert menu_layout.count("AppendMenuW(menu, MF_SEPARATOR") == 2
     assert "clientPoint.x, clientPoint.y, 0, m_hwndEnhancementToolBar, nullptr" in toolbar
     edit_window = (ROOT / "sakura_core/window/CEditWnd.cpp").read_text(encoding="utf-8-sig")
-    assert "LOWORD(wParam) >= 0xE601 && LOWORD(wParam) <= 0xE605) return 0L" in edit_window
+    assert "LOWORD(wParam) >= 0xE601 && LOWORD(wParam) <= 0xE606) return 0L" in edit_window
     assert 'L"EnhancementToolbar", L"VisibilityMask"' in settings_io
+    assert 'L"EnhancementToolbar", L"MarkerNavigationVisibilityVersion"' in settings_io
+    assert "NeedsMarkerNavigationVisibilityMigration" in settings_io
     assert "enhancementtoolbar::SetVisibilityMask" in settings_io
     assert "enhancementtoolbar::GetVisibilityMask" in settings_io
     assert "CShareData_IO::SaveShareData();" not in toolbar
@@ -167,6 +178,7 @@ def check_common_settings_page() -> None:
     assert "header->code == PSN_KILLACTIVE" in common and "DWLP_MSGRESULT, FALSE" in common
     get_data = common.split("int CPropEnhancement::GetData", 1)[1].split("\n}", 1)[0]
     assert "m_uEnhancementToolbarVisibilityMask = mask;" in get_data
+    assert "Group::MarkerNavigationButtons" in get_data
     assert "m_uEnhancementFeatureEnabledMask = mask;" in get_data
     assert "SetVisibilityMask" not in get_data
     assert "class CPropEnhancement final" in header
@@ -220,10 +232,13 @@ int main() {
   assert(enhancementtoolbar::IsEnabled(Group::RainbowBracket));
   assert(!enhancementtoolbar::IsEnabled(Group::CodeFolding));
   assert(enhancementtoolbar::NeedsCodeFoldingDefaultMigration(1));
-  assert(!enhancementtoolbar::NeedsCodeFoldingDefaultMigration(2));
+  assert(enhancementtoolbar::NeedsCodeFoldingDefaultMigration(3));
+  assert(!enhancementtoolbar::NeedsCodeFoldingDefaultMigration(4));
   assert(enhancementtoolbar::NeedsRainbowBracketDefaultMigration(2));
   assert(!enhancementtoolbar::NeedsRainbowBracketDefaultMigration(3));
-  assert(enhancementtoolbar::DEFAULTS_VERSION == 3);
+  assert(enhancementtoolbar::NeedsMarkerNavigationVisibilityMigration(0));
+  assert(!enhancementtoolbar::NeedsMarkerNavigationVisibilityMigration(1));
+  assert(enhancementtoolbar::DEFAULTS_VERSION == 4);
   enhancementtoolbar::SetEnabledMask(0u);
   assert(!enhancementtoolbar::IsEnabled(Group::CSVTable));
   enhancementtoolbar::SetEnabledMask(0xffffffffu);
@@ -232,7 +247,10 @@ int main() {
   assert(!enhancementtoolbar::IsEnabled(Group::CodeFolding));
   enhancementtoolbar::SetVisible(Group::RealtimeFilter, false);
   assert(!enhancementtoolbar::IsVisible(Group::RealtimeFilter));
-  assert(enhancementtoolbar::GetVisibilityMask() == 0x77u);
+  assert(enhancementtoolbar::GetVisibilityMask() == 0xF7u);
+  enhancementtoolbar::SetVisible(Group::MarkerNavigationButtons, false);
+  assert(!enhancementtoolbar::IsVisible(Group::MarkerNavigationButtons));
+  assert(enhancementtoolbar::IsVisible(Group::MarkerNavigation));
   enhancementtoolbar::SetVisibilityMask(0xffffffffu);
   assert(enhancementtoolbar::GetVisibilityMask() == enhancementtoolbar::KNOWN_VISIBILITY_MASK);
   enhancementtoolbar::SetVisibilityMask(0u);
