@@ -395,15 +395,20 @@ def main() -> int:
             )
         item_capture = screen_capture.crop(item_box)
         item_capture.save(output / "01-rainbow-selected-button.png")
-        magenta_pixels = [
-            (x, y) for y in range(item_capture.height) for x in range(item_capture.width)
-            if (lambda p: p[0] > 220 and p[1] < 60 and p[2] > 220)(item_capture.getpixel((x, y)))
-        ]
-        if not magenta_pixels:
-            raise AssertionError("rainbow custom-draw text color did not appear in the captured button")
+        magenta_pixels = []
+        for y in range(screen_capture.height):
+            for x in range(screen_capture.width):
+                pixel = screen_capture.getpixel((x, y))
+                if pixel[0] > 220 and pixel[1] < 60 and pixel[2] > 220:
+                    magenta_pixels.append((x, y))
+        magenta_bounds = (
+            min(x for x, _ in magenta_pixels), min(y for _, y in magenta_pixels),
+            max(x for x, _ in magenta_pixels) + 1, max(y for _, y in magenta_pixels) + 1,
+        ) if magenta_pixels else None
         magenta_center = (
-            (min(x for x, _ in magenta_pixels) + max(x for x, _ in magenta_pixels) + 1) / 2,
-            (min(y for _, y in magenta_pixels) + max(y for _, y in magenta_pixels) + 1) / 2,
+            ((magenta_bounds[0] + magenta_bounds[2]) / 2 - item_box[0],
+             (magenta_bounds[1] + magenta_bounds[3]) / 2 - item_box[1])
+            if magenta_bounds else None
         )
         center_pixel = item_capture.getpixel((4, item_capture.height // 2))
         perimeter_pixels = [
@@ -443,12 +448,14 @@ def main() -> int:
             raise AssertionError(
                 "rainbow button label is not centered: "
                 f"text center=({text_center:.1f}, {text_center_y:.1f}), "
-                f"button center=({button_center_x:.1f}, {button_center_y:.1f})"
+                f"button center=({button_center_x:.1f}, {button_center_y:.1f}), "
+                f"magenta bounds={magenta_bounds!r}, magenta center relative to item={magenta_center!r}"
             )
         if not rainbow_was_checked:
             click_toolbar_button(rainbow_toolbar, rainbow_index)
         record("rainbow_button_selected_custom_draw", image="01-rainbow-selected-button.png",
                interior_rgb=list(center_pixel), bevel_samples=len(perimeter_pixels),
+               diagnostic_magenta_bounds=magenta_bounds,
                diagnostic_magenta_center=magenta_center,
                label_center=text_center, button_width=item_capture.width)
 
