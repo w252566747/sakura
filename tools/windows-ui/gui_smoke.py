@@ -1432,7 +1432,7 @@ def main() -> int:
             marker_crop = marker_toolbar_image.crop(marker_box)
             marker_label_pixels = sum(
                 1 for red, green, blue in marker_crop.getdata()
-                if max(red, green, blue) < 100
+                if max(red, green, blue) < 180
             )
             if marker_label_pixels >= 8:
                 break
