@@ -198,9 +198,8 @@ void DrawCustomEnhancementButton(HWND toolbar, NMTBCUSTOMDRAW* customDraw)
 		textRect.bottom += sunken ? DpiScaleY(1) : 0;
 	} else {
 		const int inset = DpiScaleX(centeredTextOnly ? 2 : 4);
-		const int opticalCenterOffset = DpiScaleX(centeredTextOnly ? 4 : 0);
-		textRect.left += inset + opticalCenterOffset;
-		textRect.right += opticalCenterOffset - inset;
+		textRect.left += inset;
+		textRect.right -= inset;
 	}
 
 	if (!label.empty()) {
@@ -211,8 +210,19 @@ void DrawCustomEnhancementButton(HWND toolbar, NMTBCUSTOMDRAW* customDraw)
 			::SetBkMode(customDraw->nmcd.hdc, TRANSPARENT);
 			::SetTextColor(customDraw->nmcd.hdc,
 				enabled ? GetSysColor(COLOR_BTNTEXT) : GetSysColor(COLOR_GRAYTEXT));
-			::DrawTextW(customDraw->nmcd.hdc, label.c_str(), static_cast<int>(label.size()), &textRect,
-				DT_CENTER | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX);
+			if (centeredTextOnly) {
+				SIZE textSize{};
+				const int textLength = static_cast<int>(label.size());
+				if (::GetTextExtentPoint32W(customDraw->nmcd.hdc, label.c_str(), textLength, &textSize)) {
+					const int textX = rect.left + ((rect.right - rect.left) - textSize.cx) / 2;
+					const int textY = rect.top + ((rect.bottom - rect.top) - textSize.cy) / 2;
+					::SetTextAlign(customDraw->nmcd.hdc, TA_LEFT | TA_TOP | TA_NOUPDATECP);
+					::TextOutW(customDraw->nmcd.hdc, textX, textY, label.c_str(), textLength);
+				}
+			} else {
+				::DrawTextW(customDraw->nmcd.hdc, label.c_str(), static_cast<int>(label.size()), &textRect,
+					DT_CENTER | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX);
+			}
 			::RestoreDC(customDraw->nmcd.hdc, saved);
 		}
 	}
@@ -1353,7 +1363,6 @@ void CMainToolBar::LoadEnhancementToolbarSettings()
 	m_bEnhancementToolbarSettingsLoaded = true;
 }
 
-// Keep the visibility menu groups in the same order as the toolbar.
 void CMainToolBar::ShowEnhancementToolbarMenu(POINT clientPoint)
 {
 	if (!m_hwndEnhancementToolBar || !m_pOwner) return;

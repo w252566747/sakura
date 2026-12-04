@@ -39,12 +39,12 @@ def check_toolbar_wiring() -> None:
     for command in ("CURL_SYNTAX_BUTTON", "RAINBOW_BRACKET_BUTTON",
                     "CODEFOLD_BUTTON", "REALTIME_FILTER_BUTTON"):
         assert command in centered_labels
-    text_only_layout = toolbar.split("const int inset =", 1)[1].split("\n\t}", 1)[0]
-    assert "textRect.left += inset" in text_only_layout
-    assert "const int opticalCenterOffset = DpiScaleX(centeredTextOnly ? 4 : 0)" in text_only_layout
-    assert "textRect.left += inset + opticalCenterOffset" in text_only_layout
-    assert "textRect.right += opticalCenterOffset - inset" in text_only_layout
-    assert "sunken" not in text_only_layout
+    centered_draw = toolbar.split("if (centeredTextOnly) {", 1)[1].split("\n\t\t\t} else {", 1)[0]
+    assert "GetTextExtentPoint32W" in centered_draw
+    assert "const int textX = rect.left + ((rect.right - rect.left) - textSize.cx) / 2" in centered_draw
+    assert "const int textY = rect.top + ((rect.bottom - rect.top) - textSize.cy) / 2" in centered_draw
+    assert "TextOutW(customDraw->nmcd.hdc, textX, textY" in centered_draw
+    assert "opticalCenterOffset" not in toolbar
     assert "if (!centeredTextOnly && button.iBitmap >= 0" in toolbar
     draw_filter = toolbar.split("bool IsCustomDrawEnhancementButton(UINT command)", 1)[1].split("\n}", 1)[0]
     for command in ("CURL_SYNTAX_BUTTON", "RAINBOW_BRACKET_BUTTON", "CODEFOLD_BUTTON",
