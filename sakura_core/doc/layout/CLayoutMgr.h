@@ -219,7 +219,7 @@ public:
 	bool FoldCodeBlocksToDepth(size_t oneBasedDepth);
 	bool IsCodeFoldActive() const;
 	CLayoutInt GetFirstCollapsedFoldDisplayLine() const;
-	void ResetCodeFolds();
+	void ResetCodeFolds(bool preserveValidCollapsedRegions = false);
 
 	// -- -- -- -- -- -- -- -- -- -- -- -- -- -- -- -- -- -- -- -- //
 	//                           検索                              //

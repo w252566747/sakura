@@ -181,10 +181,10 @@ void DrawCustomEnhancementButton(HWND toolbar, NMTBCUSTOMDRAW* customDraw)
 		command == CODEFOLD_BUTTON || command == REALTIME_FILTER_BUTTON;
 	RECT buttonRect = rect;
 	if (centeredTextOnly) {
-		// Use the toolbar's item rectangle directly. NM_CUSTOMDRAW's rc can be
-		// narrowed by the toolbar's text layout, while TB_GETITEMRECT returns the
-		// full clickable button bounds used by the native toolbar.
-		::SendMessage(toolbar, TB_GETITEMRECT, index, reinterpret_cast<LPARAM>(&buttonRect));
+		// NM_CUSTOMDRAW::rc is not consistently the full button bounds across
+		// common-control versions. Center the label in the actual toolbar item.
+		if (!::SendMessage(toolbar, TB_GETITEMRECT, index, reinterpret_cast<LPARAM>(&buttonRect)))
+			buttonRect = rect;
 	}
 	const HIMAGELIST imageList = reinterpret_cast<HIMAGELIST>(
 		::SendMessage(toolbar, TB_GETIMAGELIST, 0, 0));
@@ -218,14 +218,9 @@ void DrawCustomEnhancementButton(HWND toolbar, NMTBCUSTOMDRAW* customDraw)
 			::SetTextColor(customDraw->nmcd.hdc,
 				enabled ? GetSysColor(COLOR_BTNTEXT) : GetSysColor(COLOR_GRAYTEXT));
 			if (centeredTextOnly) {
-				SIZE textSize{};
-				const int textLength = static_cast<int>(label.size());
-				if (::GetTextExtentPoint32W(customDraw->nmcd.hdc, label.c_str(), textLength, &textSize)) {
-					const int textX = buttonRect.left + ((buttonRect.right - buttonRect.left) - textSize.cx) / 2;
-					const int textY = buttonRect.top + ((buttonRect.bottom - buttonRect.top) - textSize.cy) / 2;
-					::SetTextAlign(customDraw->nmcd.hdc, TA_LEFT | TA_TOP | TA_NOUPDATECP);
-					::TextOutW(customDraw->nmcd.hdc, textX, textY, label.c_str(), textLength);
-				}
+				if (sunken) ::OffsetRect(&buttonRect, DpiScaleX(1), DpiScaleY(1));
+				::DrawTextW(customDraw->nmcd.hdc, label.c_str(), static_cast<int>(label.size()), &buttonRect,
+					DT_CENTER | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX);
 			} else {
 				::DrawTextW(customDraw->nmcd.hdc, label.c_str(), static_cast<int>(label.size()), &textRect,
 					DT_CENTER | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX);
@@ -243,14 +238,10 @@ bool CMainToolBar::HandleEnhancementToolbarNotify(NMHDR* header, LRESULT* result
 
 	auto* customDraw = reinterpret_cast<NMTBCUSTOMDRAW*>(header);
 	if (customDraw->nmcd.dwDrawStage == CDDS_PREPAINT) {
-		::SetPropW(m_hwndEnhancementToolBar, L"SakuraEnhancementCDStage", reinterpret_cast<HANDLE>(1));
 		*result = CDRF_NOTIFYITEMDRAW;
 		return true;
 	}
 	if (customDraw->nmcd.dwDrawStage != CDDS_ITEMPREPAINT) return false;
-	::SetPropW(m_hwndEnhancementToolBar, L"SakuraEnhancementCDStage", reinterpret_cast<HANDLE>(2));
-	::SetPropW(m_hwndEnhancementToolBar, L"SakuraEnhancementCDItem",
-		reinterpret_cast<HANDLE>(static_cast<ULONG_PTR>(customDraw->nmcd.dwItemSpec + 1)));
 
 	UINT command = static_cast<UINT>(customDraw->nmcd.dwItemSpec);
 	if (!IsCustomDrawEnhancementButton(command)) {
@@ -264,9 +255,6 @@ bool CMainToolBar::HandleEnhancementToolbarNotify(NMHDR* header, LRESULT* result
 		}
 	}
 	if (!IsCustomDrawEnhancementButton(command)) return false;
-	if (command == RAINBOW_BRACKET_BUTTON) {
-		::SetPropW(m_hwndEnhancementToolBar, L"SakuraEnhancementCDRainbow", reinterpret_cast<HANDLE>(1));
-	}
 
 	NMTBCUSTOMDRAW buttonDraw = *customDraw;
 	buttonDraw.nmcd.dwItemSpec = command;

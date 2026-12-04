@@ -559,14 +559,26 @@ CLayoutInt CLayoutMgr::GetFirstCollapsedFoldDisplayLine() const
 	return CLayoutInt(0);
 }
 
-void CLayoutMgr::ResetCodeFolds()
+void CLayoutMgr::ResetCodeFolds(bool preserveValidCollapsedRegions)
 {
-	m_vCollapsedCodeFolds.clear();
+	if (!preserveValidCollapsedRegions) m_vCollapsedCodeFolds.clear();
 	m_vFoldHiddenLogicalLines.clear();
 	m_vCodeFoldRegions.clear();
 	m_bCodeFoldRegionsValid = false;
-	if (m_bRealtimeFilterActive) RebuildVisibleLineCount();
-	else m_nVisibleLines = m_nLines;
+	if (preserveValidCollapsedRegions) {
+		if (IsCodeFoldSupported() && EnsureCodeFoldRegions()) {
+			m_vCollapsedCodeFolds.erase(std::remove_if(m_vCollapsedCodeFolds.begin(), m_vCollapsedCodeFolds.end(), [this](const codefold::Region& collapsed) {
+				return std::none_of(m_vCodeFoldRegions.begin(), m_vCodeFoldRegions.end(), [&collapsed](const codefold::Region& parsed) {
+					return parsed.firstLine == collapsed.firstLine && parsed.lastLine == collapsed.lastLine;
+				});
+			}), m_vCollapsedCodeFolds.end());
+		}
+		RebuildFoldHiddenRanges();
+	} else if (m_bRealtimeFilterActive) {
+		RebuildVisibleLineCount();
+	} else {
+		m_nVisibleLines = m_nLines;
+	}
 	m_pLayoutPrevRefer = nullptr;
 	m_nPrevReferLine = CLayoutInt(0);
 	m_nEOFLine = CLayoutInt(-1);

@@ -436,14 +436,14 @@ void CEditView::DrawBracketPair( bool bDraw )
 									if( m_bRainbowBracketPairBoxDrawn ) invalidateRainbowPairBox();
 									m_rcRainbowBracketPairBox = box;
 									RECT intersection{};
-									if( m_bBracketPairPaintInProgress &&
+									if( m_bBracketPairPaintInProgress && m_aRainbowBracketPairBoxesPendingErase.empty() &&
 										::IntersectRect( &intersection, &m_rcBracketPairPaintArea, &box ) ){
 										m_bRainbowBracketPairBoxDrawn = drawRainbowPairBox( box );
 									}else{
 										::InvalidateRect( GetHwnd(), &box, FALSE );
 										m_bRainbowBracketPairBoxDrawn = false;
 									}
-								}else if( m_bBracketPairPaintInProgress ){
+									}else if( m_bBracketPairPaintInProgress && m_aRainbowBracketPairBoxesPendingErase.empty() ){
 									RECT intersection{};
 									if( ::IntersectRect( &intersection, &m_rcBracketPairPaintArea, &box ) )
 									m_bRainbowBracketPairBoxDrawn = drawRainbowPairBox( box );

@@ -14,6 +14,7 @@ def check_hidden_line_navigation_wiring() -> None:
     bookmarks = (ROOT / "sakura_core/cmd/CViewCommander_Bookmark.cpp").read_text(encoding="utf-8-sig")
     search = (ROOT / "sakura_core/cmd/CViewCommander_Search.cpp").read_text(encoding="utf-8-sig")
     edit_window = (ROOT / "sakura_core/window/CEditWnd.cpp").read_text(encoding="utf-8-sig")
+    editor = (ROOT / "sakura_core/doc/CDocEditor.cpp").read_text(encoding="utf-8-sig")
     mouse = (ROOT / "sakura_core/view/CEditView_Mouse.cpp").read_text(encoding="utf-8-sig")
     edit_view = (ROOT / "sakura_core/view/CEditView.cpp").read_text(encoding="utf-8-sig")
     text_area = (ROOT / "sakura_core/view/CTextArea.h").read_text(encoding="utf-8-sig")
@@ -43,6 +44,18 @@ def check_hidden_line_navigation_wiring() -> None:
     assert "gutterWidth = CTextArea::CODE_FOLD_GUTTER_COLUMNS * nCharWidth" in text_drawer
     assert "region.lastLine - 1" in manager_source
     assert "region->lastLine - region->firstLine - 1" in manager_source
+    assert "ResetCodeFolds(bool preserveValidCollapsedRegions = false)" in manager_header
+    assert "ResetCodeFolds(true)" in editor
+    before_load = editor.split("void CDocEditor::OnBeforeLoad(", 1)[1].split("void CDocEditor::OnAfterLoad(", 1)[0]
+    assert "sLoadInfo->cFilePath.IsValidPath()" in before_load
+    assert "m_pcDocRef->m_cDocFile.GetFilePathClass().IsValidPath()" in before_load
+    assert "sLoadInfo->IsSamePath(m_pcDocRef->m_cDocFile.GetFilePath())" in before_load
+    after_load = editor.split("void CDocEditor::OnAfterLoad(", 1)[1].split("void CDocEditor::OnAfterSave(", 1)[0]
+    assert "ResetCodeFolds();" not in after_load
+    assert "if (preserveValidCollapsedRegions)" in manager_source
+    assert "IsCodeFoldSupported() && EnsureCodeFoldRegions()" in manager_source
+    assert "return parsed.firstLine == collapsed.firstLine && parsed.lastLine == collapsed.lastLine;" in manager_source
+    assert "ResetCodeFolds()" not in edit_window
 
 
 def main() -> None:

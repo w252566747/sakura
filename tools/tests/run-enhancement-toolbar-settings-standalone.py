@@ -41,10 +41,9 @@ def check_toolbar_wiring() -> None:
         assert command in centered_labels
     centered_draw = toolbar.split("if (centeredTextOnly) {", 1)[1].split("\n\t\t\t} else {", 1)[0]
     assert "TB_GETITEMRECT, index, reinterpret_cast<LPARAM>(&buttonRect)" in toolbar
-    assert "GetTextExtentPoint32W" in centered_draw
-    assert "const int textX = buttonRect.left + ((buttonRect.right - buttonRect.left) - textSize.cx) / 2" in centered_draw
-    assert "const int textY = buttonRect.top + ((buttonRect.bottom - buttonRect.top) - textSize.cy) / 2" in centered_draw
-    assert "TextOutW(customDraw->nmcd.hdc, textX, textY" in centered_draw
+    assert "DT_CENTER | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX" in centered_draw
+    assert "GetTextExtentPoint32W" not in centered_draw
+    assert "TextOutW(customDraw->nmcd.hdc" not in centered_draw
     assert "opticalCenterOffset" not in toolbar
     assert "if (!centeredTextOnly && button.iBitmap >= 0" in toolbar
     draw_filter = toolbar.split("bool IsCustomDrawEnhancementButton(UINT command)", 1)[1].split("\n}", 1)[0]
@@ -167,7 +166,7 @@ def check_runtime_feature_wiring() -> None:
     assert "RefreshCurlSyntaxRealtime" in edit_window and "RefreshScrollBarMarkerFeature" in edit_window
     assert "ToggleRealtimeFilter();" in edit_window and "ToggleCSVTableMode();" in edit_window
     assert "enhancementtoolbar::IsEnabled(enhancementtoolbar::Group::CSVTable)" in edit_window
-    assert "ResetCodeFolds();" in edit_window
+    assert "ResetCodeFolds();" not in edit_window
     assert "Group::CodeFolding" in layout
     fold_support = layout.split("bool CLayoutMgr::IsCodeFoldSupported() const", 1)[1].split("\nbool CLayoutMgr::EnsureCodeFoldRegions()", 1)[0]
     assert "m_pTypeConfig != nullptr" in fold_support and "m_pcDocLineMgr != nullptr" in fold_support
