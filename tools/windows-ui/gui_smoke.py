@@ -763,8 +763,16 @@ def main() -> int:
             time.sleep(0.05)
         if win32gui.IsWindowVisible(cancel_button) or not win32gui.IsWindowVisible(run_button):
             raise AssertionError("empty filter search did not return to the idle Clear state")
-        if toolbar_state(filter_toolbar, 0x7CF6) & 0x01:
-            raise AssertionError("empty filter search did not turn off the フィルター toolbar button")
+        filter_state_deadline = time.time() + 3
+        filter_state = toolbar_state(filter_toolbar, 0x7CF6)
+        while time.time() < filter_state_deadline and filter_state & 0x01:
+            time.sleep(0.05)
+            filter_state = toolbar_state(filter_toolbar, 0x7CF6)
+        if filter_state & 0x01:
+            raise AssertionError(
+                "empty filter search did not turn off the フィルター toolbar button: "
+                f"TB_GETSTATE={filter_state:#x}"
+            )
         copy_entire_document(window.handle, window)
         expected_empty_filter_document = filter_saved.decode("ascii")
         copied_empty_filter_document = wait_clipboard_text(expected_empty_filter_document)
@@ -1357,7 +1365,7 @@ def main() -> int:
         window.type_keys("{HOME}+{END}")
         window.type_keys("^c")
         selected_for_fixed_marker = clipboard_text()
-        if selected_for_fixed_marker != "GUI_SMOKE_HYPHEN_10":
+        if selected_for_fixed_marker != "GUI-SMOKE-HYPHEN line 10":
             raise AssertionError(
                 f"context-menu marker setup selected unexpected text: {selected_for_fixed_marker!r}"
             )
@@ -1452,7 +1460,7 @@ def main() -> int:
         marker_menu = win32gui.GetSubMenu(popup_menu, root_marker_index) if root_marker_index >= 0 else 0
         marker_submenu_index = next((
             index for index in range(win32gui.GetMenuItemCount(marker_menu))
-            if menu_item_text(marker_menu, index).startswith("色変更：GUI_SMOKE_HYPHEN_10")
+            if menu_item_text(marker_menu, index).startswith("色変更：GUI-SMOKE-HYPHEN line 10")
         ), -1) if marker_menu else -1
         per_marker_menu = win32gui.GetSubMenu(marker_menu, marker_submenu_index) if marker_submenu_index >= 0 else 0
         per_marker_items = [menu_item_text(per_marker_menu, index)
