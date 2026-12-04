@@ -1121,7 +1121,10 @@ void CLayoutMgr::LogicToLayout(
 	if (IsCodeFoldActive() || IsRealtimeFilterActive()) {
 		// 論理行番号と表示行番号は折りたたみ後に一致しない。
 		// 対象行が隠れている場合は展開し、先頭から表示行番号を数えて正しい位置を得る。
-		ExpandCodeFoldsContaining(ptLogic.y);
+		// Selection/highlight callers also need a logical-to-layout conversion.
+		// Do not mutate fold state for a passive conversion, including the visible
+		// closing line (which is inside the parser's [firstLine, lastLine] range).
+		if (expandHiddenLine) ExpandCodeFoldsContaining(ptLogic.y);
 		nCaretPosY = CLayoutInt(0);
 		pLayout = m_pLayoutTop;
 		while (pLayout && pLayout->GetLogicLineNo() < ptLogic.y) {

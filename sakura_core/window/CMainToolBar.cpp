@@ -181,14 +181,12 @@ void DrawCustomEnhancementButton(HWND toolbar, NMTBCUSTOMDRAW* customDraw)
 		command == CODEFOLD_BUTTON || command == REALTIME_FILTER_BUTTON;
 	RECT buttonRect = rect;
 	if (centeredTextOnly) {
-		// NM_CUSTOMDRAW::rc can be narrower than the toolbar item. It shares the
-		// item's left edge, so extend the text layout rectangle to the native item
-		// width while keeping coordinates in the custom-draw DC's coordinate space.
+		// Use the toolbar's complete item rectangle. NM_CUSTOMDRAW::rc can be
+		// inset or shifted by the common control, which leaves centered text visibly
+		// off-center when it is used as the layout rectangle.
 		RECT itemRect{};
 		if (::SendMessage(toolbar, TB_GETITEMRECT, index, reinterpret_cast<LPARAM>(&itemRect))) {
-			const int itemWidth = itemRect.right - itemRect.left;
-			const int drawWidth = rect.right - rect.left;
-			if (itemWidth > drawWidth) buttonRect.right += itemWidth - drawWidth;
+			buttonRect = itemRect;
 		}
 	}
 	const HIMAGELIST imageList = reinterpret_cast<HIMAGELIST>(

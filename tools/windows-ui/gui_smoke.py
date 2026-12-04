@@ -1605,7 +1605,29 @@ def main() -> int:
                 "a partial mouse selection expanded a collapsed block: "
                 f"selection delta={mouse_selection_fold_delta}, expand delta={fold_change}"
             )
-        record("mouse_selection_preserves_code_folds", pixel_delta=mouse_selection_fold_delta)
+        # Also select the visible closing delimiter. It belongs to the parser's
+        # inclusive logical fold range, so passive coordinate conversion must
+        # not expand the block just because the selection ends on this row.
+        click_toolbar_button(fold_toolbar, fold_index)  # expand from the header caret
+        click_toolbar_button(fold_toolbar, fold_index)  # restore the collapsed baseline
+        time.sleep(0.3)
+        fold_collapsed_closing_line = window.capture_as_image()
+        window.drag_mouse_input(src=(46, 108), dst=(90, 108))
+        time.sleep(0.2)
+        window.type_keys("{RIGHT}")
+        time.sleep(0.3)
+        fold_after_closing_line_selection = window.capture_as_image()
+        closing_line_selection_delta = sum(ImageStat.Stat(ImageChops.difference(
+            fold_collapsed_closing_line.convert("RGB").crop((25, 80, 700, 300)),
+            fold_after_closing_line_selection.convert("RGB").crop((25, 80, 700, 300)),
+        )).sum)
+        if closing_line_selection_delta >= fold_change:
+            raise AssertionError(
+                "a partial mouse selection on the visible closing line expanded a collapsed block: "
+                f"selection delta={closing_line_selection_delta}, expand delta={fold_change}"
+            )
+        record("mouse_selection_preserves_code_folds", header_pixel_delta=mouse_selection_fold_delta,
+               closing_line_pixel_delta=closing_line_selection_delta)
         # Selecting the complete logical document must preserve collapsed
         # regions. Deselect at the EOF, then compare against the collapsed view.
         window.set_focus()
