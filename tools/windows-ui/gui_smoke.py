@@ -437,7 +437,7 @@ def main() -> int:
                interior_rgb=list(center_pixel), bevel_samples=len(perimeter_pixels),
                label_center=text_center, button_width=item_capture.width)
 
-        visibility_commands = [0x7CFF, 0x7CFD, 0x7CF5, 0x7CF6, 31575]
+        visibility_commands = [0x7CFF, 0x7CFD, 0x7CF5, 0x7CF6, 0x7D21]  # WORDMARKER_CLEAR_BUTTON
         visibility_menu_indices = [0, 1, 2, 3, 5]  # Menu item 4 is the separator.
         visibility_before = {command: toolbar_state(rainbow_toolbar, command) & 0x08
                              for command in visibility_commands}
