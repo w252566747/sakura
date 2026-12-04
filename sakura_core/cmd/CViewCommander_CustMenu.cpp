@@ -64,14 +64,18 @@ void CViewCommander::Command_MENU_RBUTTON( void )
 		auto& markers = CWordMarker::Instance();
 		if (m_pCommanderView->GetSelectionInfo().IsTextSelected() &&
 			m_pCommanderView->GetSelectedDataSimple(selected) && selected.GetStringLength() > 0) {
-			const auto& colors = GetDocument()->m_cDocType.GetDocumentAttribute().m_ColorInfoArr;
-			std::vector<unsigned> palette;
-			for (int i = COLORIDX_SEARCH + 1; i <= COLORIDX_SEARCHTAIL; ++i) {
-				const auto& attr = colors[i].m_sColorAttr;
-				if (attr.m_cTEXT != attr.m_cBACK) palette.push_back(static_cast<unsigned>(i - COLORIDX_SEARCH));
+			const std::wstring word(selected.GetStringPtr(), selected.GetStringLength());
+			const bool alreadyAdded = std::any_of(markers.Entries().begin(), markers.Entries().end(),
+				[&word](const CWordMarker::Entry& entry) { return entry.word == word; });
+			if (!alreadyAdded) {
+				const auto& colors = GetDocument()->m_cDocType.GetDocumentAttribute().m_ColorInfoArr;
+				std::vector<unsigned> palette;
+				for (int i = COLORIDX_SEARCH + 1; i <= COLORIDX_SEARCHTAIL; ++i) {
+					const auto& attr = colors[i].m_sColorAttr;
+					if (attr.m_cTEXT != attr.m_cBACK) palette.push_back(static_cast<unsigned>(i - COLORIDX_SEARCH));
+				}
+				markers.Toggle(word, markers.NextColor(palette));
 			}
-			const auto color = markers.NextColor(palette);
-			markers.Toggle(std::wstring(selected.GetStringPtr(), selected.GetStringLength()), color);
 			m_pCommanderView->Redraw();
 		}
 		break;

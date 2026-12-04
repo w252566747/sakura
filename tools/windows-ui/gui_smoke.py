@@ -385,6 +385,52 @@ def main() -> int:
         mouse.move(coords=(toolbar_left - 12, toolbar_top - 12))
         time.sleep(0.1)
         screen_capture = ImageGrab.grab().convert("RGB")
+
+        def assert_centered_toolbar_label(command_id: int, image_name: str):
+            control = toolbar_button(window, command_id)
+            if control is None:
+                raise AssertionError(f"toolbar button 0x{command_id:04X} is not visible")
+            toolbar, button_index = control
+            button_rect = toolbar.button(button_index).rectangle()
+            left, top, right, bottom = win32gui.GetWindowRect(toolbar.handle)
+            if (0 <= button_rect.left < button_rect.right <= right - left and
+                    0 <= button_rect.top < button_rect.bottom <= bottom - top):
+                box = (left + button_rect.left, top + button_rect.top,
+                       left + button_rect.right, top + button_rect.bottom)
+            elif (left <= button_rect.left < button_rect.right <= right and
+                    top <= button_rect.top < button_rect.bottom <= bottom):
+                box = (button_rect.left, button_rect.top, button_rect.right, button_rect.bottom)
+            else:
+                raise AssertionError(
+                    f"toolbar button 0x{command_id:04X} rectangle is outside its toolbar: "
+                    f"button={(button_rect.left, button_rect.top, button_rect.right, button_rect.bottom)!r}, "
+                    f"toolbar={(left, top, right, bottom)!r}"
+                )
+            crop = screen_capture.crop(box)
+            crop.save(output / image_name)
+            dark = [
+                (x, y) for y in range(2, crop.height - 2) for x in range(3, crop.width - 3)
+                if max(crop.getpixel((x, y))) < 180
+            ]
+            if not dark:
+                raise AssertionError(f"toolbar button 0x{command_id:04X} label was not drawn")
+            text_center = ((min(x for x, _ in dark) + max(x for x, _ in dark) + 1) / 2,
+                           (min(y for _, y in dark) + max(y for _, y in dark) + 1) / 2)
+            button_center = (crop.width / 2, crop.height / 2)
+            centered = (abs(text_center[0] - button_center[0]) <= 2 and
+                        abs(text_center[1] - button_center[1]) <= 2)
+            if not centered:
+                raise AssertionError(
+                    f"toolbar text is not centered for 0x{command_id:04X}: "
+                    f"text_center={text_center!r}, button_center={button_center!r}"
+                )
+            return {"text_center": text_center, "button_center": button_center}
+
+        other_centered_labels = {
+            "curl_syntax": assert_centered_toolbar_label(0x7CFF, "01-curl-syntax-button.png"),
+            "codefold": assert_centered_toolbar_label(0x7CF5, "01-codefold-button.png"),
+            "filter": assert_centered_toolbar_label(0x7CF6, "01-filter-button.png"),
+        }
         if (item_box[0] < 0 or item_box[1] < 0 or
                 item_box[2] > screen_capture.width or item_box[3] > screen_capture.height):
             raise AssertionError(
@@ -443,6 +489,12 @@ def main() -> int:
                interior_rgb=list(center_pixel), bevel_samples=len(perimeter_pixels),
                label_center=text_center, button_center=button_center_x,
                centered_by_pixel_bounds=toolbar_label_centered, button_width=item_capture.width)
+        if not toolbar_label_centered:
+            raise AssertionError(
+                "括弧色 toolbar label is not centered in its button: "
+                f"text_center=({text_center:.1f},{text_center_y:.1f}), "
+                f"button_center=({button_center_x:.1f},{button_center_y:.1f})"
+            )
 
         visibility_commands = [0x7CFF, 0x7CFD, 0x7CF5, 0x7CF6, 0x7D21]  # WORDMARKER_CLEAR_BUTTON
         visibility_menu_indices = [0, 1, 2, 3, 7]  # Menu items 4 and 6 are separators.
@@ -1299,14 +1351,15 @@ def main() -> int:
 
         # Add the selected word through the actual editor context menu and
         # verify that its fixed-marker toolbar button becomes visible at once.
-        window.double_click_input(coords=(90, 260))
+        window.click_input(coords=(90, 242))
+        window.type_keys("{HOME}+{END}")
         window.type_keys("^c")
         selected_for_fixed_marker = clipboard_text()
-        if selected_for_fixed_marker != "GUI_SMOKE_BASELINE":
+        if selected_for_fixed_marker != "GUI_SMOKE_HYPHEN_10":
             raise AssertionError(
                 f"context-menu marker setup selected unexpected text: {selected_for_fixed_marker!r}"
             )
-        window.right_click_input(coords=(90, 260))
+        window.right_click_input(coords=(90, 242))
         popup_deadline = time.time() + 3
         popup = 0
         while time.time() < popup_deadline:
@@ -1319,10 +1372,25 @@ def main() -> int:
         popup_menu = int(win32gui.SendMessage(popup, 0x01E1, 0, 0))  # MN_GETHMENU
         marker_menu_index = next((
             index for index in range(win32gui.GetMenuItemCount(popup_menu))
-            if menu_item_text(popup_menu, index) == "選択語を固定マーカーに追加／解除"
+            if menu_item_text(popup_menu, index) == "選択語を固定マーカーに追加"
         ), -1) if popup_menu else -1
         if marker_menu_index < 0:
             raise AssertionError("editor context menu did not contain the fixed-marker command")
+        root_marker_index = next((
+            index for index in range(win32gui.GetMenuItemCount(popup_menu))
+            if menu_item_text(popup_menu, index) == "マーカー"
+        ), -1) if popup_menu else -1
+        if root_marker_index < 0:
+            raise AssertionError("editor context menu did not contain the Marker submenu")
+        empty_marker_menu = win32gui.GetSubMenu(popup_menu, root_marker_index)
+        if not empty_marker_menu or win32gui.GetMenuItemCount(empty_marker_menu) == 0:
+            raise AssertionError("empty Marker submenu disappeared instead of showing its empty-state item")
+        add_command_state = win32gui.GetMenuState(popup_menu, 2060, win32con.MF_BYCOMMAND)
+        if add_command_state == -1 or add_command_state & win32con.MF_GRAYED:
+            raise AssertionError(
+                "the Marker add command is disabled in the editor context menu: "
+                f"state={add_command_state:#x}"
+            )
         click_menu_position(window.handle, popup_menu, marker_menu_index)
         marker_deadline = time.time() + 3
         marker_control = toolbar_button(window, 0x7D00)
@@ -1335,8 +1403,77 @@ def main() -> int:
             raise AssertionError(
                 "adding a selected word from the right-click menu did not show its fixed Marker button"
             )
+        marker_rect = marker_control[0].button(marker_control[1]).rectangle()
+        if marker_rect[2] <= marker_rect[0] or marker_rect[3] <= marker_rect[1]:
+            raise AssertionError("fixed Marker toolbar control has no visible rectangle after adding a word")
+        marker_toolbar_image = ImageGrab.grab().convert("RGB")
+        marker_toolbar_rect = marker_control[0].button(marker_control[1]).rectangle()
+        toolbar_left, toolbar_top, toolbar_right, toolbar_bottom = win32gui.GetWindowRect(marker_control[0].handle)
+        if (0 <= marker_toolbar_rect.left < marker_toolbar_rect.right <= toolbar_right - toolbar_left and
+                0 <= marker_toolbar_rect.top < marker_toolbar_rect.bottom <= toolbar_bottom - toolbar_top):
+            marker_box = (toolbar_left + marker_toolbar_rect.left, toolbar_top + marker_toolbar_rect.top,
+                          toolbar_left + marker_toolbar_rect.right, toolbar_top + marker_toolbar_rect.bottom)
+        else:
+            marker_box = (marker_toolbar_rect.left, marker_toolbar_rect.top,
+                          marker_toolbar_rect.right, marker_toolbar_rect.bottom)
+        marker_toolbar_image.crop(marker_box).save(output / "07-fixed-marker-toolbar-button.png")
+        marker_crop = marker_toolbar_image.crop(marker_box)
+        marker_label_pixels = sum(
+            1 for red, green, blue in marker_crop.getdata()
+            if max(red, green, blue) < 100
+        )
+        if marker_label_pixels < 8:
+            raise AssertionError(
+                "the added fixed Marker toolbar button has no visible text or image: "
+                f"dark_pixels={marker_label_pixels}, rectangle={marker_box!r}"
+            )
         record("context_menu_fixed_marker_appears_in_toolbar", marker_command="0x7D00",
-               selected_word=selected_for_fixed_marker)
+               selected_word=selected_for_fixed_marker, visible_dark_pixels=marker_label_pixels)
+
+        # Adding an already registered word is idempotent; it must not remove
+        # the marker or make its submenu entries disappear.
+        window.right_click_input(coords=(90, 242))
+        popup_deadline = time.time() + 3
+        popup = 0
+        while time.time() < popup_deadline:
+            popup = win32gui.FindWindow("#32768", None)
+            if popup and win32gui.IsWindowVisible(popup):
+                break
+            time.sleep(0.05)
+        if not popup or not win32gui.IsWindowVisible(popup):
+            raise AssertionError("reopening the right-click menu after adding a Marker failed")
+        popup_menu = int(win32gui.SendMessage(popup, 0x01E1, 0, 0))
+        root_marker_index = next((
+            index for index in range(win32gui.GetMenuItemCount(popup_menu))
+            if menu_item_text(popup_menu, index) == "マーカー"
+        ), -1) if popup_menu else -1
+        marker_menu = win32gui.GetSubMenu(popup_menu, root_marker_index) if root_marker_index >= 0 else 0
+        marker_submenu_index = next((
+            index for index in range(win32gui.GetMenuItemCount(marker_menu))
+            if menu_item_text(marker_menu, index).startswith("色変更：GUI_SMOKE_HYPHEN_10")
+        ), -1) if marker_menu else -1
+        per_marker_menu = win32gui.GetSubMenu(marker_menu, marker_submenu_index) if marker_submenu_index >= 0 else 0
+        per_marker_items = [menu_item_text(per_marker_menu, index)
+                            for index in range(win32gui.GetMenuItemCount(per_marker_menu))] if per_marker_menu else []
+        if "解除" not in per_marker_items or "次の色に変更" not in per_marker_items:
+            raise AssertionError(
+                "Marker submenu actions disappeared after adding a word: "
+                f"items={per_marker_items!r}"
+            )
+        add_again_index = next((
+            index for index in range(win32gui.GetMenuItemCount(popup_menu))
+            if menu_item_text(popup_menu, index) == "選択語を固定マーカーに追加"
+        ), -1)
+        if add_again_index < 0:
+            raise AssertionError("the idempotent Marker add command disappeared from the context menu")
+        click_menu_position(window.handle, popup_menu, add_again_index)
+        time.sleep(0.3)
+        marker_control = toolbar_button(window, 0x7D00)
+        if marker_control is None or toolbar_state(marker_control[0], 0x7D00) & 0x08:
+            raise AssertionError("adding the same fixed Marker twice removed or hid its toolbar button")
+        window.type_keys("{ESC}")
+        record("fixed_marker_submenu_actions_remain_after_add", marker_word=selected_for_fixed_marker,
+               submenu_items=per_marker_items)
 
         # Restore the runner's original values after proving the feature.
         window.menu_select("Option->Common Settings")

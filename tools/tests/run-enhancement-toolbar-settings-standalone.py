@@ -42,12 +42,23 @@ def check_toolbar_wiring() -> None:
     centered_draw = toolbar.split("if (centeredTextOnly) {", 1)[1].split("\n\t\t\t} else {", 1)[0]
     item_rect_draw = toolbar.split("RECT buttonRect = rect;", 1)[1].split(
         "const HIMAGELIST imageList", 1)[0]
-    assert "TB_GETITEMRECT" in item_rect_draw and "itemCenter - drawCenter" in item_rect_draw
-    assert "OffsetRect(&buttonRect, itemCenter - drawCenter, 0)" in item_rect_draw
+    assert "TB_GETITEMRECT" in item_rect_draw and "buttonRect = itemRect" in item_rect_draw
     assert "DT_CENTER | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX" in centered_draw
     assert "GetTextExtentPoint32W" not in centered_draw
     assert "TextOutW(customDraw->nmcd.hdc" not in centered_draw
     assert "opticalCenterOffset" not in toolbar
+    edit_view = (ROOT / "sakura_core/view/CEditView.cpp").read_text(encoding="utf-8-sig")
+    marker_menu_validation = edit_view.split("int cMenuItems = ::GetMenuItemCount( hMenu );", 1)[1].split(
+        "POINT\t\tpo;", 1
+    )[0]
+    assert "IDM_WORDMARKER_TOGGLE" in marker_menu_validation
+    assert "IDM_WORDMARKER_CLEAR" in marker_menu_validation
+    assert "IDM_WORDMARKER_REMOVE_BASE" in marker_menu_validation
+    assert "IDM_WORDMARKER_COLOR_BASE" in marker_menu_validation
+    assert "continue;" in marker_menu_validation
+    assert 'L"マーカー"' in edit_view
+    assert 'L"選択語を固定マーカーに追加"' in edit_view
+    assert "if (!centeredTextOnly && button.iBitmap >= 0" in toolbar
     assert "if (!centeredTextOnly && button.iBitmap >= 0" in toolbar
     draw_filter = toolbar.split("bool IsCustomDrawEnhancementButton(UINT command)", 1)[1].split("\n}", 1)[0]
     for command in ("CURL_SYNTAX_BUTTON", "RAINBOW_BRACKET_BUTTON", "CODEFOLD_BUTTON",
