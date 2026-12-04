@@ -177,7 +177,7 @@ void DrawCenteredTextEnhancementButtons(HWND toolbar)
 			RECT textRect = rect;
 			// Center the visible Japanese glyphs optically; their ink bounds sit
 			// slightly left of the font's advance-width center.
-			::OffsetRect(&textRect, DpiScaleX(4), 0);
+			::OffsetRect(&textRect, DpiScaleX(2), 0);
 			if (latched || pressed) ::OffsetRect(&textRect, DpiScaleX(1), DpiScaleY(1));
 			::DrawTextW(dc, label, static_cast<int>(length), &textRect,
 				DT_CENTER | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX);

@@ -43,7 +43,7 @@ def check_toolbar_wiring() -> None:
         "void DrawCustomEnhancementButton", 1)[0]
     assert "TB_GETITEMRECT" in centered_draw
     assert "DT_CENTER | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX" in centered_draw
-    assert "OffsetRect(&textRect, DpiScaleX(4), 0)" in centered_draw
+    assert "OffsetRect(&textRect, DpiScaleX(2), 0)" in centered_draw
     assert "WM_PAINT" in toolbar and "DrawCenteredTextEnhancementButtons(hWnd)" in toolbar
     assert "*result = CDRF_DODEFAULT;" in toolbar
     assert "GetTextExtentPoint32W" not in centered_draw
