@@ -395,6 +395,16 @@ def main() -> int:
             )
         item_capture = screen_capture.crop(item_box)
         item_capture.save(output / "01-rainbow-selected-button.png")
+        magenta_pixels = [
+            (x, y) for y in range(item_capture.height) for x in range(item_capture.width)
+            if (lambda p: p[0] > 220 and p[1] < 60 and p[2] > 220)(item_capture.getpixel((x, y)))
+        ]
+        if not magenta_pixels:
+            raise AssertionError("rainbow custom-draw text color did not appear in the captured button")
+        magenta_center = (
+            (min(x for x, _ in magenta_pixels) + max(x for x, _ in magenta_pixels) + 1) / 2,
+            (min(y for _, y in magenta_pixels) + max(y for _, y in magenta_pixels) + 1) / 2,
+        )
         center_pixel = item_capture.getpixel((4, item_capture.height // 2))
         perimeter_pixels = [
             item_capture.getpixel((x, y))
@@ -439,6 +449,7 @@ def main() -> int:
             click_toolbar_button(rainbow_toolbar, rainbow_index)
         record("rainbow_button_selected_custom_draw", image="01-rainbow-selected-button.png",
                interior_rgb=list(center_pixel), bevel_samples=len(perimeter_pixels),
+               diagnostic_magenta_center=magenta_center,
                label_center=text_center, button_width=item_capture.width)
 
         visibility_commands = [0x7CFF, 0x7CFD, 0x7CF5, 0x7CF6, 0x7D21]  # WORDMARKER_CLEAR_BUTTON
