@@ -258,8 +258,9 @@ def main() -> int:
             control = toolbar_button(window, command_id)
             if control is None:
                 continue
-            _, index = control
-            rect = toolbar.button(index).rectangle()
+            rect = wintypes.RECT()
+            if not toolbar.send_message(0x433, command_id, ctypes.addressof(rect)):
+                continue
             rectangles[command_id] = (rect.left, rect.top, rect.right, rect.bottom)
         return rectangles
 
@@ -365,23 +366,21 @@ def main() -> int:
         rainbow_state_after = toolbar_state(rainbow_toolbar, 0x7CFD)
         if not (rainbow_state_after & 0x01):
             raise AssertionError(f"rainbow-bracket button did not enter checked state: 0x{rainbow_state_after:02x}")
-        item = rainbow_toolbar.button(rainbow_index).rectangle()
+        item_rect = wintypes.RECT()
+        if not rainbow_toolbar.send_message(0x433, 0x7CFD, ctypes.addressof(item_rect)):
+            raise AssertionError("TB_GETRECT did not return the rainbow button rectangle")
         toolbar_left, toolbar_top, toolbar_right, toolbar_bottom = win32gui.GetWindowRect(rainbow_toolbar.handle)
-        if (0 <= item.left < item.right <= toolbar_right - toolbar_left and
-                0 <= item.top < item.bottom <= toolbar_bottom - toolbar_top):
-            item_box = (
-                toolbar_left + item.left, toolbar_top + item.top,
-                toolbar_left + item.right, toolbar_top + item.bottom,
-            )
-        elif (toolbar_left <= item.left < item.right <= toolbar_right and
-                toolbar_top <= item.top < item.bottom <= toolbar_bottom):
-            item_box = (item.left, item.top, item.right, item.bottom)
-        else:
+        if not (0 <= item_rect.left < item_rect.right <= toolbar_right - toolbar_left and
+                0 <= item_rect.top < item_rect.bottom <= toolbar_bottom - toolbar_top):
             raise AssertionError(
-                f"pywinauto returned a rainbow button rectangle outside both screen and toolbar coordinates: "
-                f"item={(item.left, item.top, item.right, item.bottom)!r}, "
+                f"TB_GETRECT returned a rainbow button rectangle outside toolbar client coordinates: "
+                f"item={(item_rect.left, item_rect.top, item_rect.right, item_rect.bottom)!r}, "
                 f"toolbar={(toolbar_left, toolbar_top, toolbar_right, toolbar_bottom)!r}"
             )
+        item_box = (
+            toolbar_left + item_rect.left, toolbar_top + item_rect.top,
+            toolbar_left + item_rect.right, toolbar_top + item_rect.bottom,
+        )
         mouse.move(coords=(toolbar_left - 12, toolbar_top - 12))
         time.sleep(0.1)
         screen_capture = ImageGrab.grab().convert("RGB")
@@ -391,7 +390,7 @@ def main() -> int:
                 f"rainbow button screen rectangle is outside the captured display: "
                 f"box={item_box!r}, screen={screen_capture.size!r}, "
                 f"toolbar={(toolbar_left, toolbar_top)!r}, "
-                f"item={(item.left, item.top, item.right, item.bottom)!r}"
+                f"item={(item_rect.left, item_rect.top, item_rect.right, item_rect.bottom)!r}"
             )
         item_capture = screen_capture.crop(item_box)
         item_capture.save(output / "01-rainbow-selected-button.png")
