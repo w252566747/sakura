@@ -1296,6 +1296,48 @@ def main() -> int:
                 "automatic same-word highlighting was not visible in the real editor screenshot: "
                 f"warm marker pixels={warm_marker_pixels}"
             )
+
+        # Add the selected word through the actual editor context menu and
+        # verify that its fixed-marker toolbar button becomes visible at once.
+        window.double_click_input(coords=(90, 260))
+        window.type_keys("^c")
+        selected_for_fixed_marker = clipboard_text()
+        if selected_for_fixed_marker != "GUI_SMOKE_BASELINE":
+            raise AssertionError(
+                f"context-menu marker setup selected unexpected text: {selected_for_fixed_marker!r}"
+            )
+        window.right_click_input(coords=(90, 260))
+        popup_deadline = time.time() + 3
+        popup = 0
+        while time.time() < popup_deadline:
+            popup = win32gui.FindWindow("#32768", None)
+            if popup and win32gui.IsWindowVisible(popup):
+                break
+            time.sleep(0.05)
+        if not popup or not win32gui.IsWindowVisible(popup):
+            raise AssertionError("right-clicking the selected word did not open the editor context menu")
+        popup_menu = int(win32gui.SendMessage(popup, 0x01E1, 0, 0))  # MN_GETHMENU
+        marker_menu_index = next((
+            index for index in range(win32gui.GetMenuItemCount(popup_menu))
+            if menu_item_text(popup_menu, index) == "選択語を固定マーカーに追加／解除"
+        ), -1) if popup_menu else -1
+        if marker_menu_index < 0:
+            raise AssertionError("editor context menu did not contain the fixed-marker command")
+        click_menu_position(window.handle, popup_menu, marker_menu_index)
+        marker_deadline = time.time() + 3
+        marker_control = toolbar_button(window, 0x7D00)
+        while time.time() < marker_deadline and (
+            marker_control is None or toolbar_state(marker_control[0], 0x7D00) & 0x08
+        ):
+            time.sleep(0.05)
+            marker_control = toolbar_button(window, 0x7D00)
+        if marker_control is None or toolbar_state(marker_control[0], 0x7D00) & 0x08:
+            raise AssertionError(
+                "adding a selected word from the right-click menu did not show its fixed Marker button"
+            )
+        record("context_menu_fixed_marker_appears_in_toolbar", marker_command="0x7D00",
+               selected_word=selected_for_fixed_marker)
+
         # Restore the runner's original values after proving the feature.
         window.menu_select("Option->Common Settings")
         settings = app.window(title="Common Setting")
@@ -1500,6 +1542,64 @@ def main() -> int:
         window.close()
         app.wait_for_process_exit(timeout=20)
         record("close_curl_test_application")
+
+        bracket_sample = output / "gui-smoke-bracket-box.cpp"
+        bracket_sample.write_bytes(b"()\r\n()\r\nx\r\n")
+        app = Application(backend="win32").start(f'"{exe}" "{bracket_sample}"', timeout=30)
+        window = app.top_window()
+        window.wait("visible enabled", timeout=45)
+        deadline = time.time() + 10
+        while bracket_sample.name.casefold() not in window.window_text().casefold() and time.time() < deadline:
+            time.sleep(0.2)
+            window = app.top_window()
+        if bracket_sample.name.casefold() not in window.window_text().casefold():
+            raise AssertionError(f"Sakura did not open the bracket-box fixture: {window.window_text()!r}")
+        window.set_focus()
+        window.maximize()
+        bracket_control = toolbar_button(window, 0x7CFD)
+        if bracket_control is None:
+            raise AssertionError("rainbow bracket toolbar button was not present for the paired-box test")
+        bracket_toolbar, bracket_index = bracket_control
+        if not (toolbar_state(bracket_toolbar, 0x7CFD) & 0x01):
+            click_toolbar_button(bracket_toolbar, bracket_index)
+        time.sleep(0.3)
+        window.click_input(coords=(44, 124))  # Move to a line with no brackets for the baseline.
+        window.type_keys("{HOME}")
+        time.sleep(0.2)
+        bracket_box_baseline = window.capture_as_image()
+        window.click_input(coords=(44, 92))  # First line's closing parenthesis.
+        time.sleep(0.3)
+        first_pair_image = window.capture_as_image()
+        window.click_input(coords=(44, 108))  # Second line's closing parenthesis.
+        time.sleep(0.3)
+        second_pair_image = window.capture_as_image()
+        first_pair_box = (28, 88, 56, 110)
+        second_pair_box = (28, 104, 56, 126)
+        def pixel_delta(image_a, image_b, box):
+            return sum(ImageStat.Stat(ImageChops.difference(
+                image_a.convert("RGB").crop(box), image_b.convert("RGB").crop(box)
+            )).sum)
+
+        first_box_activation = pixel_delta(bracket_box_baseline, first_pair_image, first_pair_box)
+        second_box_activation = pixel_delta(bracket_box_baseline, second_pair_image, second_pair_box)
+        stale_first_box_delta = pixel_delta(bracket_box_baseline, second_pair_image, first_pair_box)
+        if first_box_activation < 1000 or second_box_activation < 1000:
+            raise AssertionError(
+                "clicking each parenthesis did not visibly frame its matching half: "
+                f"first={first_box_activation}, second={second_box_activation}"
+            )
+        if stale_first_box_delta >= first_box_activation * 0.5:
+            raise AssertionError(
+                "the previous parenthesis frame remained after switching to another pair: "
+                f"old-frame delta={stale_first_box_delta}, active-frame delta={first_box_activation}"
+            )
+        record("only_latest_rainbow_bracket_pair_is_framed",
+               first_pair_frame_pixels=first_box_activation,
+               second_pair_frame_pixels=second_box_activation,
+               stale_first_frame_pixels=stale_first_box_delta)
+        window.close()
+        app.wait_for_process_exit(timeout=20)
+        record("close_bracket_box_test_application")
 
         fold_sample = output / "gui-smoke-fold.cpp"
         fold_original = (
