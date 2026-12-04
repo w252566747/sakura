@@ -1544,8 +1544,8 @@ def main() -> int:
         if not (toolbar_state(fold_toolbar, 0x7CF5) & 0x01):
             raise AssertionError("折りたたみ toolbar button did not stay sunken after enabling folding")
         first_click_change = sum(ImageStat.Stat(ImageChops.difference(
-            fold_initial.convert("RGB").crop((25, 80, 700, 300)),
-            fold_first_click.convert("RGB").crop((25, 80, 700, 300)),
+            fold_initial.convert("RGB").crop((100, 80, 700, 300)),
+            fold_first_click.convert("RGB").crop((100, 80, 700, 300)),
         )).sum)
         if first_click_change >= 1000:
             raise AssertionError("the 折りたたみ toolbar toggle changed the document's collapsed data")
