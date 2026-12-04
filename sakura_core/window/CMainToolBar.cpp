@@ -181,22 +181,14 @@ void DrawCustomEnhancementButton(HWND toolbar, NMTBCUSTOMDRAW* customDraw)
 		command == CODEFOLD_BUTTON || command == REALTIME_FILTER_BUTTON;
 	RECT buttonRect = rect;
 	if (centeredTextOnly) {
-		// Use the toolbar's complete item rectangle. NM_CUSTOMDRAW::rc can be
-		// inset or shifted by the common control, which leaves centered text visibly
-		// off-center when it is used as the layout rectangle.
+		// The toolbar item rectangle is wider than NM_CUSTOMDRAW::rc on the
+		// enhancement toolbar. Keep DrawText within the custom-draw clip, but shift
+		// its center to the actual item center instead of centering in the inset rc.
 		RECT itemRect{};
 		if (::SendMessage(toolbar, TB_GETITEMRECT, index, reinterpret_cast<LPARAM>(&itemRect))) {
-			POINT itemCorners[2]{{ itemRect.left, itemRect.top }, { itemRect.right, itemRect.bottom }};
-			::MapWindowPoints(toolbar, nullptr, itemCorners, 2);
-			POINT dcOrigin{};
-			if (::GetDCOrgEx(customDraw->nmcd.hdc, &dcOrigin)) {
-				buttonRect = RECT{
-					itemCorners[0].x - dcOrigin.x,
-					itemCorners[0].y - dcOrigin.y,
-					itemCorners[1].x - dcOrigin.x,
-					itemCorners[1].y - dcOrigin.y,
-				};
-			}
+			const int drawCenter = (rect.left + rect.right) / 2;
+			const int itemCenter = (itemRect.left + itemRect.right) / 2;
+			::OffsetRect(&buttonRect, itemCenter - drawCenter, 0);
 		}
 	}
 	const HIMAGELIST imageList = reinterpret_cast<HIMAGELIST>(
