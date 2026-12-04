@@ -185,6 +185,19 @@ void CEditView::DrawBracketPair( bool bDraw )
 		::InvalidateRect( GetHwnd(), &m_rcRainbowBracketPairBox, FALSE );
 		m_bRainbowBracketPairBoxDrawn = false;
 	};
+	auto flushPendingRainbowPairBoxes = [this]() {
+		if( m_bBracketPairPaintInProgress || m_aRainbowBracketPairBoxesPendingErase.empty() ) return;
+		RECT dirty = m_aRainbowBracketPairBoxesPendingErase.front();
+		for( const RECT& box : m_aRainbowBracketPairBoxesPendingErase ){
+			dirty.left = (std::min)( dirty.left, box.left );
+			dirty.top = (std::min)( dirty.top, box.top );
+			dirty.right = (std::max)( dirty.right, box.right );
+			dirty.bottom = (std::max)( dirty.bottom, box.bottom );
+		}
+		// Drain stale frames before a newly selected pair is painted. Otherwise
+		// rapid caret moves can leave several old rectangles visible at once.
+		::RedrawWindow( GetHwnd(), &dirty, nullptr, RDW_INVALIDATE | RDW_UPDATENOW | RDW_NOCHILDREN );
+	};
 
 	// Outside a paint pass, ask the normal paint pipeline to erase the old box.
 	// During paint, the update region itself erases it; retain the cached state
@@ -201,6 +214,7 @@ void CEditView::DrawBracketPair( bool bDraw )
 	if( m_bDoing_UndoRedo || !GetDrawSwitch() ){
 		return;
 	}
+	if( bDraw ) flushPendingRainbowPairBoxes();
 
 	const bool rainbowEnabled = enhancementtoolbar::IsEnabled(enhancementtoolbar::Group::RainbowBracket)
 		&& m_pTypeData->m_ColorInfoArr[COLORIDX_RAINBOW_BRACKET_ENABLE].m_bDisp;

@@ -395,22 +395,6 @@ def main() -> int:
             )
         item_capture = screen_capture.crop(item_box)
         item_capture.save(output / "01-rainbow-selected-button.png")
-        toolbar_capture = screen_capture.crop((toolbar_left, toolbar_top, toolbar_right, toolbar_bottom))
-        magenta_pixels = []
-        for y in range(toolbar_capture.height):
-            for x in range(toolbar_capture.width):
-                pixel = toolbar_capture.getpixel((x, y))
-                if pixel[0] > 220 and pixel[1] < 60 and pixel[2] > 220:
-                    magenta_pixels.append((x, y))
-        magenta_bounds = (
-            min(x for x, _ in magenta_pixels), min(y for _, y in magenta_pixels),
-            max(x for x, _ in magenta_pixels) + 1, max(y for _, y in magenta_pixels) + 1,
-        ) if magenta_pixels else None
-        magenta_center = (
-            ((magenta_bounds[0] + magenta_bounds[2]) / 2 + toolbar_left - item_box[0],
-             (magenta_bounds[1] + magenta_bounds[3]) / 2 + toolbar_top - item_box[1])
-            if magenta_bounds else None
-        )
         center_pixel = item_capture.getpixel((4, item_capture.height // 2))
         perimeter_pixels = [
             item_capture.getpixel((x, y))
@@ -449,15 +433,12 @@ def main() -> int:
             raise AssertionError(
                 "rainbow button label is not centered: "
                 f"text center=({text_center:.1f}, {text_center_y:.1f}), "
-                f"button center=({button_center_x:.1f}, {button_center_y:.1f}), "
-                f"magenta bounds={magenta_bounds!r}, magenta center relative to item={magenta_center!r}"
+                f"button center=({button_center_x:.1f}, {button_center_y:.1f})"
             )
         if not rainbow_was_checked:
             click_toolbar_button(rainbow_toolbar, rainbow_index)
         record("rainbow_button_selected_custom_draw", image="01-rainbow-selected-button.png",
                interior_rgb=list(center_pixel), bevel_samples=len(perimeter_pixels),
-               diagnostic_magenta_bounds=magenta_bounds,
-               diagnostic_magenta_center=magenta_center,
                label_center=text_center, button_width=item_capture.width)
 
         visibility_commands = [0x7CFF, 0x7CFD, 0x7CF5, 0x7CF6, 0x7D21]  # WORDMARKER_CLEAR_BUTTON
@@ -1609,6 +1590,24 @@ def main() -> int:
             raise AssertionError(f"code-fold toolbar action did not visibly change the editor: {fold_change}")
         if fold_sample.read_bytes() != fold_original:
             raise AssertionError("collapsing a block changed the saved source text")
+        # Selecting the complete logical document must preserve collapsed
+        # regions. Deselect at the EOF, then compare against the collapsed view.
+        window.set_focus()
+        win32gui.SendMessage(window.handle, win32con.WM_COMMAND, 30401, 0)  # F_SELECTALL
+        time.sleep(0.2)
+        window.type_keys("{RIGHT}")
+        time.sleep(0.3)
+        fold_after_select_all = window.capture_as_image()
+        select_all_fold_delta = sum(ImageStat.Stat(ImageChops.difference(
+            fold_collapsed.convert("RGB").crop((25, 80, 700, 300)),
+            fold_after_select_all.convert("RGB").crop((25, 80, 700, 300)),
+        )).sum)
+        if select_all_fold_delta >= fold_change:
+            raise AssertionError(
+                "selecting the whole document expanded a collapsed block: "
+                f"selection delta={select_all_fold_delta}, expand delta={fold_change}"
+            )
+        record("select_all_preserves_code_folds", pixel_delta=select_all_fold_delta)
         rainbow_control = toolbar_button(window, 0x7CFD)
         if rainbow_control is None:
             raise AssertionError("rainbow bracket toolbar button was not present beside the fold control")

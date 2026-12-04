@@ -196,7 +196,7 @@ public:
 	bool ChangeLayoutParam( CKetaXInt nTabSize, int nTsvMode, CKetaXInt nMaxLineKetas );
 
 	// Jul. 29, 2006 genta
-	void GetEndLayoutPos(CLayoutPoint* ptLayoutEnd);
+	void GetEndLayoutPos(CLayoutPoint* ptLayoutEnd, bool expandHiddenLine = true);
 
 	CLayoutInt GetMaxTextWidth(void) const { return m_nTextWidth; }		// 2009.08.28 nasukoji	テキスト最大幅を返す
 

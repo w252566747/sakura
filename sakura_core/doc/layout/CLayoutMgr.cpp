@@ -753,7 +753,8 @@ bool CLayoutMgr::IsEndOfLine(
 	@date 2006.10.01 Moca メンバで保持するように。データ変更時には、_DoLayout/DoLayout_Rangeで無効にする。
 */
 void CLayoutMgr::GetEndLayoutPos(
-	CLayoutPoint* ptLayoutEnd //[out]
+	CLayoutPoint* ptLayoutEnd, //[out]
+	bool expandHiddenLine
 )
 {
 	if( -1 != m_nEOFLine ){
@@ -770,9 +771,9 @@ void CLayoutMgr::GetEndLayoutPos(
 		m_nEOFLine = ptLayoutEnd->y;
 		return;
 	}
-	// Ctrl+End / 全選択の終端は必ず実ファイル末尾へ到達させる。
-	// 末尾が折りたたみ範囲内なら先に展開して、可視行座標と物理末尾を一致させる。
-	if (m_pcDocLineMgr && m_pcDocLineMgr->GetLineCount() > CLogicInt(0)) {
+	// Ctrl+End may expand the last folded block to put the caret at physical EOF.
+	// Selection callers pass false so measuring the endpoint never changes folds.
+	if (expandHiddenLine && m_pcDocLineMgr && m_pcDocLineMgr->GetLineCount() > CLogicInt(0)) {
 		ExpandCodeFoldsContaining(m_pcDocLineMgr->GetLineCount() - CLogicInt(1));
 	}
 

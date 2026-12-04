@@ -181,10 +181,15 @@ void DrawCustomEnhancementButton(HWND toolbar, NMTBCUSTOMDRAW* customDraw)
 		command == CODEFOLD_BUTTON || command == REALTIME_FILTER_BUTTON;
 	RECT buttonRect = rect;
 	if (centeredTextOnly) {
-		// NM_CUSTOMDRAW::rc is not consistently the full button bounds across
-		// common-control versions. Center the label in the actual toolbar item.
-		if (!::SendMessage(toolbar, TB_GETITEMRECT, index, reinterpret_cast<LPARAM>(&buttonRect)))
-			buttonRect = rect;
+		// NM_CUSTOMDRAW::rc can be narrower than the toolbar item. It shares the
+		// item's left edge, so extend the text layout rectangle to the native item
+		// width while keeping coordinates in the custom-draw DC's coordinate space.
+		RECT itemRect{};
+		if (::SendMessage(toolbar, TB_GETITEMRECT, index, reinterpret_cast<LPARAM>(&itemRect))) {
+			const int itemWidth = itemRect.right - itemRect.left;
+			const int drawWidth = rect.right - rect.left;
+			if (itemWidth > drawWidth) buttonRect.right += itemWidth - drawWidth;
+		}
 	}
 	const HIMAGELIST imageList = reinterpret_cast<HIMAGELIST>(
 		::SendMessage(toolbar, TB_GETIMAGELIST, 0, 0));
@@ -216,8 +221,7 @@ void DrawCustomEnhancementButton(HWND toolbar, NMTBCUSTOMDRAW* customDraw)
 			if (font) ::SelectObject(customDraw->nmcd.hdc, font);
 			::SetBkMode(customDraw->nmcd.hdc, TRANSPARENT);
 			::SetTextColor(customDraw->nmcd.hdc,
-				command == RAINBOW_BRACKET_BUTTON ? RGB(255, 0, 255) :
-				(enabled ? GetSysColor(COLOR_BTNTEXT) : GetSysColor(COLOR_GRAYTEXT)));
+				enabled ? GetSysColor(COLOR_BTNTEXT) : GetSysColor(COLOR_GRAYTEXT));
 			if (centeredTextOnly) {
 				if (sunken) ::OffsetRect(&buttonRect, DpiScaleX(1), DpiScaleY(1));
 				::DrawTextW(customDraw->nmcd.hdc, label.c_str(), static_cast<int>(label.size()), &buttonRect,

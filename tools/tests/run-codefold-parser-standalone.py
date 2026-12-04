@@ -56,6 +56,13 @@ def check_hidden_line_navigation_wiring() -> None:
     assert "IsCodeFoldSupported() && EnsureCodeFoldRegions()" in manager_source
     assert "return parsed.firstLine == collapsed.firstLine && parsed.lastLine == collapsed.lastLine;" in manager_source
     assert "ResetCodeFolds()" not in edit_window
+    end_layout = manager_source.split("void CLayoutMgr::GetEndLayoutPos(", 1)[1].split("void CLayoutMgr::", 1)[0]
+    assert "bool expandHiddenLine" in end_layout
+    assert "if (expandHiddenLine && m_pcDocLineMgr" in end_layout
+    select_commands = (ROOT / "sakura_core/cmd/CViewCommander_Select.cpp").read_text(encoding="utf-8-sig")
+    assert "GetEndLayoutPos(sRange.GetToPointer(), false)" in select_commands
+    selection_view = (ROOT / "sakura_core/view/CViewSelect.cpp").read_text(encoding="utf-8-sig")
+    assert "GetEndLayoutPos( &ptLast, false )" in selection_view
 
 
 def main() -> None:
