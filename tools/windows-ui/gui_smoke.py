@@ -1361,11 +1361,10 @@ def main() -> int:
 
         # Add the selected word through the actual editor context menu and
         # verify that its fixed-marker toolbar button becomes visible at once.
-        window.click_input(coords=(90, 242))
-        window.type_keys("{HOME}+{END}")
+        window.double_click_input(coords=(90, 242))
         window.type_keys("^c")
         selected_for_fixed_marker = clipboard_text()
-        if selected_for_fixed_marker != "GUI-SMOKE-HYPHEN line 10":
+        if selected_for_fixed_marker != "GUI-SMOKE-HYPHEN":
             raise AssertionError(
                 f"context-menu marker setup selected unexpected text: {selected_for_fixed_marker!r}"
             )
@@ -1467,7 +1466,7 @@ def main() -> int:
         marker_menu = win32gui.GetSubMenu(popup_menu, root_marker_index) if root_marker_index >= 0 else 0
         marker_submenu_index = next((
             index for index in range(win32gui.GetMenuItemCount(marker_menu))
-            if menu_item_text(marker_menu, index).startswith("色変更：GUI-SMOKE-HYPHEN line 10")
+            if menu_item_text(marker_menu, index).startswith("色変更：GUI-SMOKE-HYPHEN")
         ), -1) if marker_menu else -1
         per_marker_menu = win32gui.GetSubMenu(marker_menu, marker_submenu_index) if marker_submenu_index >= 0 else 0
         per_marker_items = [menu_item_text(per_marker_menu, index)
