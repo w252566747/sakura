@@ -1531,24 +1531,25 @@ def main() -> int:
         time.sleep(0.3)
         window.maximize()
         window.click_input(coords=(90, 92))
-        fold_control = toolbar_button(window, 31575)  # F_CODEFOLD_TOGGLE
+        fold_control = toolbar_button(window, 0x7CF5)  # CODEFOLD_BUTTON
         if fold_control is None:
             raise AssertionError("code-fold toolbar button was not found")
         fold_toolbar, fold_index = fold_control
-        if not (toolbar_state(fold_toolbar, 31575) & 0x04):
+        if not (toolbar_state(fold_toolbar, 0x7CF5) & 0x04):
             raise AssertionError("折りたたみ toolbar action is disabled while folding is at its default-off state")
         fold_initial = window.capture_as_image()
         click_toolbar_button(fold_toolbar, fold_index)
         time.sleep(0.3)
         fold_first_click = window.capture_as_image()
-        if not (toolbar_state(fold_toolbar, 31575) & 0x01):
-            raise AssertionError("折りたたみ toolbar button did not stay sunken after collapsing")
+        if not (toolbar_state(fold_toolbar, 0x7CF5) & 0x01):
+            raise AssertionError("折りたたみ toolbar button did not stay sunken after enabling folding")
         first_click_change = sum(ImageStat.Stat(ImageChops.difference(
             fold_initial.convert("RGB").crop((25, 80, 700, 300)),
             fold_first_click.convert("RGB").crop((25, 80, 700, 300)),
         )).sum)
-        if first_click_change < 1000:
-            raise AssertionError("the first 折りたたみ click did not enable and fold the current block")
+        if first_click_change >= 1000:
+            raise AssertionError("the 折りたたみ toolbar toggle changed the document's collapsed data")
+        record("code_fold_toolbar_only_enables_feature", document_pixel_delta=first_click_change)
         window.menu_select("Option->Common Settings")
         settings = app.window(title="Common Setting")
         settings.wait("visible enabled", timeout=15)
@@ -1557,7 +1558,6 @@ def main() -> int:
             raise AssertionError("using 折りたたみ did not enable the code-fold feature")
         settings.child_window(control_id=2).click_input()
         settings.wait_not("visible", timeout=10)
-        click_toolbar_button(fold_toolbar, fold_index)
         time.sleep(0.3)
         fold_before = window.capture_as_image()
         # The chevron sits in a wider two-column gutter; test the second column too.
@@ -1581,7 +1581,7 @@ def main() -> int:
             raise AssertionError("clicking the right edge of the fold gutter did not restore the block")
         if fold_sample.read_bytes() != fold_original:
             raise AssertionError("gutter folding changed the source file")
-        click_toolbar_button(fold_toolbar, fold_index)
+        window.click_input(coords=(15, 92))  # collapse the same block for selection regressions
         time.sleep(0.5)
         fold_collapsed = window.capture_as_image()
         fold_collapsed.save(output / "16-codefold-collapsed.png")
@@ -1611,8 +1611,8 @@ def main() -> int:
         # Also select the visible closing delimiter. It belongs to the parser's
         # inclusive logical fold range, so passive coordinate conversion must
         # not expand the block just because the selection ends on this row.
-        click_toolbar_button(fold_toolbar, fold_index)  # expand from the header caret
-        click_toolbar_button(fold_toolbar, fold_index)  # restore the collapsed baseline
+        window.click_input(coords=(15, 92))  # expand from the header row
+        window.click_input(coords=(15, 92))  # restore the collapsed baseline
         time.sleep(0.3)
         fold_collapsed_closing_line = window.capture_as_image()
         window.drag_mouse_input(src=(46, 108), dst=(90, 108))
@@ -1667,11 +1667,9 @@ def main() -> int:
                 "enabling rainbow brackets expanded or substantially changed the folded block: "
                 f"fold delta={fold_change}, interaction delta={interaction_change}"
             )
-        click_toolbar_button(fold_toolbar, fold_index)
+        window.click_input(coords=(15, 92))
         time.sleep(0.3)
         fold_expanded = window.capture_as_image()
-        if toolbar_state(fold_toolbar, 31575) & 0x01:
-            raise AssertionError("折りたたみ toolbar button stayed sunken after expanding")
         fold_expanded.save(output / "17-codefold-expanded.png")
         fold_expand_change_with_rainbow = sum(ImageStat.Stat(ImageChops.difference(
             folded_with_rainbow.convert("RGB").crop((25, 80, 700, 300)),
@@ -1679,7 +1677,7 @@ def main() -> int:
         )).sum)
         if fold_expand_change_with_rainbow < 1000:
             raise AssertionError(
-                "code-fold expand action did not visibly restore the block while rainbow brackets were enabled: "
+            "clicking the fold gutter did not visibly restore the block while rainbow brackets were enabled: "
                 f"delta={fold_expand_change_with_rainbow}"
             )
         click_toolbar_button(rainbow_toolbar, rainbow_index)
