@@ -395,10 +395,11 @@ def main() -> int:
             )
         item_capture = screen_capture.crop(item_box)
         item_capture.save(output / "01-rainbow-selected-button.png")
+        toolbar_capture = screen_capture.crop((toolbar_left, toolbar_top, toolbar_right, toolbar_bottom))
         magenta_pixels = []
-        for y in range(screen_capture.height):
-            for x in range(screen_capture.width):
-                pixel = screen_capture.getpixel((x, y))
+        for y in range(toolbar_capture.height):
+            for x in range(toolbar_capture.width):
+                pixel = toolbar_capture.getpixel((x, y))
                 if pixel[0] > 220 and pixel[1] < 60 and pixel[2] > 220:
                     magenta_pixels.append((x, y))
         magenta_bounds = (
@@ -406,8 +407,8 @@ def main() -> int:
             max(x for x, _ in magenta_pixels) + 1, max(y for _, y in magenta_pixels) + 1,
         ) if magenta_pixels else None
         magenta_center = (
-            ((magenta_bounds[0] + magenta_bounds[2]) / 2 - item_box[0],
-             (magenta_bounds[1] + magenta_bounds[3]) / 2 - item_box[1])
+            ((magenta_bounds[0] + magenta_bounds[2]) / 2 + toolbar_left - item_box[0],
+             (magenta_bounds[1] + magenta_bounds[3]) / 2 + toolbar_top - item_box[1])
             if magenta_bounds else None
         )
         center_pixel = item_capture.getpixel((4, item_capture.height // 2))
