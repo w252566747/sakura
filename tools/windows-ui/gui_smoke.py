@@ -1573,30 +1573,35 @@ def main() -> int:
         window.click_input(coords=(44, 108))  # Second line's closing parenthesis.
         time.sleep(0.3)
         second_pair_image = window.capture_as_image()
-        first_pair_box = (28, 88, 56, 110)
-        second_pair_box = (28, 104, 56, 126)
-        def pixel_delta(image_a, image_b, box):
-            return sum(ImageStat.Stat(ImageChops.difference(
-                image_a.convert("RGB").crop(box), image_b.convert("RGB").crop(box)
-            )).sum)
+        first_pair_box = (28, 88, 46, 110)
+        second_pair_box = (28, 104, 46, 126)
 
-        first_box_activation = pixel_delta(bracket_box_baseline, first_pair_image, first_pair_box)
-        second_box_activation = pixel_delta(bracket_box_baseline, second_pair_image, second_pair_box)
-        stale_first_box_delta = pixel_delta(bracket_box_baseline, second_pair_image, first_pair_box)
-        if first_box_activation < 1000 or second_box_activation < 1000:
+        def black_frame_pixels(image, box):
+            return sum(
+                1 for red, green, blue in image.convert("RGB").crop(box).getdata()
+                if max(red, green, blue) < 40
+            )
+
+        baseline_first_black = black_frame_pixels(bracket_box_baseline, first_pair_box)
+        baseline_second_black = black_frame_pixels(bracket_box_baseline, second_pair_box)
+        first_box_activation = black_frame_pixels(first_pair_image, first_pair_box) - baseline_first_black
+        second_box_activation = black_frame_pixels(second_pair_image, second_pair_box) - baseline_second_black
+        stale_first_box_pixels = black_frame_pixels(second_pair_image, first_pair_box) - baseline_first_black
+        if first_box_activation < 8 or second_box_activation < 8:
             raise AssertionError(
                 "clicking each parenthesis did not visibly frame its matching half: "
-                f"first={first_box_activation}, second={second_box_activation}"
+                f"new black border pixels: first={first_box_activation}, second={second_box_activation}"
             )
-        if stale_first_box_delta >= first_box_activation * 0.5:
+        if stale_first_box_pixels >= first_box_activation * 0.5:
             raise AssertionError(
                 "the previous parenthesis frame remained after switching to another pair: "
-                f"old-frame delta={stale_first_box_delta}, active-frame delta={first_box_activation}"
+                f"old black border pixels={stale_first_box_pixels}, "
+                f"original active-frame pixels={first_box_activation}"
             )
         record("only_latest_rainbow_bracket_pair_is_framed",
                first_pair_frame_pixels=first_box_activation,
                second_pair_frame_pixels=second_box_activation,
-               stale_first_frame_pixels=stale_first_box_delta)
+               stale_first_frame_pixels=stale_first_box_pixels)
         window.close()
         app.wait_for_process_exit(timeout=20)
         record("close_bracket_box_test_application")
