@@ -216,8 +216,7 @@ void DrawCustomEnhancementButton(HWND toolbar, NMTBCUSTOMDRAW* customDraw)
 			if (font) ::SelectObject(customDraw->nmcd.hdc, font);
 			::SetBkMode(customDraw->nmcd.hdc, TRANSPARENT);
 			::SetTextColor(customDraw->nmcd.hdc,
-				command == RAINBOW_BRACKET_BUTTON ? RGB(255, 0, 255) :
-				(enabled ? GetSysColor(COLOR_BTNTEXT) : GetSysColor(COLOR_GRAYTEXT)));
+				enabled ? GetSysColor(COLOR_BTNTEXT) : GetSysColor(COLOR_GRAYTEXT));
 			if (centeredTextOnly) {
 				SIZE textSize{};
 				const int textLength = static_cast<int>(label.size());
