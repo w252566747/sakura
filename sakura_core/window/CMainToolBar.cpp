@@ -186,7 +186,17 @@ void DrawCustomEnhancementButton(HWND toolbar, NMTBCUSTOMDRAW* customDraw)
 		// off-center when it is used as the layout rectangle.
 		RECT itemRect{};
 		if (::SendMessage(toolbar, TB_GETITEMRECT, index, reinterpret_cast<LPARAM>(&itemRect))) {
-			buttonRect = itemRect;
+			POINT itemCorners[2]{{ itemRect.left, itemRect.top }, { itemRect.right, itemRect.bottom }};
+			::MapWindowPoints(toolbar, nullptr, itemCorners, 2);
+			POINT dcOrigin{};
+			if (::GetDCOrgEx(customDraw->nmcd.hdc, &dcOrigin)) {
+				buttonRect = RECT{
+					itemCorners[0].x - dcOrigin.x,
+					itemCorners[0].y - dcOrigin.y,
+					itemCorners[1].x - dcOrigin.x,
+					itemCorners[1].y - dcOrigin.y,
+				};
+			}
 		}
 	}
 	const HIMAGELIST imageList = reinterpret_cast<HIMAGELIST>(
