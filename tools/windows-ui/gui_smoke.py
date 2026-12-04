@@ -379,7 +379,12 @@ def main() -> int:
             raise AssertionError(f"rainbow-bracket button did not enter checked state: 0x{rainbow_state_after:02x}")
         item_rect = toolbar_item_rect(rainbow_toolbar.handle, rainbow_index)
         if item_rect is None:
-            raise AssertionError("TB_GETITEMRECT did not return the rainbow button rectangle")
+            state = toolbar_state(rainbow_toolbar, 0x7CFD)
+            raise AssertionError(
+                "TB_GETITEMRECT did not return the rainbow button rectangle: "
+                f"index={rainbow_index}, state=0x{state:02x}, hidden={bool(state & 0x08)}, "
+                f"button_count={rainbow_toolbar.send_message(0x418)}"
+            )
         toolbar_left, toolbar_top, toolbar_right, toolbar_bottom = win32gui.GetWindowRect(rainbow_toolbar.handle)
         item_left, item_top, item_right, item_bottom = item_rect
         if not (0 <= item_left < item_right <= toolbar_right - toolbar_left and
