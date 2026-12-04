@@ -559,14 +559,16 @@ def main() -> int:
         if not any("フルパスをコピー" in label for label in menu_labels):
             raise AssertionError(f"title-bar system menu is missing full-path copy: {menu_labels!r}")
         click_system_menu_command(hwnd, 0x1F00)
-        if clipboard_text() != sample.name:
-            raise AssertionError(f"filename copy returned {clipboard_text()!r}, expected {sample.name!r}")
+        copied_filename = wait_clipboard_text(sample.name)
+        if copied_filename != sample.name:
+            raise AssertionError(f"filename copy returned {copied_filename!r}, expected {sample.name!r}")
         mouse.click(button="right", coords=(titlebar_left + 120, titlebar_top + 12))
         time.sleep(0.2)
         click_system_menu_command(hwnd, 0x1F10)
-        if clipboard_text() != str(sample.resolve()):
+        copied_full_path = wait_clipboard_text(str(sample.resolve()))
+        if copied_full_path != str(sample.resolve()):
             raise AssertionError(
-                f"full-path copy returned {clipboard_text()!r}, expected {str(sample.resolve())!r}"
+                f"full-path copy returned {copied_full_path!r}, expected {str(sample.resolve())!r}"
             )
         record("titlebar_filename_and_full_path_copy", filename=sample.name, full_path=str(sample.resolve()))
 
