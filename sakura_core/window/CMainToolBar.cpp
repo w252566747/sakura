@@ -198,8 +198,9 @@ void DrawCustomEnhancementButton(HWND toolbar, NMTBCUSTOMDRAW* customDraw)
 		textRect.bottom += sunken ? DpiScaleY(1) : 0;
 	} else {
 		const int inset = DpiScaleX(centeredTextOnly ? 2 : 4);
-		textRect.left += inset;
-		textRect.right -= inset;
+		const int opticalCenterOffset = DpiScaleX(centeredTextOnly ? 4 : 0);
+		textRect.left += inset + opticalCenterOffset;
+		textRect.right += opticalCenterOffset - inset;
 	}
 
 	if (!label.empty()) {
