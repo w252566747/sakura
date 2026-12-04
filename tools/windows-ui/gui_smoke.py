@@ -408,6 +408,12 @@ def main() -> int:
                 )
             crop = screen_capture.crop(box)
             crop.save(output / image_name)
+            diagnostic_red_pixels = [
+                (x, y) for y in range(crop.height) for x in range(crop.width)
+                if crop.getpixel((x, y))[0] >= 180
+                and crop.getpixel((x, y))[1] <= 90
+                and crop.getpixel((x, y))[2] <= 90
+            ]
             dark = [
                 (x, y) for y in range(2, crop.height - 2) for x in range(3, crop.width - 3)
                 if max(crop.getpixel((x, y))) < 180
@@ -422,7 +428,8 @@ def main() -> int:
             if not centered:
                 raise AssertionError(
                     f"toolbar text is not centered for 0x{command_id:04X}: "
-                    f"text_center={text_center!r}, button_center={button_center!r}"
+                    f"text_center={text_center!r}, button_center={button_center!r}, "
+                    f"diagnostic_red_pixels={len(diagnostic_red_pixels)}"
                 )
             return {"text_center": text_center, "button_center": button_center}
 

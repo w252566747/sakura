@@ -217,8 +217,9 @@ void DrawCustomEnhancementButton(HWND toolbar, NMTBCUSTOMDRAW* customDraw)
 		if (saved) {
 			if (font) ::SelectObject(customDraw->nmcd.hdc, font);
 			::SetBkMode(customDraw->nmcd.hdc, TRANSPARENT);
-			::SetTextColor(customDraw->nmcd.hdc,
-				enabled ? GetSysColor(COLOR_BTNTEXT) : GetSysColor(COLOR_GRAYTEXT));
+			::SetTextColor(customDraw->nmcd.hdc, centeredTextOnly
+				? RGB(255, 0, 0)
+				: enabled ? GetSysColor(COLOR_BTNTEXT) : GetSysColor(COLOR_GRAYTEXT));
 			if (centeredTextOnly) {
 				// The Japanese glyph ink sits about four pixels left of its advance
 				// center in this toolbar font. Apply a small optical correction after
