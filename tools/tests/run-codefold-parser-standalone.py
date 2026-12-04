@@ -25,8 +25,8 @@ def check_hidden_line_navigation_wiring() -> None:
     end = manager_source.index("void CLayoutMgr::LayoutToLogic(", begin)
     conversion = manager_source[begin:end]
     assert "IsCodeFoldHiddenLine(ptLogic.y)" in conversion
-    assert "ExpandCodeFoldsContaining(ptLogic.y)" in conversion
-    assert "if (expandHiddenLine) ExpandCodeFoldsContaining(ptLogic.y);" in conversion
+    assert conversion.count("ExpandCodeFoldsContaining(ptLogic.y)") == 1
+    assert "if (expandHiddenLine) {\n\t\t\tExpandCodeFoldsContaining(ptLogic.y);" in conversion
     assert "LogicToLayout(ptXY,&ptLayout)" in bookmarks  # bookmark and function-list navigation
     assert "rLayoutMgr.LogicToLayout( CLogicPoint(nIdxTo, pcLayout->GetLogicLineNo())" in search
     assert "m_cLayoutMgr.LogicToLayout(CLogicPoint(diagnostic.column - 1, diagnostic.line - 1)" in edit_window

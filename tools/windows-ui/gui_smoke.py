@@ -1608,21 +1608,35 @@ def main() -> int:
             raise AssertionError(f"code-fold toolbar action did not visibly change the editor: {fold_change}")
         if fold_sample.read_bytes() != fold_original:
             raise AssertionError("collapsing a block changed the saved source text")
+        # Only compare the area where the hidden body lines would be drawn.
+        # Selection highlighting/caret changes on the visible header or closing
+        # line must not be mistaken for the fold opening.
+        hidden_content_box = (25, 124, 700, 300)
+        fold_hidden_expand_delta = sum(ImageStat.Stat(ImageChops.difference(
+            fold_collapsed.convert("RGB").crop(hidden_content_box),
+            gutter_expanded.convert("RGB").crop(hidden_content_box),
+        )).sum)
+        if fold_hidden_expand_delta < 1000:
+            raise AssertionError("GUI fixture does not expose a measurable hidden fold body")
+
+        def assert_hidden_body_stays_collapsed(image, action):
+            delta = sum(ImageStat.Stat(ImageChops.difference(
+                fold_collapsed.convert("RGB").crop(hidden_content_box),
+                image.convert("RGB").crop(hidden_content_box),
+            )).sum)
+            if delta >= fold_hidden_expand_delta * 0.5:
+                raise AssertionError(
+                    f"{action} expanded the collapsed block's hidden body: "
+                    f"hidden-content delta={delta}, expand delta={fold_hidden_expand_delta}"
+                )
+            return delta
+
         # A partial drag selection must leave the hidden block collapsed too.
         window.drag_mouse_input(src=(60, 92), dst=(160, 92))
-        time.sleep(0.2)
-        window.type_keys("{RIGHT}")
         time.sleep(0.3)
         fold_after_mouse_selection = window.capture_as_image()
-        mouse_selection_fold_delta = sum(ImageStat.Stat(ImageChops.difference(
-            fold_collapsed.convert("RGB").crop((25, 80, 700, 300)),
-            fold_after_mouse_selection.convert("RGB").crop((25, 80, 700, 300)),
-        )).sum)
-        if mouse_selection_fold_delta >= fold_change:
-            raise AssertionError(
-                "a partial mouse selection expanded a collapsed block: "
-                f"selection delta={mouse_selection_fold_delta}, expand delta={fold_change}"
-            )
+        mouse_selection_fold_delta = assert_hidden_body_stays_collapsed(
+            fold_after_mouse_selection, "partial mouse selection on the header line")
         # Also select the visible closing delimiter. It belongs to the parser's
         # inclusive logical fold range, so passive coordinate conversion must
         # not expand the block just because the selection ends on this row.
@@ -1631,19 +1645,10 @@ def main() -> int:
         time.sleep(0.3)
         fold_collapsed_closing_line = window.capture_as_image()
         window.drag_mouse_input(src=(46, 108), dst=(90, 108))
-        time.sleep(0.2)
-        window.type_keys("{RIGHT}")
         time.sleep(0.3)
         fold_after_closing_line_selection = window.capture_as_image()
-        closing_line_selection_delta = sum(ImageStat.Stat(ImageChops.difference(
-            fold_collapsed_closing_line.convert("RGB").crop((25, 80, 700, 300)),
-            fold_after_closing_line_selection.convert("RGB").crop((25, 80, 700, 300)),
-        )).sum)
-        if closing_line_selection_delta >= fold_change:
-            raise AssertionError(
-                "a partial mouse selection on the visible closing line expanded a collapsed block: "
-                f"selection delta={closing_line_selection_delta}, expand delta={fold_change}"
-            )
+        closing_line_selection_delta = assert_hidden_body_stays_collapsed(
+            fold_after_closing_line_selection, "partial mouse selection on the visible closing line")
         record("mouse_selection_preserves_code_folds", header_pixel_delta=mouse_selection_fold_delta,
                closing_line_pixel_delta=closing_line_selection_delta)
         # Selecting the complete logical document must preserve collapsed
@@ -1651,18 +1656,9 @@ def main() -> int:
         window.set_focus()
         win32gui.SendMessage(window.handle, win32con.WM_COMMAND, 30401, 0)  # F_SELECTALL
         time.sleep(0.2)
-        window.type_keys("{RIGHT}")
-        time.sleep(0.3)
         fold_after_select_all = window.capture_as_image()
-        select_all_fold_delta = sum(ImageStat.Stat(ImageChops.difference(
-            fold_collapsed.convert("RGB").crop((25, 80, 700, 300)),
-            fold_after_select_all.convert("RGB").crop((25, 80, 700, 300)),
-        )).sum)
-        if select_all_fold_delta >= fold_change:
-            raise AssertionError(
-                "selecting the whole document expanded a collapsed block: "
-                f"selection delta={select_all_fold_delta}, expand delta={fold_change}"
-            )
+        select_all_fold_delta = assert_hidden_body_stays_collapsed(
+            fold_after_select_all, "selecting the whole document")
         record("select_all_preserves_code_folds", pixel_delta=select_all_fold_delta)
         rainbow_control = toolbar_button(window, 0x7CFD)
         if rainbow_control is None:
