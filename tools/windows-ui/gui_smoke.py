@@ -1414,7 +1414,7 @@ def main() -> int:
                 "adding a selected word from the right-click menu did not show its fixed Marker button"
             )
         marker_rect = marker_control[0].button(marker_control[1]).rectangle()
-        if marker_rect[2] <= marker_rect[0] or marker_rect[3] <= marker_rect[1]:
+        if marker_rect.right <= marker_rect.left or marker_rect.bottom <= marker_rect.top:
             raise AssertionError("fixed Marker toolbar control has no visible rectangle after adding a word")
         marker_toolbar_image = ImageGrab.grab().convert("RGB")
         marker_toolbar_rect = marker_control[0].button(marker_control[1]).rectangle()
