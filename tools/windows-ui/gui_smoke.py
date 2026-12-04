@@ -438,7 +438,7 @@ def main() -> int:
                label_center=text_center, button_width=item_capture.width)
 
         visibility_commands = [0x7CFF, 0x7CFD, 0x7CF5, 0x7CF6, 0x7D21]  # WORDMARKER_CLEAR_BUTTON
-        visibility_menu_indices = [0, 1, 2, 3, 5]  # Menu item 4 is the separator.
+        visibility_menu_indices = [0, 1, 2, 3, 7]  # Menu items 4 and 6 are separators.
         visibility_before = {command: toolbar_state(rainbow_toolbar, command) & 0x08
                              for command in visibility_commands}
         toolbar_rectangles_before = toolbar_button_rectangles(rainbow_toolbar, visibility_commands)
