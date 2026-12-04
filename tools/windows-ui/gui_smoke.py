@@ -1590,6 +1590,22 @@ def main() -> int:
             raise AssertionError(f"code-fold toolbar action did not visibly change the editor: {fold_change}")
         if fold_sample.read_bytes() != fold_original:
             raise AssertionError("collapsing a block changed the saved source text")
+        # A partial drag selection must leave the hidden block collapsed too.
+        window.drag_mouse_input(src=(60, 92), dst=(160, 92))
+        time.sleep(0.2)
+        window.type_keys("{RIGHT}")
+        time.sleep(0.3)
+        fold_after_mouse_selection = window.capture_as_image()
+        mouse_selection_fold_delta = sum(ImageStat.Stat(ImageChops.difference(
+            fold_collapsed.convert("RGB").crop((25, 80, 700, 300)),
+            fold_after_mouse_selection.convert("RGB").crop((25, 80, 700, 300)),
+        )).sum)
+        if mouse_selection_fold_delta >= fold_change:
+            raise AssertionError(
+                "a partial mouse selection expanded a collapsed block: "
+                f"selection delta={mouse_selection_fold_delta}, expand delta={fold_change}"
+            )
+        record("mouse_selection_preserves_code_folds", pixel_delta=mouse_selection_fold_delta)
         # Selecting the complete logical document must preserve collapsed
         # regions. Deselect at the EOF, then compare against the collapsed view.
         window.set_focus()
