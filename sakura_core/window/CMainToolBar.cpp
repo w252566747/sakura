@@ -243,10 +243,14 @@ bool CMainToolBar::HandleEnhancementToolbarNotify(NMHDR* header, LRESULT* result
 
 	auto* customDraw = reinterpret_cast<NMTBCUSTOMDRAW*>(header);
 	if (customDraw->nmcd.dwDrawStage == CDDS_PREPAINT) {
+		::SetPropW(m_hwndEnhancementToolBar, L"SakuraEnhancementCDStage", reinterpret_cast<HANDLE>(1));
 		*result = CDRF_NOTIFYITEMDRAW;
 		return true;
 	}
 	if (customDraw->nmcd.dwDrawStage != CDDS_ITEMPREPAINT) return false;
+	::SetPropW(m_hwndEnhancementToolBar, L"SakuraEnhancementCDStage", reinterpret_cast<HANDLE>(2));
+	::SetPropW(m_hwndEnhancementToolBar, L"SakuraEnhancementCDItem",
+		reinterpret_cast<HANDLE>(static_cast<ULONG_PTR>(customDraw->nmcd.dwItemSpec + 1)));
 
 	UINT command = static_cast<UINT>(customDraw->nmcd.dwItemSpec);
 	if (!IsCustomDrawEnhancementButton(command)) {
@@ -260,6 +264,9 @@ bool CMainToolBar::HandleEnhancementToolbarNotify(NMHDR* header, LRESULT* result
 		}
 	}
 	if (!IsCustomDrawEnhancementButton(command)) return false;
+	if (command == RAINBOW_BRACKET_BUTTON) {
+		::SetPropW(m_hwndEnhancementToolBar, L"SakuraEnhancementCDRainbow", reinterpret_cast<HANDLE>(1));
+	}
 
 	NMTBCUSTOMDRAW buttonDraw = *customDraw;
 	buttonDraw.nmcd.dwItemSpec = command;

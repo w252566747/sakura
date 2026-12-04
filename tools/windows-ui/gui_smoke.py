@@ -50,6 +50,9 @@ _GET_EXIT_CODE_PROCESS.restype = wintypes.BOOL
 _CLOSE_HANDLE = KERNEL32.CloseHandle
 _CLOSE_HANDLE.argtypes = [wintypes.HANDLE]
 _CLOSE_HANDLE.restype = wintypes.BOOL
+_GET_PROP = USER32.GetPropW
+_GET_PROP.argtypes = [wintypes.HWND, wintypes.LPCWSTR]
+_GET_PROP.restype = wintypes.HANDLE
 
 
 def menu_item_rect(hwnd: int, menu: int, index: int) -> tuple[int, int, int, int]:
@@ -365,6 +368,11 @@ def main() -> int:
         rainbow_state_after = toolbar_state(rainbow_toolbar, 0x7CFD)
         if not (rainbow_state_after & 0x01):
             raise AssertionError(f"rainbow-bracket button did not enter checked state: 0x{rainbow_state_after:02x}")
+        custom_draw_stage = int(_GET_PROP(rainbow_toolbar.handle, "SakuraEnhancementCDStage") or 0)
+        custom_draw_item = int(_GET_PROP(rainbow_toolbar.handle, "SakuraEnhancementCDItem") or 0)
+        custom_draw_rainbow = bool(_GET_PROP(rainbow_toolbar.handle, "SakuraEnhancementCDRainbow"))
+        if not custom_draw_stage:
+            raise AssertionError("enhancement toolbar NM_CUSTOMDRAW did not reach its handler")
         item = rainbow_toolbar.button(rainbow_index).rectangle()
         toolbar_left, toolbar_top, toolbar_right, toolbar_bottom = win32gui.GetWindowRect(rainbow_toolbar.handle)
         if (0 <= item.left < item.right <= toolbar_right - toolbar_left and
@@ -433,12 +441,17 @@ def main() -> int:
             raise AssertionError(
                 "rainbow button label is not centered: "
                 f"text center=({text_center:.1f}, {text_center_y:.1f}), "
-                f"button center=({button_center_x:.1f}, {button_center_y:.1f})"
+                f"button center=({button_center_x:.1f}, {button_center_y:.1f}), "
+                f"custom_draw_stage={custom_draw_stage}, item_spec={custom_draw_item}, "
+                f"rainbow_resolved={custom_draw_rainbow}"
             )
         if not rainbow_was_checked:
             click_toolbar_button(rainbow_toolbar, rainbow_index)
         record("rainbow_button_selected_custom_draw", image="01-rainbow-selected-button.png",
                interior_rgb=list(center_pixel), bevel_samples=len(perimeter_pixels),
+               custom_draw_stage=custom_draw_stage - 1,
+               custom_draw_item=custom_draw_item - 1 if custom_draw_item else None,
+               rainbow_resolved=custom_draw_rainbow,
                label_center=text_center, button_width=item_capture.width)
 
         visibility_commands = [0x7CFF, 0x7CFD, 0x7CF5, 0x7CF6, 0x7D21]  # WORDMARKER_CLEAR_BUTTON
