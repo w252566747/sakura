@@ -110,10 +110,7 @@ def check_toolbar_wiring() -> None:
         "void CMainToolBar::HandleMarkerColorChange", 1)[0]
     assert "TB_AUTOSIZE" not in visibility_layout
     assert "TB_AUTOSIZE" not in marker_layout
-    assert "minimumVisibleMarkerCount = markerCount > 0 ? 1 : 0" in visibility_layout
-    assert visibility_layout.index("showAutomaticButton = false") < visibility_layout.index("showClearButton = false") < visibility_layout.index("visibleCount > 0")
-    assert "TB_HIDEBUTTON, WORDMARKER_AUTO_BUTTON" in visibility_layout
-    assert "TB_HIDEBUTTON, WORDMARKER_CLEAR_BUTTON" in visibility_layout
+    assert "button.idCommand != WORDMARKER_SPACER_BUTTON" in visibility_layout
     assert "currentToolbar.left != leftLimit || currentToolbar.top != y" in marker_layout
     assert "TOOLBAR_MENU_CURL_SYNTAX = 0xE601" in toolbar
     assert "TOOLBAR_MENU_CODEFOLD = 0xE605" in toolbar
