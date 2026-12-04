@@ -39,15 +39,17 @@ def check_toolbar_wiring() -> None:
     for command in ("CURL_SYNTAX_BUTTON", "RAINBOW_BRACKET_BUTTON",
                     "CODEFOLD_BUTTON", "REALTIME_FILTER_BUTTON"):
         assert command in centered_labels
-    centered_draw = toolbar.split("if (centeredTextOnly) {", 1)[1].split("\n\t\t\t} else {", 1)[0]
-    item_rect_draw = toolbar.split("RECT buttonRect = rect;", 1)[1].split(
-        "const HIMAGELIST imageList", 1)[0]
-    assert "TB_GETITEMRECT" in item_rect_draw and "buttonRect = itemRect" in item_rect_draw
+    centered_draw = toolbar.split("void DrawCenteredTextEnhancementButtons(HWND toolbar)", 1)[1].split(
+        "void DrawCustomEnhancementButton", 1)[0]
+    assert "TB_GETITEMRECT" in centered_draw
     assert "DT_CENTER | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX" in centered_draw
-    assert "OffsetRect(&buttonRect, DpiScaleX(4), 0)" in centered_draw
+    assert "OffsetRect(&textRect, DpiScaleX(4), 0)" in centered_draw
+    assert "WM_PAINT" in toolbar and "DrawCenteredTextEnhancementButtons(hWnd)" in toolbar
+    assert "*result = CDRF_DODEFAULT;" in toolbar
     assert "GetTextExtentPoint32W" not in centered_draw
     assert "TextOutW(customDraw->nmcd.hdc" not in centered_draw
     assert "opticalCenterOffset" not in toolbar
+
     edit_view = (ROOT / "sakura_core/view/CEditView.cpp").read_text(encoding="utf-8-sig")
     marker_menu_validation = edit_view.split("int cMenuItems = ::GetMenuItemCount( hMenu );", 1)[1].split(
         "POINT\t\tpo;", 1

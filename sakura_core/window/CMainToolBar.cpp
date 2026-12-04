@@ -135,6 +135,58 @@ bool IsCustomDrawEnhancementButton(UINT command)
 		(command >= WORDMARKER_BUTTON_BASE && command <= WORDMARKER_OVERFLOW_BUTTON);
 }
 
+bool IsCenteredTextEnhancementButton(UINT command)
+{
+	return command == CURL_SYNTAX_BUTTON || command == RAINBOW_BRACKET_BUTTON ||
+		command == CODEFOLD_BUTTON || command == REALTIME_FILTER_BUTTON;
+}
+
+void DrawCenteredTextEnhancementButtons(HWND toolbar)
+{
+	if (!::IsWindow(toolbar)) return;
+	HDC dc = ::GetDC(toolbar);
+	if (!dc) return;
+	const HFONT font = reinterpret_cast<HFONT>(::SendMessage(toolbar, WM_GETFONT, 0, 0));
+	const int saved = ::SaveDC(dc);
+	if (saved) {
+		if (font) ::SelectObject(dc, font);
+		::SetBkMode(dc, TRANSPARENT);
+		for (const UINT command : { CURL_SYNTAX_BUTTON, RAINBOW_BRACKET_BUTTON,
+			CODEFOLD_BUTTON, REALTIME_FILTER_BUTTON }) {
+			const int index = static_cast<int>(::SendMessage(toolbar, TB_COMMANDTOINDEX, command, 0));
+			if (index < 0) continue;
+			RECT rect{};
+			if (!::SendMessage(toolbar, TB_GETITEMRECT, index, reinterpret_cast<LPARAM>(&rect))) continue;
+			const bool enabled = (::SendMessage(toolbar, TB_ISBUTTONENABLED, command, 0) & 0x01) != 0;
+			const bool checked = (::SendMessage(toolbar, TB_ISBUTTONCHECKED, command, 0) & 0x01) != 0;
+			const bool pressed = (::SendMessage(toolbar, TB_ISBUTTONPRESSED, command, 0) & 0x01) != 0;
+			const bool latched = checked && command != REALTIME_FILTER_BUTTON;
+			RECT interior = rect;
+			::InflateRect(&interior, -1, -1);
+			::FillRect(dc, &interior, ::GetSysColorBrush(COLOR_BTNFACE));
+			if (latched || pressed) {
+				RECT edge = rect;
+				::DrawEdge(dc, &edge, EDGE_SUNKEN, BF_RECT);
+			}
+
+			wchar_t label[256]{};
+			const LRESULT length = ::SendMessageW(toolbar, TB_GETBUTTONTEXTW, command,
+				reinterpret_cast<LPARAM>(label));
+			if (length <= 0) continue;
+			::SetTextColor(dc, enabled ? GetSysColor(COLOR_BTNTEXT) : GetSysColor(COLOR_GRAYTEXT));
+			RECT textRect = rect;
+			// Center the visible Japanese glyphs optically; their ink bounds sit
+			// slightly left of the font's advance-width center.
+			::OffsetRect(&textRect, DpiScaleX(4), 0);
+			if (latched || pressed) ::OffsetRect(&textRect, DpiScaleX(1), DpiScaleY(1));
+			::DrawTextW(dc, label, static_cast<int>(length), &textRect,
+				DT_CENTER | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX);
+		}
+		::RestoreDC(dc, saved);
+	}
+	::ReleaseDC(toolbar, dc);
+}
+
 void DrawCustomEnhancementButton(HWND toolbar, NMTBCUSTOMDRAW* customDraw)
 {
 	const UINT command = static_cast<UINT>(customDraw->nmcd.dwItemSpec);
@@ -145,12 +197,6 @@ void DrawCustomEnhancementButton(HWND toolbar, NMTBCUSTOMDRAW* customDraw)
 	if (!::SendMessage(toolbar, TB_GETBUTTON, index, reinterpret_cast<LPARAM>(&button))) return;
 
 	const RECT rect = customDraw->nmcd.rc;
-	HBRUSH debugBrush = ::CreateSolidBrush(RGB(255, 0, 0));
-	if (debugBrush) {
-		RECT debugRect = rect;
-		::FillRect(customDraw->nmcd.hdc, &debugRect, debugBrush);
-		::DeleteObject(debugBrush);
-	}
 	const bool enabled = (::SendMessage(toolbar, TB_ISBUTTONENABLED, command, 0) & 0x01) != 0;
 	const bool checked = (::SendMessage(toolbar, TB_ISBUTTONCHECKED, command, 0) & 0x01) != 0;
 	const bool pressed = (customDraw->nmcd.uItemState & CDIS_SELECTED) != 0;
@@ -223,9 +269,8 @@ void DrawCustomEnhancementButton(HWND toolbar, NMTBCUSTOMDRAW* customDraw)
 		if (saved) {
 			if (font) ::SelectObject(customDraw->nmcd.hdc, font);
 			::SetBkMode(customDraw->nmcd.hdc, TRANSPARENT);
-			::SetTextColor(customDraw->nmcd.hdc, centeredTextOnly
-				? RGB(255, 0, 0)
-				: enabled ? GetSysColor(COLOR_BTNTEXT) : GetSysColor(COLOR_GRAYTEXT));
+			::SetTextColor(customDraw->nmcd.hdc,
+				enabled ? GetSysColor(COLOR_BTNTEXT) : GetSysColor(COLOR_GRAYTEXT));
 			if (centeredTextOnly) {
 				// The Japanese glyph ink sits about four pixels left of its advance
 				// center in this toolbar font. Apply a small optical correction after
@@ -271,6 +316,12 @@ bool CMainToolBar::HandleEnhancementToolbarNotify(NMHDR* header, LRESULT* result
 
 	NMTBCUSTOMDRAW buttonDraw = *customDraw;
 	buttonDraw.nmcd.dwItemSpec = command;
+	if (IsCenteredTextEnhancementButton(command)) {
+		// Keep native toolbar painting intact; the child WM_PAINT subclass draws
+		// the labels after the common control has finished painting.
+		*result = CDRF_DODEFAULT;
+		return true;
+	}
 	DrawCustomEnhancementButton(m_hwndEnhancementToolBar, &buttonDraw);
 	*result = CDRF_SKIPDEFAULT;
 	return true;
@@ -337,6 +388,13 @@ LRESULT CALLBACK CMainToolBar::ToolBarWndProc(HWND hWnd, UINT msg, WPARAM wParam
 {
 	auto* self = reinterpret_cast<CMainToolBar*>(dwRefData);
 	switch (msg) {
+	case WM_PAINT:
+		if (self && hWnd == self->m_hwndEnhancementToolBar) {
+			const LRESULT result = ::DefSubclassProc(hWnd, msg, wParam, lParam);
+			DrawCenteredTextEnhancementButtons(hWnd);
+			return result;
+		}
+		break;
 	case WM_NOTIFY:
 		if (self && hWnd == self->m_pOwner->GetHwnd() && lParam != 0) {
 			auto* header = reinterpret_cast<NMHDR*>(lParam);
