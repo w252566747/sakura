@@ -13,14 +13,21 @@ namespace enhancementtoolbar {
 		CSVTable = 1u << 4,
 		CodeFolding = 1u << 5,
 		MultiCursor = 1u << 6,
+		MarkerNavigationButtons = 1u << 7,
 	};
 
-	inline constexpr std::uint32_t DEFAULT_VISIBILITY_MASK = (1u << 7) - 1u;
+	inline constexpr std::uint32_t DEFAULT_VISIBILITY_MASK = (1u << 8) - 1u;
 	inline constexpr std::uint32_t KNOWN_VISIBILITY_MASK = DEFAULT_VISIBILITY_MASK;
-	inline constexpr std::uint32_t KNOWN_ENABLED_MASK = KNOWN_VISIBILITY_MASK;
-	inline constexpr unsigned CODE_FOLDING_DEFAULTS_VERSION = 2;
+	inline constexpr std::uint32_t KNOWN_ENABLED_MASK = (1u << 7) - 1u;
+	inline constexpr unsigned CODE_FOLDING_DEFAULTS_VERSION = 4;
 	inline constexpr unsigned RAINBOW_BRACKET_DEFAULTS_VERSION = 3;
-	inline constexpr unsigned DEFAULTS_VERSION = RAINBOW_BRACKET_DEFAULTS_VERSION;
+	inline constexpr unsigned DEFAULTS_VERSION = CODE_FOLDING_DEFAULTS_VERSION;
+	inline constexpr unsigned MARKER_NAVIGATION_VISIBILITY_VERSION = 1;
+
+	inline constexpr bool NeedsMarkerNavigationVisibilityMigration(unsigned version) noexcept
+	{
+		return version < MARKER_NAVIGATION_VISIBILITY_VERSION;
+	}
 
 	inline constexpr bool NeedsCodeFoldingDefaultMigration(unsigned version) noexcept
 	{

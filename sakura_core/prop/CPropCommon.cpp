@@ -566,7 +566,10 @@ void CPropEnhancement::SetData(HWND hwndDlg)
 
 int CPropEnhancement::GetData(HWND hwndDlg)
 {
-	std::uint32_t mask = 0;
+	// The settings page has one Marker checkbox for the Marker controls. Keep
+	// the independently configured previous/next visibility from the toolbar menu.
+	std::uint32_t mask = m_uEnhancementToolbarVisibilityMask &
+		static_cast<std::uint32_t>(enhancementtoolbar::Group::MarkerNavigationButtons);
 	for (const auto& control : g_enhancementToolbarControls) {
 		if (::IsDlgButtonChecked(hwndDlg, control.controlId) == BST_CHECKED)
 			mask |= static_cast<std::uint32_t>(control.group);
