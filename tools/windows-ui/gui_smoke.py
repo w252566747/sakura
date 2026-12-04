@@ -120,6 +120,28 @@ def main() -> int:
     def record(name: str, **values: object) -> None:
         steps.append({"step": name, "result": "passed", **values})
 
+    def visible_code_row_bands(image) -> int:
+        # Count dark text bands in the document body, excluding the gutter.
+        # Focus/caret repaint can change many pixels without changing folds,
+        # while an actual collapse removes several full text rows.
+        left = min(100, image.width)
+        right = min(700, image.width)
+        active_rows = []
+        for y in range(min(80, image.height), min(300, image.height)):
+            dark_pixels = sum(
+                1 for x in range(left, right)
+                if max(image.getpixel((x, y))[:3]) < 128
+            )
+            if dark_pixels >= 2:
+                active_rows.append(y)
+        bands = 0
+        previous = -10
+        for y in active_rows:
+            if y - previous > 4:
+                bands += 1
+            previous = y
+        return bands
+
     def select_settings_control(settings, control_id: int, class_name: str):
         # Common Settings has 19 pages. Select each page through the native
         # PropertySheet API so this works for both General and Enhancement
@@ -1538,18 +1560,26 @@ def main() -> int:
         if not (toolbar_state(fold_toolbar, 0x7CF5) & 0x04):
             raise AssertionError("折りたたみ toolbar action is disabled while folding is at its default-off state")
         fold_initial = window.capture_as_image()
+        fold_initial.save(output / "15-fold-feature-before-toggle.png")
+        initial_code_row_bands = visible_code_row_bands(fold_initial.convert("RGB"))
         click_toolbar_button(fold_toolbar, fold_index)
         time.sleep(0.3)
         fold_first_click = window.capture_as_image()
+        fold_first_click.save(output / "15-fold-feature-after-toggle.png")
+        toggled_code_row_bands = visible_code_row_bands(fold_first_click.convert("RGB"))
         if not (toolbar_state(fold_toolbar, 0x7CF5) & 0x01):
             raise AssertionError("折りたたみ toolbar button did not stay sunken after enabling folding")
         first_click_change = sum(ImageStat.Stat(ImageChops.difference(
             fold_initial.convert("RGB").crop((100, 80, 700, 300)),
             fold_first_click.convert("RGB").crop((100, 80, 700, 300)),
         )).sum)
-        if first_click_change >= 1000:
-            raise AssertionError("the 折りたたみ toolbar toggle changed the document's collapsed data")
-        record("code_fold_toolbar_only_enables_feature", document_pixel_delta=first_click_change)
+        if initial_code_row_bands != 7 or toggled_code_row_bands != initial_code_row_bands:
+            raise AssertionError(
+                "the 折りたたみ toolbar toggle changed the number of visible source rows: "
+                f"before={initial_code_row_bands}, after={toggled_code_row_bands}"
+            )
+        record("code_fold_toolbar_only_enables_feature", document_pixel_delta=first_click_change,
+               visible_rows_before=initial_code_row_bands, visible_rows_after=toggled_code_row_bands)
         window.menu_select("Option->Common Settings")
         settings = app.window(title="Common Setting")
         settings.wait("visible enabled", timeout=15)
