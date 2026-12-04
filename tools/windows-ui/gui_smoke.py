@@ -1416,7 +1416,6 @@ def main() -> int:
         marker_rect = marker_control[0].button(marker_control[1]).rectangle()
         if marker_rect.right <= marker_rect.left or marker_rect.bottom <= marker_rect.top:
             raise AssertionError("fixed Marker toolbar control has no visible rectangle after adding a word")
-        marker_toolbar_image = ImageGrab.grab().convert("RGB")
         marker_toolbar_rect = marker_control[0].button(marker_control[1]).rectangle()
         toolbar_left, toolbar_top, toolbar_right, toolbar_bottom = win32gui.GetWindowRect(marker_control[0].handle)
         if (0 <= marker_toolbar_rect.left < marker_toolbar_rect.right <= toolbar_right - toolbar_left and
@@ -1426,12 +1425,20 @@ def main() -> int:
         else:
             marker_box = (marker_toolbar_rect.left, marker_toolbar_rect.top,
                           marker_toolbar_rect.right, marker_toolbar_rect.bottom)
+        marker_label_pixels = 0
+        marker_toolbar_image = ImageGrab.grab().convert("RGB")
+        marker_deadline = time.time() + 3
+        while time.time() < marker_deadline:
+            marker_toolbar_image = ImageGrab.grab().convert("RGB")
+            marker_crop = marker_toolbar_image.crop(marker_box)
+            marker_label_pixels = sum(
+                1 for red, green, blue in marker_crop.getdata()
+                if max(red, green, blue) < 100
+            )
+            if marker_label_pixels >= 8:
+                break
+            time.sleep(0.05)
         marker_toolbar_image.crop(marker_box).save(output / "07-fixed-marker-toolbar-button.png")
-        marker_crop = marker_toolbar_image.crop(marker_box)
-        marker_label_pixels = sum(
-            1 for red, green, blue in marker_crop.getdata()
-            if max(red, green, blue) < 100
-        )
         if marker_label_pixels < 8:
             raise AssertionError(
                 "the added fixed Marker toolbar button has no visible text or image: "
