@@ -220,6 +220,10 @@ void DrawCustomEnhancementButton(HWND toolbar, NMTBCUSTOMDRAW* customDraw)
 			::SetTextColor(customDraw->nmcd.hdc,
 				enabled ? GetSysColor(COLOR_BTNTEXT) : GetSysColor(COLOR_GRAYTEXT));
 			if (centeredTextOnly) {
+				// The Japanese glyph ink sits about four pixels left of its advance
+				// center in this toolbar font. Apply a small optical correction after
+				// centering in the full button rectangle.
+				::OffsetRect(&buttonRect, DpiScaleX(4), 0);
 				if (sunken) ::OffsetRect(&buttonRect, DpiScaleX(1), DpiScaleY(1));
 				::DrawTextW(customDraw->nmcd.hdc, label.c_str(), static_cast<int>(label.size()), &buttonRect,
 					DT_CENTER | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX);

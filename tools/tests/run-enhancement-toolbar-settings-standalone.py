@@ -44,6 +44,7 @@ def check_toolbar_wiring() -> None:
         "const HIMAGELIST imageList", 1)[0]
     assert "TB_GETITEMRECT" in item_rect_draw and "buttonRect = itemRect" in item_rect_draw
     assert "DT_CENTER | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX" in centered_draw
+    assert "OffsetRect(&buttonRect, DpiScaleX(4), 0)" in centered_draw
     assert "GetTextExtentPoint32W" not in centered_draw
     assert "TextOutW(customDraw->nmcd.hdc" not in centered_draw
     assert "opticalCenterOffset" not in toolbar
