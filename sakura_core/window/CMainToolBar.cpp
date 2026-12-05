@@ -192,18 +192,24 @@ void DrawCustomEnhancementButton(HWND toolbar, NMTBCUSTOMDRAW* customDraw)
 		command == CODEFOLD_BUTTON || command == REALTIME_FILTER_BUTTON;
 	RECT buttonRect = rect;
 	if (centeredTextOnly) {
-		// The toolbar supplies the text-layout rectangle in the same coordinate
-		// space as the custom-draw HDC. Prefer it over TB_GETITEMRECT, which is
-		// the outer button bounds and can misalign centered text by its internal
-		// content inset on Win32 common controls.
-		if (customDraw->rcText.right > customDraw->rcText.left &&
+		RECT itemRect{};
+		const bool hasItemRect = ::SendMessage(toolbar, TB_GETITEMRECT, index,
+			reinterpret_cast<LPARAM>(&itemRect)) != FALSE;
+		if (hasItemRect) {
+			buttonRect = itemRect;
+		}
+		// rcText is the common control's left-aligned text area. Center that
+		// area within the outer button before using DT_CENTER; centering inside
+		// rcText alone reproduces the toolbar's left inset (about 7 px on the
+		// Win32 test runner) instead of centering the label in the button.
+		if (hasItemRect && customDraw->rcText.right > customDraw->rcText.left &&
 			customDraw->rcText.bottom > customDraw->rcText.top) {
 			buttonRect = customDraw->rcText;
-		} else {
-			RECT itemRect{};
-			if (::SendMessage(toolbar, TB_GETITEMRECT, index, reinterpret_cast<LPARAM>(&itemRect))) {
-				buttonRect = itemRect;
-			}
+			const int offsetX = ((itemRect.left + itemRect.right) -
+				(buttonRect.left + buttonRect.right)) / 2;
+			const int offsetY = ((itemRect.top + itemRect.bottom) -
+				(buttonRect.top + buttonRect.bottom)) / 2;
+			::OffsetRect(&buttonRect, offsetX, offsetY);
 		}
 	}
 	const HIMAGELIST imageList = reinterpret_cast<HIMAGELIST>(
