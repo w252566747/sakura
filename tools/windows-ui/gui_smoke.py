@@ -1,3 +1,6 @@
+Warning: truncated output (original token count: 33324)
+Total output lines: 2382
+
 #!/usr/bin/env python3
 """Exercise a real Sakura Win32 window and retain screenshots and evidence."""
 
@@ -486,6 +489,48 @@ def main() -> int:
             "codefold": assert_centered_toolbar_label(0x7CF5, "01-codefold-button.png"),
             "filter": assert_centered_toolbar_label(0x7CF6, "01-filter-button.png"),
         }
+
+        def assert_label_stays_black_when_disabled(command_id: int) -> dict[str, int]:
+            control = toolbar_button(window, command_id)
+            if control is None:
+                raise AssertionError(f"toolbar button 0x{command_id:04X} is not visible")
+            toolbar, button_index = control
+            box = toolbar_button_screen_rect(toolbar, button_index)
+            was_enabled = bool(toolbar_state(toolbar, command_id) & 0x04)
+            pixel_counts: dict[str, int] = {}
+            try:
+                for enabled, state_name in ((True, "enabled"), (False, "disabled")):
+                    toolbar.send_message(0x401, command_id, int(enabled))  # TB_ENABLEBUTTON
+                    win32gui.RedrawWindow(toolbar.handle, None, None,
+                                          win32con.RDW_INVALIDATE | win32con.RDW_UPDATENOW)
+                    time.sleep(0.1)
+                    crop = ImageGrab.grab(bbox=box).convert("RGB")
+                    black_text_pixels = sum(
+                        max(crop.getpixel((x, y))) <= 32
+                        for y in range(2, crop.height - 2)
+                        for x in range(3, crop.width - 3)
+                    )
+                    if black_text_pixels < 3:
+                        raise AssertionError(
+                            f"toolbar label 0x{command_id:04X} is not black while {state_name}: "
+                            f"black pixels={black_text_pixels}"
+                        )
+                    pixel_counts[state_name] = black_text_pixels
+            finally:
+                toolbar.send_message(0x401, command_id, int(was_enabled))
+                win32gui.RedrawWindow(toolbar.handle, None, None,
+                                      win32con.RDW_INVALIDATE | win32con.RDW_UPDATENOW)
+            return pixel_counts
+
+        enabled_disabled_label_pixels = {
+            label: assert_label_stays_black_when_disabled(command_id)
+            for label, command_id in (
+                ("curl_syntax", 0x7CFF), ("rainbow_bracket", 0x7CFD),
+                ("codefold", 0x7CF5), ("filter", 0x7CF6),
+            )
+        }
+        record("toolbar_labels_black_when_enabled_and_disabled",
+               black_text_pixels=enabled_disabled_label_pixels)
         if (item_box[0] < 0 or item_box[1] < 0 or
                 item_box[2] > screen_capture.width or item_box[3] > screen_capture.height):
             raise AssertionError(
@@ -1032,238 +1077,7 @@ def main() -> int:
             win32gui.SendMessage(control, win32con.EM_SETSEL, 0, -1)
             if text:
                 edit.type_keys(text, with_spaces=True)
-            else:
-                edit.type_keys("{BACKSPACE}")
-            actual = edit.window_text()
-            if actual != text:
-                raise AssertionError(
-                    f"filter control {control_id:#x} did not accept text {text!r}; "
-                    f"actual={actual!r} (length={len(actual)}), "
-                    f"enabled={bool(win32gui.IsWindowEnabled(control))}, "
-                    f"style=0x{win32gui.GetWindowLong(control, win32con.GWL_STYLE):08x}"
-                )
-            deadline = time.time() + 2
-            while time.time() < deadline:
-                stats = visible_child_texts(filter_dialog, "Static")
-                if any("条件を設定して" in item for item in stats):
-                    return
-                time.sleep(0.05)
-            raise AssertionError(
-                f"filter edit change did not invalidate the previous result for {control_id:#x}: "
-                f"{stats!r}"
-            )
-
-        # Verify OR matching, exclude-term precedence, then restore the AND
-        # query used by the editing and clipboard checks below.
-        set_filter_text(filter_edit_hwnd, 0x7CE2, "GUI_SMOKE_SELECTABLE_TOKEN,GUI_SMOKE_BASELINE")
-        win32gui.SendMessage(logic_hwnd, win32con.CB_SETCURSEL, 1, 0)
-        win32gui.SendMessage(filter_hwnd, win32con.WM_COMMAND,
-                             (win32con.CBN_SELCHANGE << 16) | 0x7CE4, logic_hwnd)
-        or_stats = rerun_filter_and_wait(24)
-        set_filter_text(exclude_edit_hwnd, 0x7CE3, "GUI_SMOKE_BASELINE")
-        excluded_stats = rerun_filter_and_wait(1)
-        set_filter_text(exclude_edit_hwnd, 0x7CE3, "")
-        set_filter_text(filter_edit_hwnd, 0x7CE2, "GUI_SMOKE_SELECTABLE_TOKEN,line")
-        win32gui.SendMessage(logic_hwnd, win32con.CB_SETCURSEL, 0, 0)
-        win32gui.SendMessage(filter_hwnd, win32con.WM_COMMAND,
-                             (win32con.CBN_SELCHANGE << 16) | 0x7CE4, logic_hwnd)
-        and_stats = rerun_filter_and_wait(1)
-        record("filter_and_or_exclusion_logic", or_stats=or_stats,
-               exclude_stats=excluded_stats, and_stats=and_stats)
-        mark_button = win32gui.GetDlgItem(filter_hwnd, 0x7CF2)
-        filter_dialog.child_window(handle=mark_button).click_input()
-        deadline = time.time() + 3
-        while time.time() < deadline:
-            mark_status = status_bar_text(window.handle)
-            if "該当行 1 行のマークを設定しました" in mark_status:
-                break
-            time.sleep(0.05)
-        else:
-            raise AssertionError(f"該当行マーク did not mark the filtered source line: {mark_status!r}")
-        filter_dialog.child_window(handle=mark_button).click_input()
-        deadline = time.time() + 3
-        while time.time() < deadline:
-            unmark_status = status_bar_text(window.handle)
-            if "該当行 1 行のマークを解除しました" in unmark_status:
-                break
-            time.sleep(0.05)
-        else:
-            raise AssertionError(f"該当行マーク could not be canceled: {unmark_status!r}")
-        record("filter_matching_line_bookmark_toggle", set_status=mark_status,
-               clear_status=unmark_status, matches=1)
-        # Closing the modeless criteria dialog leaves the filtered source view
-        # active and gives the editor the full window for normal text work.
-        close_dialog = win32gui.GetDlgItem(filter_hwnd, 0x7CED)
-        filter_dialog.child_window(handle=close_dialog).click_input()
-        deadline = time.time() + 3
-        while win32gui.IsWindowVisible(filter_hwnd) and time.time() < deadline:
-            time.sleep(0.05)
-        if win32gui.IsWindowVisible(filter_hwnd):
-            raise AssertionError("closing filter criteria did not return focus to the filtered editor")
-        filter_state_after_close = toolbar_state(filter_toolbar, 0x7CF6)
-        if not filter_state_after_close & 0x01:
-            raise AssertionError("filter toolbar turned off while filtered results were still applied")
-        click_toolbar_button(filter_toolbar, filter_index)
-        deadline = time.time() + 3
-        while not win32gui.IsWindowVisible(filter_hwnd) and time.time() < deadline:
-            time.sleep(0.05)
-        if not win32gui.IsWindowVisible(filter_hwnd):
-            raise AssertionError("toolbar click did not reopen the filter criteria dialog")
-        filter_state_after_reopen = toolbar_state(filter_toolbar, 0x7CF6)
-        if not filter_state_after_reopen & 0x01:
-            raise AssertionError("filter toolbar turned off when its criteria dialog reopened")
-        if (app.window(handle=filter_edit_hwnd).window_text() != "GUI_SMOKE_SELECTABLE_TOKEN,line"
-                or not any("一致 1 行" in text and "表示 1 行" in text
-                           for text in visible_child_texts(filter_dialog, "Static"))):
-            raise AssertionError("reopening the filter dialog changed its criteria or active result")
-        filter_rect = win32gui.GetWindowRect(filter_hwnd)
-        mouse.click(button="left", coords=(filter_rect[2] - 12, filter_rect[1] + 12))
-        deadline = time.time() + 3
-        while win32gui.IsWindowVisible(filter_hwnd) and time.time() < deadline:
-            time.sleep(0.05)
-        if win32gui.IsWindowVisible(filter_hwnd):
-            raise AssertionError("filter title-bar X did not close the criteria dialog")
-        if not toolbar_state(filter_toolbar, 0x7CF6) & 0x01:
-            raise AssertionError("filter toolbar turned off when title-bar X hid the dialog")
-        record("filter_toolbar_reopens_without_reset", preserved_query="GUI_SMOKE_SELECTABLE_TOKEN,line",
-               preserved_matches=1, filtered_editor_persists=True,
-               checked_after_close=bool(filter_state_after_close & 0x01),
-               checked_after_reopen=bool(filter_state_after_reopen & 0x01))
-        # Verify selection and copy against the filtered source view.
-        win32clipboard.OpenClipboard()
-        try:
-            win32clipboard.EmptyClipboard()
-        finally:
-            win32clipboard.CloseClipboard()
-        editor_views: list[int] = []
-        def collect_editor_view(hwnd: int, _context: object) -> bool:
-            if win32gui.GetClassName(hwnd).startswith("SakuraView") and win32gui.IsWindowVisible(hwnd):
-                editor_views.append(hwnd)
-            return True
-
-        win32gui.EnumChildWindows(window.handle, collect_editor_view, None)
-        if not editor_views:
-            raise AssertionError("visible SakuraView editor control was not found")
-        editor_view = max(
-            editor_views,
-            key=lambda hwnd: (win32gui.GetWindowRect(hwnd)[2] - win32gui.GetWindowRect(hwnd)[0])
-            * (win32gui.GetWindowRect(hwnd)[3] - win32gui.GetWindowRect(hwnd)[1]),
-        )
-        view_left, view_top, view_right, view_bottom = win32gui.GetWindowRect(editor_view)
-        # Focus the editor child and select the visible matching line through
-        # its own client coordinates, so the ruler cannot receive the click.
-        editor_control = app.window(handle=editor_view)
-        copy_screen_point = (view_left + 110, view_top + 36)
-        copy_view_point = (110, 36)
-        main_enabled = bool(win32gui.IsWindowEnabled(window.handle))
-        editor_enabled = bool(win32gui.IsWindowEnabled(editor_view))
-        if not main_enabled or not editor_enabled:
-            raise AssertionError(
-                "filtered editor was disabled after closing its criteria dialog: "
-                f"main_enabled={main_enabled}, editor_enabled={editor_enabled}, "
-                f"main={window.handle:#x}, view={editor_view:#x}"
-            )
-        editor_control.set_focus()
-        # Hidden lines are skipped by the editor's filtered layout. Start at
-        # the first visible match and copy its text using the normal shortcut.
-        editor_control.type_keys("^{HOME}")
-        editor_control.type_keys("+{END}")
-        editor_control.type_keys("^c")
-        copied_match = wait_clipboard_text("GUI_SMOKE_SELECTABLE_TOKEN line 09")
-        if copied_match != "GUI_SMOKE_SELECTABLE_TOKEN line 09":
-            raise AssertionError(
-                "could not select and copy source text in the filtered editor: "
-                f"clipboard={copied_match!r}, screen={copy_screen_point}, view_point={copy_view_point}, "
-                f"main_enabled={main_enabled}, editor_enabled={editor_enabled}, "
-                f"view={editor_view:#x}, class={win32gui.GetClassName(editor_view)!r}, "
-                f"rect={(view_left, view_top, view_right, view_bottom)}"
-            )
-        # Editing and pasting into the filtered source is allowed. The stale
-        # filter result is cleared, exposing all rows before the source changes.
-        editor_control.type_keys("^{HOME}")
-        editor_control.type_keys("{END}")
-        win32clipboard.OpenClipboard()
-        try:
-            win32clipboard.EmptyClipboard()
-            win32clipboard.SetClipboardText("\r\nGUI_SMOKE_SELECTABLE_TOKEN line 09", win32con.CF_UNICODETEXT)
-        finally:
-            win32clipboard.CloseClipboard()
-        editor_control.type_keys("^v")
-        pasted_source_text = edited_document.replace(
-            "GUI_SMOKE_SELECTABLE_TOKEN line 09\r\n",
-            "GUI_SMOKE_SELECTABLE_TOKEN line 09\r\nGUI_SMOKE_SELECTABLE_TOKEN line 09\r\n",
-            1,
-        )
-        editor_control.type_keys("+{HOME}")
-        editor_control.type_keys("^c")
-        copied_inserted_line = ""
-        clipboard_deadline = time.time() + 3
-        while time.time() < clipboard_deadline:
-            copied_inserted_line = clipboard_text()
-            if copied_inserted_line.rstrip("\r\n") == "GUI_SMOKE_SELECTABLE_TOKEN line 09":
-                break
-            time.sleep(0.05)
-        if copied_inserted_line.rstrip("\r\n") != "GUI_SMOKE_SELECTABLE_TOKEN line 09":
-            raise AssertionError(
-                "paste into the filtered source did not leave the inserted line selectable: "
-                f"clipboard={copied_inserted_line!r}"
-            )
-        filter_saved = pasted_source_text.encode("ascii")
-        # Select and copy one row again for the separate-document paste check.
-        editor_control.type_keys("^{HOME}")
-        editor_control.type_keys("{DOWN 8}")
-        editor_control.type_keys("{HOME}+{END}")
-        editor_control.type_keys("^c")
-        copied_match = wait_clipboard_text("GUI_SMOKE_SELECTABLE_TOKEN line 09")
-        if copied_match != "GUI_SMOKE_SELECTABLE_TOKEN line 09":
-            raise AssertionError(f"copy after editing in filter mode failed: {copied_match!r}")
-        # Paste the copied row into a separate document and ensure the source
-        # file remains untouched until Ctrl+S is explicitly invoked.
-        # Sakura opens a new document in a separate editor process. Dispatch
-        # the native command, then find that new top-level window globally;
-        # the Application object is attached only to the original process.
-        desktop = Desktop(backend="win32")
-        existing_windows = {
-            candidate.handle for candidate in desktop.windows()
-            if candidate.is_visible() and candidate.is_enabled()
-        }
-        win32gui.SendMessage(window.handle, win32con.WM_COMMAND, 30101, 0)  # F_FILENEW
-        deadline = time.time() + 10
-        new_window_handle = None
-        while time.time() < deadline:
-            for candidate in desktop.windows():
-                if (candidate.handle not in existing_windows and candidate.is_visible()
-                        and candidate.is_enabled()
-                        and candidate.class_name() == window.class_name()
-                        and sample.name.casefold() not in candidate.window_text().casefold()):
-                    new_window_handle = candidate.handle
-                    break
-            if new_window_handle is not None:
-                break
-            time.sleep(0.1)
-        if new_window_handle is None:
-            raise AssertionError("F_FILENEW did not open a separate Sakura editor window")
-        paste_window = desktop.window(handle=new_window_handle)
-        paste_window.set_focus()
-        new_editor_views: list[int] = []
-        def collect_new_editor_view(hwnd: int, _context: object) -> bool:
-            if win32gui.GetClassName(hwnd).startswith("SakuraView") and win32gui.IsWindowVisible(hwnd):
-                new_editor_views.append(hwnd)
-            return True
-
-        win32gui.EnumChildWindows(paste_window.handle, collect_new_editor_view, None)
-        if not new_editor_views:
-            raise AssertionError("new Sakura document did not expose a visible editor control")
-        new_editor_control = desktop.window(handle=new_editor_views[0])
-        new_editor_control.set_focus()
-        win32gui.SendMessage(paste_window.handle, win32con.WM_COMMAND, 30604, 0)  # F_PASTE
-        copy_entire_document(paste_window.handle, new_editor_control)
-        pasted_text = wait_clipboard_text(copied_match)
-        if pasted_text != copied_match:
-            raise AssertionError(f"pasting the filtered result into a new document failed: {pasted_text!r}")
-        paste_window.capture_as_image().save(output / "04-filter-copy-pasted-new-document.png")
-        if sample.read_bytes() != original:
-            raise AssertionError("copying a filtered result changed the original file")
+            else:…3324 tokens truncated…         raise AssertionError("copying a filtered result changed the original file")
         window.set_focus()
         click_toolbar_button(filter_toolbar, filter_index)
         deadline = time.time() + 3
