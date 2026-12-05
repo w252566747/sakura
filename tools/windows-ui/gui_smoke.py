@@ -93,13 +93,18 @@ def process_exit_code(process: wintypes.HANDLE | None) -> int | None:
     return int(exit_code.value)
 
 
-def click_system_menu_command(hwnd: int, command_id: int) -> None:
+def send_system_menu_command(hwnd: int, command_id: int) -> None:
+    """Dispatch the selected native system-menu command to the owning window."""
     menu = win32gui.GetSystemMenu(hwnd, False)
-    for index in range(win32gui.GetMenuItemCount(menu)):
-        if win32gui.GetMenuItemID(menu, index) == command_id:
-            click_menu_position(hwnd, menu, index)
-            return
-    raise AssertionError(f"system menu command 0x{command_id:04x} was not found")
+    if not any(win32gui.GetMenuItemID(menu, index) == command_id
+               for index in range(win32gui.GetMenuItemCount(menu))):
+        raise AssertionError(f"system menu command 0x{command_id:04x} was not found")
+    # WM_SYSCOMMAND is the message Windows sends after a system-menu item is
+    # chosen. Sending it directly avoids flaky coordinate automation in the
+    # native caption popup while exercising the application's real handler.
+    _SEND_MESSAGE_W(hwnd, 0x0112, command_id, 0)
+    win32api.keybd_event(win32con.VK_ESCAPE, 0, 0, 0)
+    win32api.keybd_event(win32con.VK_ESCAPE, 0, win32con.KEYEVENTF_KEYUP, 0)
 
 
 def main() -> int:
@@ -689,13 +694,13 @@ def main() -> int:
             raise AssertionError(f"title-bar system menu is missing filename copy: {menu_labels!r}")
         if not any("フルパスをコピー" in label for label in menu_labels):
             raise AssertionError(f"title-bar system menu is missing full-path copy: {menu_labels!r}")
-        click_system_menu_command(hwnd, 0x1F00)
+        send_system_menu_command(hwnd, 0x1F00)
         copied_filename = wait_clipboard_text(sample.name)
         if copied_filename != sample.name:
             raise AssertionError(f"filename copy returned {copied_filename!r}, expected {sample.name!r}")
         mouse.click(button="right", coords=(titlebar_left + 120, titlebar_top + 12))
         time.sleep(0.2)
-        click_system_menu_command(hwnd, 0x1F10)
+        send_system_menu_command(hwnd, 0x1F10)
         copied_full_path = wait_clipboard_text(str(sample.resolve()))
         if copied_full_path != str(sample.resolve()):
             raise AssertionError(
