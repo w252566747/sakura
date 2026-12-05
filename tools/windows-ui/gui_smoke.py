@@ -1524,7 +1524,7 @@ def main() -> int:
             hyphen_double_click=hyphen_word,
             underscore_double_click=underscore_word,
             dragged_text=selected_text,
-            warm_marker_pixels=warm_marker_pixels,
+            warm_marker_pixels=pale_green_marker_pixels,
             original_values_restored=True,
         )
 
