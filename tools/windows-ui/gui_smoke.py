@@ -2261,6 +2261,55 @@ def main() -> int:
                rows=csv_row_count, columns=csv_column_count)
         window.close()
         app.wait_for_process_exit(timeout=20)
+
+        multicursor_sample = output / "gui-smoke-multicursor.txt"
+        multicursor_original = b"alpha alpha alpha\r\n"
+        multicursor_sample.write_bytes(multicursor_original)
+        app = Application(backend="win32").start(f'"{exe}" "{multicursor_sample}"', timeout=30)
+        window = app.top_window()
+        window.wait("visible enabled", timeout=45)
+        deadline = time.time() + 10
+        while multicursor_sample.name.casefold() not in window.window_text().casefold() and time.time() < deadline:
+            time.sleep(0.2)
+            window = app.top_window()
+        if multicursor_sample.name.casefold() not in window.window_text().casefold():
+            raise AssertionError(f"Sakura did not open the multi-cursor fixture: {window.window_text()!r}")
+        window.maximize()
+        window.double_click_input(coords=(64, 92))
+        time.sleep(0.2)
+
+        def run_multicursor_command(command_id: int) -> None:
+            win32clipboard.OpenClipboard()
+            try:
+                win32clipboard.EmptyClipboard()
+            finally:
+                win32clipboard.CloseClipboard()
+            win32gui.SendMessage(window.handle, win32con.WM_COMMAND, command_id, 0)
+
+        run_multicursor_command(30602)  # F_COPY: verify the seed selection
+        if wait_clipboard_text("alpha") != "alpha":
+            raise AssertionError("multi-cursor fixture did not select the seed word")
+        run_multicursor_command(31590)  # F_MULTICURSOR_SELECT_NEXT
+        run_multicursor_command(30602)  # F_COPY
+        next_occurrence_copy = wait_clipboard_text("alpha\r\nalpha")
+        if next_occurrence_copy.replace("\r\n", "\n").splitlines() != ["alpha", "alpha"]:
+            raise AssertionError(f"select-next did not copy exactly two word selections: {next_occurrence_copy!r}")
+        run_multicursor_command(31591)  # F_MULTICURSOR_SELECT_ALL
+        run_multicursor_command(30602)  # F_COPY
+        all_occurrences_copy = wait_clipboard_text("alpha\r\nalpha\r\nalpha")
+        if all_occurrences_copy.replace("\r\n", "\n").splitlines() != ["alpha", "alpha", "alpha"]:
+            raise AssertionError(f"select-all did not copy all three word selections: {all_occurrences_copy!r}")
+        run_multicursor_command(31589)  # F_MULTICURSOR_CLEAR
+        run_multicursor_command(30602)  # F_COPY
+        if wait_clipboard_text("alpha") != "alpha":
+            raise AssertionError("clearing extra cursors did not preserve the primary word selection")
+        if multicursor_sample.read_bytes() != multicursor_original:
+            raise AssertionError("multi-cursor selection and copy commands changed source text")
+        record("multi_cursor_next_select_all_clear_and_copy",
+               next_occurrences=2, all_occurrences=3, clear_preserved_primary=True,
+               source_preserved=True)
+        window.close()
+        app.wait_for_process_exit(timeout=20)
         evidence["status"] = "passed"
         return 0
     except Exception as exc:  # retain failure evidence from the real runner
