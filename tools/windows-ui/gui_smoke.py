@@ -7,9 +7,11 @@ import argparse
 import base64
 import ctypes
 from ctypes import wintypes
+import html
 from io import BytesIO
 import json
 import os
+import re
 import sys
 import time
 from pathlib import Path
@@ -2051,11 +2053,13 @@ def main() -> int:
             html_clipboard_text = html_clipboard_data.decode("utf-8", errors="replace")
         else:
             html_clipboard_text = str(html_clipboard_data)
+        html_clipboard_plain_text = html.unescape(re.sub(r"<[^>]*>", "", html_clipboard_text))
         for required_line in ("int main()", "value = 2;", "return value;"):
-            if required_line not in html_clipboard_text:
+            if required_line not in html_clipboard_plain_text:
                 raise AssertionError(
                     f"folded HTML copy omitted source line {required_line!r}: "
-                    f"payload length={len(html_clipboard_text)}"
+                    f"payload length={len(html_clipboard_text)}, "
+                    f"plain preview={html_clipboard_plain_text[:600]!r}"
                 )
         record("folded_selection_html_copy_includes_hidden_source", payload_bytes=len(html_clipboard_text),
                checked_lines=["int main()", "value = 2;", "return value;"])
