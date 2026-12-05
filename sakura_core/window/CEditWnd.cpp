@@ -552,6 +552,29 @@ void CEditWnd::NotifyRealtimeFilterDocumentLoading(CEditDoc* document)
 		RefreshCurlSyntaxErrorList();
 	}
 	if (!m_bRealtimeFilterMode) return;
+	// Preserve the current query and options across an external reload.
+	// Keep the values outside the controls so a dialog reset cannot lose them.
+	auto readFilterText = [](HWND edit) {
+		if (!edit || !::IsWindow(edit)) return std::wstring{};
+		const int length = ::GetWindowTextLengthW(edit);
+		std::wstring value(static_cast<std::size_t>(std::max(0, length)) + 1, L'\0');
+		::GetWindowTextW(edit, value.data(), length + 1);
+		value.resize(static_cast<std::size_t>(std::max(0, length)));
+		return value;
+	};
+	m_strRealtimeFilterReloadInclude = readFilterText(m_hwndRealtimeFilterInclude);
+	m_strRealtimeFilterReloadExclude = readFilterText(m_hwndRealtimeFilterExclude);
+	m_nRealtimeFilterReloadLogic = m_hwndRealtimeFilterLogic
+		? static_cast<int>(::SendMessageW(m_hwndRealtimeFilterLogic, CB_GETCURSEL, 0, 0)) : 0;
+	m_nRealtimeFilterReloadContext = m_hwndRealtimeFilterContext
+		? static_cast<int>(::SendMessageW(m_hwndRealtimeFilterContext, CB_GETCURSEL, 0, 0)) : 0;
+	m_bRealtimeFilterReloadCaseSensitive = m_hwndRealtimeFilterCase &&
+		::SendMessageW(m_hwndRealtimeFilterCase, BM_GETCHECK, 0, 0) == BST_CHECKED;
+	m_bRealtimeFilterReloadRegex = m_hwndRealtimeFilterRegex &&
+		::SendMessageW(m_hwndRealtimeFilterRegex, BM_GETCHECK, 0, 0) == BST_CHECKED;
+	m_bRealtimeFilterReloadAutoScroll = m_hwndRealtimeFilterAutoScroll &&
+		::SendMessageW(m_hwndRealtimeFilterAutoScroll, BM_GETCHECK, 0, 0) == BST_CHECKED;
+	m_bRealtimeFilterRestoreConditionsAfterLoad = true;
 	m_bRealtimeFilterDocumentLoading = true;
 	::KillTimer(GetHwnd(), IDT_REALTIME_FILTER_SCAN);
 	if (m_pRealtimeFilterService) m_pRealtimeFilterService->Cancel();
@@ -599,6 +622,29 @@ void CEditWnd::NotifyRealtimeFilterDocumentLoadFinished(CEditDoc* document)
 {
 	if (document != GetDocument()) return;
 	if (m_bCSVTableMode) ScheduleCSVTableParse();
+	if (m_bRealtimeFilterMode && m_bRealtimeFilterRestoreConditionsAfterLoad) {
+		// Restore while the loading guard is active so control notifications do
+		// not clear the append fingerprint cache before it can be validated.
+		if (m_hwndRealtimeFilterInclude && ::IsWindow(m_hwndRealtimeFilterInclude))
+			::SetWindowTextW(m_hwndRealtimeFilterInclude, m_strRealtimeFilterReloadInclude.c_str());
+		if (m_hwndRealtimeFilterExclude && ::IsWindow(m_hwndRealtimeFilterExclude))
+			::SetWindowTextW(m_hwndRealtimeFilterExclude, m_strRealtimeFilterReloadExclude.c_str());
+		if (m_hwndRealtimeFilterLogic && ::IsWindow(m_hwndRealtimeFilterLogic))
+			::SendMessageW(m_hwndRealtimeFilterLogic, CB_SETCURSEL, m_nRealtimeFilterReloadLogic, 0);
+		if (m_hwndRealtimeFilterContext && ::IsWindow(m_hwndRealtimeFilterContext))
+			::SendMessageW(m_hwndRealtimeFilterContext, CB_SETCURSEL, m_nRealtimeFilterReloadContext, 0);
+		if (m_hwndRealtimeFilterCase && ::IsWindow(m_hwndRealtimeFilterCase))
+			::SendMessageW(m_hwndRealtimeFilterCase, BM_SETCHECK,
+				m_bRealtimeFilterReloadCaseSensitive ? BST_CHECKED : BST_UNCHECKED, 0);
+		if (m_hwndRealtimeFilterRegex && ::IsWindow(m_hwndRealtimeFilterRegex))
+			::SendMessageW(m_hwndRealtimeFilterRegex, BM_SETCHECK,
+				m_bRealtimeFilterReloadRegex ? BST_CHECKED : BST_UNCHECKED, 0);
+		if (m_hwndRealtimeFilterAutoScroll && ::IsWindow(m_hwndRealtimeFilterAutoScroll))
+			::SendMessageW(m_hwndRealtimeFilterAutoScroll, BM_SETCHECK,
+				m_bRealtimeFilterReloadAutoScroll ? BST_CHECKED : BST_UNCHECKED, 0);
+		m_bRealtimeFilterAutoScroll = m_bRealtimeFilterReloadAutoScroll;
+		m_bRealtimeFilterRestoreConditionsAfterLoad = false;
+	}
 	m_bRealtimeFilterDocumentLoading = false;
 	InvalidateRealtimeFilterResults(m_bRealtimeFilterAppendCachePending);
 }
@@ -609,6 +655,7 @@ void CEditWnd::CloseRealtimeFilter(bool refreshLayout)
 	m_bRealtimeFilterMode = false;
 	m_bRealtimeFilterButtonOn = false;
 	m_bRealtimeFilterDocumentLoading = false;
+	m_bRealtimeFilterRestoreConditionsAfterLoad = false;
 	m_bRealtimeFilterScanActive = false;
 	::KillTimer(GetHwnd(), IDT_REALTIME_FILTER_SCAN);
 	if (m_pRealtimeFilterService) m_pRealtimeFilterService->Cancel();
@@ -5003,14 +5050,16 @@ void CEditWnd::OnCommand( WORD wNotifyCode, WORD wID , HWND hwndCtl )
 		return;
 	}
 	if (hwndCtl && (wID == IDC_REALTIME_FILTER_INCLUDE || wID == IDC_REALTIME_FILTER_EXCLUDE)) {
-		if (wNotifyCode == EN_CHANGE) InvalidateRealtimeFilterResults();
+		if (wNotifyCode == EN_CHANGE && !m_bRealtimeFilterDocumentLoading) InvalidateRealtimeFilterResults();
 		return;
 	}
 	if (hwndCtl && (wID == IDC_REALTIME_FILTER_LOGIC || wID == IDC_REALTIME_FILTER_CONTEXT)) {
-		if (wNotifyCode == CBN_SELCHANGE || wNotifyCode == CBN_EDITCHANGE) InvalidateRealtimeFilterResults();
+		if (!m_bRealtimeFilterDocumentLoading &&
+			(wNotifyCode == CBN_SELCHANGE || wNotifyCode == CBN_EDITCHANGE)) InvalidateRealtimeFilterResults();
 		return;
 	}
-	if (hwndCtl && (wID == IDC_REALTIME_FILTER_CASE || wID == IDC_REALTIME_FILTER_REGEX) && wNotifyCode == BN_CLICKED) {
+	if (!m_bRealtimeFilterDocumentLoading && hwndCtl &&
+		(wID == IDC_REALTIME_FILTER_CASE || wID == IDC_REALTIME_FILTER_REGEX) && wNotifyCode == BN_CLICKED) {
 		InvalidateRealtimeFilterResults();
 		return;
 	}

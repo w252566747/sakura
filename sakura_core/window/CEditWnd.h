@@ -580,6 +580,14 @@ private:
 	bool m_bRealtimeFilterScanActive = false;
 	bool m_bRealtimeFilterAppendCachePending = false;
 	bool m_bRealtimeFilterAppendCacheActive = false;
+	bool m_bRealtimeFilterRestoreConditionsAfterLoad = false;
+	bool m_bRealtimeFilterReloadCaseSensitive = false;
+	bool m_bRealtimeFilterReloadRegex = false;
+	bool m_bRealtimeFilterReloadAutoScroll = false;
+	int m_nRealtimeFilterReloadLogic = 0;
+	int m_nRealtimeFilterReloadContext = 0;
+	std::wstring m_strRealtimeFilterReloadInclude;
+	std::wstring m_strRealtimeFilterReloadExclude;
 	HWND m_hwndRealtimeFilterBar = nullptr;
 	HWND m_hwndRealtimeFilterInclude = nullptr;
 	HWND m_hwndRealtimeFilterExclude = nullptr;

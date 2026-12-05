@@ -132,5 +132,24 @@ require(source, "m_bRealtimeFilterAppendCachePending = m_bRealtimeFilterScanComp
 require(source, "textfilter::FingerprintLine(lineText, line->GetEol().IsValid())", "line fingerprint check")
 require(source, "m_vRealtimeFilterAppendCacheFingerprints[lineNumber]", "detect changed old prefix")
 require(source, "m_bRealtimeFilterDocumentLoading", "wait for external reload completion")
+load_filter = source.split("void CEditWnd::NotifyRealtimeFilterDocumentLoading", 1)[1].split(
+    "void CEditWnd::NotifyRealtimeFilterDocumentLoadFinished", 1)[0]
+for fragment in (
+    "m_strRealtimeFilterReloadInclude = readFilterText(m_hwndRealtimeFilterInclude)",
+    "m_strRealtimeFilterReloadExclude = readFilterText(m_hwndRealtimeFilterExclude)",
+    "m_bRealtimeFilterRestoreConditionsAfterLoad = true",
+):
+    require(load_filter, fragment, "snapshot active filter criteria before external reload")
+finished_filter_load = source.split("void CEditWnd::NotifyRealtimeFilterDocumentLoadFinished", 1)[1].split(
+    "void CEditWnd::CloseRealtimeFilter", 1)[0]
+for fragment in (
+    "SetWindowTextW(m_hwndRealtimeFilterInclude, m_strRealtimeFilterReloadInclude.c_str())",
+    "SetWindowTextW(m_hwndRealtimeFilterExclude, m_strRealtimeFilterReloadExclude.c_str())",
+    "m_bRealtimeFilterRestoreConditionsAfterLoad = false",
+    "InvalidateRealtimeFilterResults(m_bRealtimeFilterAppendCachePending)",
+):
+    require(finished_filter_load, fragment, "restore filter criteria without dropping append cache")
+if "EN_CHANGE && !m_bRealtimeFilterDocumentLoading" not in source:
+    raise SystemExit("restoring filter text during document loading must not discard the append cache")
 
 print("realtime-filter layout, editing/clipboard routing and source-view integration checks passed (not a GUI test)")
