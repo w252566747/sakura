@@ -41,6 +41,9 @@ _GET_MENU_ITEM_RECT.argtypes = [
     ctypes.POINTER(wintypes.RECT),
 ]
 _GET_MENU_ITEM_RECT.restype = wintypes.BOOL
+_SEND_MESSAGE = USER32.SendMessageW
+_SEND_MESSAGE.argtypes = [wintypes.HWND, wintypes.UINT, ctypes.c_size_t, ctypes.c_ssize_t]
+_SEND_MESSAGE.restype = ctypes.c_ssize_t
 _OPEN_PROCESS = KERNEL32.OpenProcess
 _OPEN_PROCESS.argtypes = [wintypes.DWORD, wintypes.BOOL, wintypes.DWORD]
 _OPEN_PROCESS.restype = wintypes.HANDLE
@@ -182,7 +185,7 @@ def main() -> int:
         # corners to screen coordinates. pywinauto versions disagree about
         # whether ButtonWrapper.rectangle() is client-local or screen-relative.
         rect = wintypes.RECT()
-        if not win32gui.SendMessage(toolbar.handle, 0x41D, index, ctypes.addressof(rect)):
+        if not _SEND_MESSAGE(toolbar.handle, 0x41D, index, ctypes.addressof(rect)):
             raise AssertionError(f"TB_GETITEMRECT failed for toolbar button index {index}")
         left, top = win32gui.ClientToScreen(toolbar.handle, (rect.left, rect.top))
         right, bottom = win32gui.ClientToScreen(toolbar.handle, (rect.right, rect.bottom))
