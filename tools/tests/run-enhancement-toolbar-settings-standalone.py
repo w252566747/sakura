@@ -42,9 +42,6 @@ def check_toolbar_wiring() -> None:
     centered_draw = toolbar.split("void DrawCustomEnhancementButton(HWND toolbar, NMTBCUSTOMDRAW* customDraw)", 1)[1].split(
         "bool CMainToolBar::HandleEnhancementToolbarNotify", 1)[0]
     assert "TB_GETITEMRECT" in centered_draw
-    assert "customDraw->rcText" in centered_draw
-    assert "::OffsetRect(&buttonRect, offsetX, offsetY)" in centered_draw
-    assert "::OffsetRect(&buttonRect, DpiScaleX(3), 0)" in centered_draw
     assert "DrawTextW(customDraw->nmcd.hdc, label.c_str()" in centered_draw
     assert "GetToolbarTextColor()" in centered_draw
     assert "COLORREF GetToolbarTextColor()" in toolbar

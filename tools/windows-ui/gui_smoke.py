@@ -177,6 +177,17 @@ def main() -> int:
                 return child, index
         return None
 
+    def toolbar_button_screen_rect(toolbar, index: int) -> tuple[int, int, int, int]:
+        # Ask the native toolbar for its client rectangle, then convert both
+        # corners to screen coordinates. pywinauto versions disagree about
+        # whether ButtonWrapper.rectangle() is client-local or screen-relative.
+        rect = wintypes.RECT()
+        if not win32gui.SendMessage(toolbar.handle, 0x41D, index, ctypes.addressof(rect)):
+            raise AssertionError(f"TB_GETITEMRECT failed for toolbar button index {index}")
+        left, top = win32gui.ClientToScreen(toolbar.handle, (rect.left, rect.top))
+        right, bottom = win32gui.ClientToScreen(toolbar.handle, (rect.right, rect.bottom))
+        return left, top, right, bottom
+
     def toolbar_state(toolbar, command_id: int) -> int:
         return int(toolbar.send_message(0x412, command_id))  # TB_GETSTATE (WM_USER + 18)
 
@@ -411,23 +422,8 @@ def main() -> int:
         rainbow_state_after = toolbar_state(rainbow_toolbar, 0x7CFD)
         if not (rainbow_state_after & 0x01):
             raise AssertionError(f"rainbow-bracket button did not enter checked state: 0x{rainbow_state_after:02x}")
-        item = rainbow_toolbar.button(rainbow_index).rectangle()
+        item_box = toolbar_button_screen_rect(rainbow_toolbar, rainbow_index)
         toolbar_left, toolbar_top, toolbar_right, toolbar_bottom = win32gui.GetWindowRect(rainbow_toolbar.handle)
-        if (0 <= item.left < item.right <= toolbar_right - toolbar_left and
-                0 <= item.top < item.bottom <= toolbar_bottom - toolbar_top):
-            item_box = (
-                toolbar_left + item.left, toolbar_top + item.top,
-                toolbar_left + item.right, toolbar_top + item.bottom,
-            )
-        elif (toolbar_left <= item.left < item.right <= toolbar_right and
-                toolbar_top <= item.top < item.bottom <= toolbar_bottom):
-            item_box = (item.left, item.top, item.right, item.bottom)
-        else:
-            raise AssertionError(
-                f"pywinauto returned a rainbow button rectangle outside both screen and toolbar coordinates: "
-                f"item={(item.left, item.top, item.right, item.bottom)!r}, "
-                f"toolbar={(toolbar_left, toolbar_top, toolbar_right, toolbar_bottom)!r}"
-            )
         mouse.move(coords=(toolbar_left - 12, toolbar_top - 12))
         time.sleep(0.1)
         screen_capture = ImageGrab.grab().convert("RGB")
@@ -437,21 +433,7 @@ def main() -> int:
             if control is None:
                 raise AssertionError(f"toolbar button 0x{command_id:04X} is not visible")
             toolbar, button_index = control
-            button_rect = toolbar.button(button_index).rectangle()
-            left, top, right, bottom = win32gui.GetWindowRect(toolbar.handle)
-            if (0 <= button_rect.left < button_rect.right <= right - left and
-                    0 <= button_rect.top < button_rect.bottom <= bottom - top):
-                box = (left + button_rect.left, top + button_rect.top,
-                       left + button_rect.right, top + button_rect.bottom)
-            elif (left <= button_rect.left < button_rect.right <= right and
-                    top <= button_rect.top < button_rect.bottom <= bottom):
-                box = (button_rect.left, button_rect.top, button_rect.right, button_rect.bottom)
-            else:
-                raise AssertionError(
-                    f"toolbar button 0x{command_id:04X} rectangle is outside its toolbar: "
-                    f"button={(button_rect.left, button_rect.top, button_rect.right, button_rect.bottom)!r}, "
-                    f"toolbar={(left, top, right, bottom)!r}"
-                )
+            box = toolbar_button_screen_rect(toolbar, button_index)
             crop = screen_capture.crop(box)
             crop.save(output / image_name)
             dark = [
@@ -488,8 +470,7 @@ def main() -> int:
             raise AssertionError(
                 f"rainbow button screen rectangle is outside the captured display: "
                 f"box={item_box!r}, screen={screen_capture.size!r}, "
-                f"toolbar={(toolbar_left, toolbar_top)!r}, "
-                f"item={(item.left, item.top, item.right, item.bottom)!r}"
+                f"toolbar={(toolbar_left, toolbar_top, toolbar_right, toolbar_bottom)!r}"
             )
         item_capture = screen_capture.crop(item_box)
         item_capture.save(output / "01-rainbow-selected-button.png")
@@ -554,14 +535,7 @@ def main() -> int:
             if control is None:
                 raise AssertionError(f"hover target toolbar button 0x{command:04x} is missing")
             hover_toolbar, hover_index = control
-            item = hover_toolbar.button(hover_index).rectangle()
-            toolbar_left, toolbar_top, toolbar_right, toolbar_bottom = win32gui.GetWindowRect(hover_toolbar.handle)
-            if (0 <= item.left < item.right <= toolbar_right - toolbar_left and
-                    0 <= item.top < item.bottom <= toolbar_bottom - toolbar_top):
-                hover_rect = (toolbar_left + item.left, toolbar_top + item.top,
-                              toolbar_left + item.right, toolbar_top + item.bottom)
-            else:
-                hover_rect = (item.left, item.top, item.right, item.bottom)
+            hover_rect = toolbar_button_screen_rect(hover_toolbar, hover_index)
             mouse.move(coords=((hover_rect[0] + hover_rect[2]) // 2,
                                (hover_rect[1] + hover_rect[3]) // 2))
             time.sleep(0.3)

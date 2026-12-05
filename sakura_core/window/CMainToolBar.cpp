@@ -192,28 +192,11 @@ void DrawCustomEnhancementButton(HWND toolbar, NMTBCUSTOMDRAW* customDraw)
 		command == CODEFOLD_BUTTON || command == REALTIME_FILTER_BUTTON;
 	RECT buttonRect = rect;
 	if (centeredTextOnly) {
+		// Center labels in the actual outer button bounds. The custom draw HDC
+		// can provide a narrower text rectangle that is intentionally left-aligned.
 		RECT itemRect{};
-		const bool hasItemRect = ::SendMessage(toolbar, TB_GETITEMRECT, index,
-			reinterpret_cast<LPARAM>(&itemRect)) != FALSE;
-		if (hasItemRect) {
+		if (::SendMessage(toolbar, TB_GETITEMRECT, index, reinterpret_cast<LPARAM>(&itemRect))) {
 			buttonRect = itemRect;
-		}
-		// rcText is the common control's left-aligned text area. Center that
-		// area within the outer button before using DT_CENTER; centering inside
-		// rcText alone reproduces the toolbar's left inset (about 7 px on the
-		// Win32 test runner) instead of centering the label in the button.
-		if (hasItemRect && customDraw->rcText.right > customDraw->rcText.left &&
-			customDraw->rcText.bottom > customDraw->rcText.top) {
-			buttonRect = customDraw->rcText;
-			const int offsetX = ((itemRect.left + itemRect.right) -
-				(buttonRect.left + buttonRect.right)) / 2;
-			const int offsetY = ((itemRect.top + itemRect.bottom) -
-				(buttonRect.top + buttonRect.bottom)) / 2;
-			::OffsetRect(&buttonRect, offsetX, offsetY);
-			// Pixel-level Windows captures show the visible Japanese glyph bounds
-			// remain slightly left of center after layout centering. Apply a small
-			// DPI-scaled optical correction to match the visual center of the label.
-			::OffsetRect(&buttonRect, DpiScaleX(3), 0);
 		}
 	}
 	const HIMAGELIST imageList = reinterpret_cast<HIMAGELIST>(
