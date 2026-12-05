@@ -210,6 +210,10 @@ void DrawCustomEnhancementButton(HWND toolbar, NMTBCUSTOMDRAW* customDraw)
 			const int offsetY = ((itemRect.top + itemRect.bottom) -
 				(buttonRect.top + buttonRect.bottom)) / 2;
 			::OffsetRect(&buttonRect, offsetX, offsetY);
+			// Pixel-level Windows captures show the visible Japanese glyph bounds
+			// remain slightly left of center after layout centering. Apply a small
+			// DPI-scaled optical correction to match the visual center of the label.
+			::OffsetRect(&buttonRect, DpiScaleX(3), 0);
 		}
 	}
 	const HIMAGELIST imageList = reinterpret_cast<HIMAGELIST>(
