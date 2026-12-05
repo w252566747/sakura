@@ -203,6 +203,37 @@ def main() -> int:
             )
         mouse.click(button="left", coords=(x, y))
 
+    def right_click_toolbar_button(toolbar, index: int) -> tuple[int, int, int, int]:
+        item = toolbar.button(index).rectangle()
+        left, top, right, bottom = win32gui.GetWindowRect(toolbar.handle)
+        if (0 <= item.left < item.right <= right - left and
+                0 <= item.top < item.bottom <= bottom - top):
+            rect = (left + item.left, top + item.top, left + item.right, top + item.bottom)
+        elif (left <= item.left < item.right <= right and
+                top <= item.top < item.bottom <= bottom):
+            rect = (item.left, item.top, item.right, item.bottom)
+        else:
+            raise AssertionError(
+                f"toolbar button rectangle is outside both coordinate spaces: "
+                f"button={(item.left, item.top, item.right, item.bottom)!r}, "
+                f"toolbar={(left, top, right, bottom)!r}"
+            )
+        mouse.click(button="right", coords=((rect[0] + rect[2]) // 2, (rect[1] + rect[3]) // 2))
+        return rect
+
+    def marker_swatch_color(toolbar, index: int) -> tuple[int, int, int]:
+        rect = toolbar.button(index).rectangle()
+        left, top, right, bottom = win32gui.GetWindowRect(toolbar.handle)
+        if (0 <= rect.left < rect.right <= right - left and
+                0 <= rect.top < rect.bottom <= bottom - top):
+            screen_rect = (left + rect.left, top + rect.top, left + rect.right, top + rect.bottom)
+        else:
+            screen_rect = (rect.left, rect.top, rect.right, rect.bottom)
+        dpi = int(win32gui.GetDpiForWindow(toolbar.handle)) if hasattr(win32gui, "GetDpiForWindow") else 96
+        scale = dpi / 96.0
+        sample = (screen_rect[0] + round(13 * scale), (screen_rect[1] + screen_rect[3]) // 2)
+        return ImageGrab.grab().convert("RGB").getpixel(sample)
+
     def toggle_toolbar_visibility_menu(toolbar, item_index: int) -> None:
         # Right-click a stable toolbar separator and click the actual native
         # menu item. Sending keys through the editor wrapper can miss a popup
@@ -1460,6 +1491,44 @@ def main() -> int:
             )
         record("context_menu_fixed_marker_appears_in_toolbar", marker_command="0x7D00",
                selected_word=selected_for_fixed_marker, visible_dark_pixels=marker_label_pixels)
+
+        marker_color_before = marker_swatch_color(marker_control[0], marker_control[1])
+        marker_rect_before_color_change = right_click_toolbar_button(marker_control[0], marker_control[1])
+        marker_color_deadline = time.time() + 3
+        marker_color_after = marker_color_before
+        while time.time() < marker_color_deadline:
+            time.sleep(0.05)
+            marker_color_after = marker_swatch_color(marker_control[0], marker_control[1])
+            if marker_color_after != marker_color_before:
+                break
+        marker_rect_after_color_change = marker_control[0].button(marker_control[1]).rectangle()
+        toolbar_left, toolbar_top, toolbar_right, toolbar_bottom = win32gui.GetWindowRect(marker_control[0].handle)
+        if (0 <= marker_rect_after_color_change.left < marker_rect_after_color_change.right <= toolbar_right - toolbar_left and
+                0 <= marker_rect_after_color_change.top < marker_rect_after_color_change.bottom <= toolbar_bottom - toolbar_top):
+            marker_rect_after_color_change = (
+                toolbar_left + marker_rect_after_color_change.left,
+                toolbar_top + marker_rect_after_color_change.top,
+                toolbar_left + marker_rect_after_color_change.right,
+                toolbar_top + marker_rect_after_color_change.bottom,
+            )
+        else:
+            marker_rect_after_color_change = (
+                marker_rect_after_color_change.left, marker_rect_after_color_change.top,
+                marker_rect_after_color_change.right, marker_rect_after_color_change.bottom,
+            )
+        if marker_color_after == marker_color_before:
+            raise AssertionError(
+                "right-clicking a fixed Marker color label did not change its swatch: "
+                f"before={marker_color_before!r}, after={marker_color_after!r}"
+            )
+        if marker_rect_after_color_change != marker_rect_before_color_change:
+            raise AssertionError(
+                "fixed Marker toolbar button moved while changing its color: "
+                f"before={marker_rect_before_color_change!r}, after={marker_rect_after_color_change!r}"
+            )
+        record("right_click_marker_label_changes_color_without_moving_toolbar",
+               before_rgb=list(marker_color_before), after_rgb=list(marker_color_after),
+               button_rect=marker_rect_after_color_change)
 
         # Adding an already registered word is idempotent; it must not remove
         # the marker or make its submenu entries disappear.

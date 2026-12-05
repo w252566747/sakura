@@ -501,10 +501,20 @@ LRESULT CALLBACK CMainToolBar::ToolBarWndProc(HWND hWnd, UINT msg, WPARAM wParam
 	case WM_RBUTTONDOWN:
 		if (self && hWnd == self->m_hwndEnhancementToolBar) {
 			POINT point{ GET_X_LPARAM(lParam), GET_Y_LPARAM(lParam) };
-			const int index = static_cast<int>(::SendMessage(hWnd, TB_HITTEST, 0, reinterpret_cast<LPARAM>(&point)));
-			TBBUTTON button{};
-			if (index >= 0 && ::SendMessage(hWnd, TB_GETBUTTON, index, reinterpret_cast<LPARAM>(&button)) &&
-				button.idCommand == RAINBOW_BRACKET_BUTTON) {
+			UINT hitCommand = 0;
+			const int buttonCount = static_cast<int>(::SendMessage(hWnd, TB_BUTTONCOUNT, 0, 0));
+			for (int index = 0; index < buttonCount; ++index) {
+				TBBUTTON button{};
+				RECT buttonRect{};
+				if (!::SendMessage(hWnd, TB_GETBUTTON, index, reinterpret_cast<LPARAM>(&button)) ||
+					(button.fsStyle & BTNS_SEP) || (button.fsState & TBSTATE_HIDDEN) ||
+					!::SendMessage(hWnd, TB_GETITEMRECT, index, reinterpret_cast<LPARAM>(&buttonRect))) continue;
+				if (::PtInRect(&buttonRect, point)) {
+					hitCommand = button.idCommand;
+					break;
+				}
+			}
+			if (hitCommand == RAINBOW_BRACKET_BUTTON) {
 				HMENU menu = ::CreatePopupMenu();
 				if (menu) {
 					const bool enabled = CEditView::IsRainbowUnmatchedHighlightEnabled();
@@ -531,9 +541,8 @@ LRESULT CALLBACK CMainToolBar::ToolBarWndProc(HWND hWnd, UINT msg, WPARAM wParam
 				}
 				return 0L;
 			}
-			if (index >= 0 && ::SendMessage(hWnd, TB_GETBUTTON, index, reinterpret_cast<LPARAM>(&button)) &&
-				button.idCommand >= WORDMARKER_BUTTON_BASE && button.idCommand < WORDMARKER_AUTO_BUTTON) {
-				self->HandleMarkerColorChange(button.idCommand);
+			if (hitCommand >= WORDMARKER_BUTTON_BASE && hitCommand < WORDMARKER_AUTO_BUTTON) {
+				self->HandleMarkerColorChange(hitCommand);
 				return 0L;
 			}
 			self->ShowEnhancementToolbarMenu(point);

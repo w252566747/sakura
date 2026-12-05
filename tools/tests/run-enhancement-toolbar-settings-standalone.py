@@ -56,6 +56,14 @@ def check_toolbar_wiring() -> None:
     )[0]
     assert "markers.NextColor(palette)" in marker_color_handler
     assert "ChooseColorW" not in marker_color_handler
+    right_click_handler = toolbar.split("case WM_RBUTTONDOWN:", 1)[1].split(
+        "case WM_RBUTTONUP:", 1
+    )[0]
+    assert "TB_BUTTONCOUNT" in right_click_handler
+    assert "TB_GETITEMRECT" in right_click_handler
+    assert "PtInRect(&buttonRect, point)" in right_click_handler
+    assert "HandleMarkerColorChange(hitCommand)" in right_click_handler
+    assert "TB_HITTEST" not in right_click_handler
     layout_handler = toolbar.split("void CMainToolBar::LayoutMarkerControls()", 1)[1].split(
         "void CMainToolBar::HandleMarkerColorChange", 1
     )[0]
