@@ -183,9 +183,24 @@ def main() -> int:
     def click_toolbar_button(toolbar, index: int) -> None:
         # The generic ButtonWrapper exposes the toolbar HWND state, not fsState.
         item = toolbar.button(index).rectangle()
-        owner = win32gui.GetWindowRect(toolbar.handle)
-        x = owner[0] + (item.left + item.right) // 2
-        y = owner[1] + (item.top + item.bottom) // 2
+        left, top, right, bottom = win32gui.GetWindowRect(toolbar.handle)
+        if (0 <= item.left < item.right <= right - left and
+                0 <= item.top < item.bottom <= bottom - top):
+            # Some pywinauto versions return toolbar-local coordinates.
+            x = left + (item.left + item.right) // 2
+            y = top + (item.top + item.bottom) // 2
+        elif (left <= item.left < item.right <= right and
+                top <= item.top < item.bottom <= bottom):
+            # Other versions return screen coordinates; do not add the owner
+            # offset a second time or the click lands in the editor instead.
+            x = (item.left + item.right) // 2
+            y = (item.top + item.bottom) // 2
+        else:
+            raise AssertionError(
+                f"toolbar button rectangle is outside both coordinate spaces: "
+                f"button={(item.left, item.top, item.right, item.bottom)!r}, "
+                f"toolbar={(left, top, right, bottom)!r}"
+            )
         mouse.click(button="left", coords=(x, y))
 
     def toggle_toolbar_visibility_menu(toolbar, item_index: int) -> None:
