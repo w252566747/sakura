@@ -183,9 +183,24 @@ def main() -> int:
     def click_toolbar_button(toolbar, index: int) -> None:
         # The generic ButtonWrapper exposes the toolbar HWND state, not fsState.
         item = toolbar.button(index).rectangle()
-        owner = win32gui.GetWindowRect(toolbar.handle)
-        x = owner[0] + (item.left + item.right) // 2
-        y = owner[1] + (item.top + item.bottom) // 2
+        left, top, right, bottom = win32gui.GetWindowRect(toolbar.handle)
+        if (0 <= item.left < item.right <= right - left and
+                0 <= item.top < item.bottom <= bottom - top):
+            # Some pywinauto versions return toolbar-local coordinates.
+            x = left + (item.left + item.right) // 2
+            y = top + (item.top + item.bottom) // 2
+        elif (left <= item.left < item.right <= right and
+                top <= item.top < item.bottom <= bottom):
+            # Other versions return screen coordinates; do not add the owner
+            # offset a second time or the click lands in the editor instead.
+            x = (item.left + item.right) // 2
+            y = (item.top + item.bottom) // 2
+        else:
+            raise AssertionError(
+                f"toolbar button rectangle is outside both coordinate spaces: "
+                f"button={(item.left, item.top, item.right, item.bottom)!r}, "
+                f"toolbar={(left, top, right, bottom)!r}"
+            )
         mouse.click(button="left", coords=(x, y))
 
     def toggle_toolbar_visibility_menu(toolbar, item_index: int) -> None:
@@ -385,6 +400,52 @@ def main() -> int:
         mouse.move(coords=(toolbar_left - 12, toolbar_top - 12))
         time.sleep(0.1)
         screen_capture = ImageGrab.grab().convert("RGB")
+
+        def assert_centered_toolbar_label(command_id: int, image_name: str):
+            control = toolbar_button(window, command_id)
+            if control is None:
+                raise AssertionError(f"toolbar button 0x{command_id:04X} is not visible")
+            toolbar, button_index = control
+            button_rect = toolbar.button(button_index).rectangle()
+            left, top, right, bottom = win32gui.GetWindowRect(toolbar.handle)
+            if (0 <= button_rect.left < button_rect.right <= right - left and
+                    0 <= button_rect.top < button_rect.bottom <= bottom - top):
+                box = (left + button_rect.left, top + button_rect.top,
+                       left + button_rect.right, top + button_rect.bottom)
+            elif (left <= button_rect.left < button_rect.right <= right and
+                    top <= button_rect.top < button_rect.bottom <= bottom):
+                box = (button_rect.left, button_rect.top, button_rect.right, button_rect.bottom)
+            else:
+                raise AssertionError(
+                    f"toolbar button 0x{command_id:04X} rectangle is outside its toolbar: "
+                    f"button={(button_rect.left, button_rect.top, button_rect.right, button_rect.bottom)!r}, "
+                    f"toolbar={(left, top, right, bottom)!r}"
+                )
+            crop = screen_capture.crop(box)
+            crop.save(output / image_name)
+            dark = [
+                (x, y) for y in range(2, crop.height - 2) for x in range(3, crop.width - 3)
+                if max(crop.getpixel((x, y))) < 180
+            ]
+            if not dark:
+                raise AssertionError(f"toolbar button 0x{command_id:04X} label was not drawn")
+            text_center = ((min(x for x, _ in dark) + max(x for x, _ in dark) + 1) / 2,
+                           (min(y for _, y in dark) + max(y for _, y in dark) + 1) / 2)
+            button_center = (crop.width / 2, crop.height / 2)
+            centered = (abs(text_center[0] - button_center[0]) <= 1.5 and
+                        abs(text_center[1] - button_center[1]) <= 1.5)
+            if not centered:
+                raise AssertionError(
+                    f"toolbar text is not centered for 0x{command_id:04X}: "
+                    f"text_center={text_center!r}, button_center={button_center!r}"
+                )
+            return {"text_center": text_center, "button_center": button_center}
+
+        other_centered_labels = {
+            "curl_syntax": assert_centered_toolbar_label(0x7CFF, "01-curl-syntax-button.png"),
+            "codefold": assert_centered_toolbar_label(0x7CF5, "01-codefold-button.png"),
+            "filter": assert_centered_toolbar_label(0x7CF6, "01-filter-button.png"),
+        }
         if (item_box[0] < 0 or item_box[1] < 0 or
                 item_box[2] > screen_capture.width or item_box[3] > screen_capture.height):
             raise AssertionError(
@@ -423,22 +484,35 @@ def main() -> int:
         text_left = min(x for x, _ in dark_pixels)
         text_right = max(x for x, _ in dark_pixels)
         text_center = (text_left + text_right + 1) / 2
-        # The visible ink bounds of Japanese glyphs are optically asymmetric;
-        # the renderer uses DT_CENTER, so allow a few pixels around the visual
-        # ink center while still rejecting a clearly left-aligned label.
-        if abs(text_center - item_capture.width / 2) > 5:
-            raise AssertionError(
-                f"rainbow button label is not centered: text center={text_center:.1f}, "
-                f"button center={item_capture.width / 2:.1f}"
-            )
+        text_top = min(y for _, y in dark_pixels)
+        text_bottom = max(y for _, y in dark_pixels)
+        text_center_y = (text_top + text_bottom + 1) / 2
+        button_center_x = item_capture.width / 2
+        button_center_y = item_capture.height / 2
+        toolbar_label_centered = (
+            abs(text_center - button_center_x) <= 1.5 and
+            abs(text_center_y - button_center_y) <= 1.5
+        )
+        evidence["rainbow_button_label_centering"] = {
+            "centered_by_pixel_bounds": toolbar_label_centered,
+            "text_center": [text_center, text_center_y],
+            "button_center": [button_center_x, button_center_y],
+        }
         if not rainbow_was_checked:
             click_toolbar_button(rainbow_toolbar, rainbow_index)
         record("rainbow_button_selected_custom_draw", image="01-rainbow-selected-button.png",
                interior_rgb=list(center_pixel), bevel_samples=len(perimeter_pixels),
-               label_center=text_center, button_width=item_capture.width)
+               label_center=text_center, button_center=button_center_x,
+               centered_by_pixel_bounds=toolbar_label_centered, button_width=item_capture.width)
+        if not toolbar_label_centered:
+            raise AssertionError(
+                "括弧色 toolbar label is not centered in its button: "
+                f"text_center=({text_center:.1f},{text_center_y:.1f}), "
+                f"button_center=({button_center_x:.1f},{button_center_y:.1f})"
+            )
 
-        visibility_commands = [0x7CFF, 0x7CFD, 0x7D23, 0x7CF6, 31575]
-        visibility_menu_indices = [0, 1, 2, 3, 5]  # Menu item 4 is the separator.
+        visibility_commands = [0x7CFF, 0x7CFD, 0x7CF5, 0x7CF6, 0x7D21]  # WORDMARKER_CLEAR_BUTTON
+        visibility_menu_indices = [0, 1, 2, 3, 7]  # Menu items 4 and 6 are separators.
         visibility_before = {command: toolbar_state(rainbow_toolbar, command) & 0x08
                              for command in visibility_commands}
         toolbar_rectangles_before = toolbar_button_rectangles(rainbow_toolbar, visibility_commands)
@@ -500,14 +574,16 @@ def main() -> int:
         if not any("フルパスをコピー" in label for label in menu_labels):
             raise AssertionError(f"title-bar system menu is missing full-path copy: {menu_labels!r}")
         click_system_menu_command(hwnd, 0x1F00)
-        if clipboard_text() != sample.name:
-            raise AssertionError(f"filename copy returned {clipboard_text()!r}, expected {sample.name!r}")
+        copied_filename = wait_clipboard_text(sample.name)
+        if copied_filename != sample.name:
+            raise AssertionError(f"filename copy returned {copied_filename!r}, expected {sample.name!r}")
         mouse.click(button="right", coords=(titlebar_left + 120, titlebar_top + 12))
         time.sleep(0.2)
         click_system_menu_command(hwnd, 0x1F10)
-        if clipboard_text() != str(sample.resolve()):
+        copied_full_path = wait_clipboard_text(str(sample.resolve()))
+        if copied_full_path != str(sample.resolve()):
             raise AssertionError(
-                f"full-path copy returned {clipboard_text()!r}, expected {str(sample.resolve())!r}"
+                f"full-path copy returned {copied_full_path!r}, expected {str(sample.resolve())!r}"
             )
         record("titlebar_filename_and_full_path_copy", filename=sample.name, full_path=str(sample.resolve()))
 
@@ -702,8 +778,16 @@ def main() -> int:
             time.sleep(0.05)
         if win32gui.IsWindowVisible(cancel_button) or not win32gui.IsWindowVisible(run_button):
             raise AssertionError("empty filter search did not return to the idle Clear state")
-        if toolbar_state(filter_toolbar, 0x7CF6) & 0x01:
-            raise AssertionError("empty filter search did not turn off the フィルター toolbar button")
+        filter_state_deadline = time.time() + 3
+        filter_state = toolbar_state(filter_toolbar, 0x7CF6)
+        while time.time() < filter_state_deadline and filter_state & 0x01:
+            time.sleep(0.05)
+            filter_state = toolbar_state(filter_toolbar, 0x7CF6)
+        if filter_state & 0x01:
+            raise AssertionError(
+                "empty filter search did not turn off the フィルター toolbar button: "
+                f"TB_GETSTATE={filter_state:#x}"
+            )
         copy_entire_document(window.handle, window)
         expected_empty_filter_document = filter_saved.decode("ascii")
         copied_empty_filter_document = wait_clipboard_text(expected_empty_filter_document)
@@ -1280,15 +1364,149 @@ def main() -> int:
             raise AssertionError(f"keyboard selection did not show its occurrence count: {keyboard_selection_status!r}")
         window.capture_as_image().save(output / "07-keyboard-selection-occurrence-count.png")
         marker_crop = selection_image.convert("RGB").crop((32, 90, 210, 108))
-        warm_marker_pixels = sum(
+        pale_green_marker_pixels = sum(
             1 for red, green, blue in marker_crop.getdata()
-            if red >= 180 and red - green >= 35 and green >= 45 and blue <= 110
+            if green >= 220 and green - red >= 12 and green - blue >= 12
         )
-        if warm_marker_pixels < 12:
+        if pale_green_marker_pixels < 12:
             raise AssertionError(
-                "automatic same-word highlighting was not visible in the real editor screenshot: "
-                f"warm marker pixels={warm_marker_pixels}"
+                "automatic same-word highlighting was not pale green in the real editor screenshot: "
+                f"pale green marker pixels={pale_green_marker_pixels}"
             )
+
+        # Add the selected word through the actual editor context menu and
+        # verify that its fixed-marker toolbar button becomes visible at once.
+        window.double_click_input(coords=(90, 242))
+        window.type_keys("^c")
+        selected_for_fixed_marker = clipboard_text()
+        if selected_for_fixed_marker != "GUI-SMOKE-HYPHEN":
+            raise AssertionError(
+                f"context-menu marker setup selected unexpected text: {selected_for_fixed_marker!r}"
+            )
+        window.right_click_input(coords=(90, 242))
+        popup_deadline = time.time() + 3
+        popup = 0
+        while time.time() < popup_deadline:
+            popup = win32gui.FindWindow("#32768", None)
+            if popup and win32gui.IsWindowVisible(popup):
+                break
+            time.sleep(0.05)
+        if not popup or not win32gui.IsWindowVisible(popup):
+            raise AssertionError("right-clicking the selected word did not open the editor context menu")
+        popup_menu = int(win32gui.SendMessage(popup, 0x01E1, 0, 0))  # MN_GETHMENU
+        marker_menu_index = next((
+            index for index in range(win32gui.GetMenuItemCount(popup_menu))
+            if menu_item_text(popup_menu, index) == "選択語を固定マーカーに追加"
+        ), -1) if popup_menu else -1
+        if marker_menu_index < 0:
+            raise AssertionError("editor context menu did not contain the fixed-marker command")
+        root_marker_index = next((
+            index for index in range(win32gui.GetMenuItemCount(popup_menu))
+            if menu_item_text(popup_menu, index) == "マーカー"
+        ), -1) if popup_menu else -1
+        if root_marker_index < 0:
+            raise AssertionError("editor context menu did not contain the Marker submenu")
+        empty_marker_menu = win32gui.GetSubMenu(popup_menu, root_marker_index)
+        if not empty_marker_menu or win32gui.GetMenuItemCount(empty_marker_menu) == 0:
+            raise AssertionError("empty Marker submenu disappeared instead of showing its empty-state item")
+        add_command_state = win32gui.GetMenuState(popup_menu, 2060, win32con.MF_BYCOMMAND)
+        if add_command_state == -1 or add_command_state & win32con.MF_GRAYED:
+            raise AssertionError(
+                "the Marker add command is disabled in the editor context menu: "
+                f"state={add_command_state:#x}"
+            )
+        click_menu_position(window.handle, popup_menu, marker_menu_index)
+        marker_deadline = time.time() + 3
+        marker_control = toolbar_button(window, 0x7D00)
+        while time.time() < marker_deadline and (
+            marker_control is None or toolbar_state(marker_control[0], 0x7D00) & 0x08
+        ):
+            time.sleep(0.05)
+            marker_control = toolbar_button(window, 0x7D00)
+        if marker_control is None or toolbar_state(marker_control[0], 0x7D00) & 0x08:
+            raise AssertionError(
+                "adding a selected word from the right-click menu did not show its fixed Marker button"
+            )
+        marker_rect = marker_control[0].button(marker_control[1]).rectangle()
+        if marker_rect.right <= marker_rect.left or marker_rect.bottom <= marker_rect.top:
+            raise AssertionError("fixed Marker toolbar control has no visible rectangle after adding a word")
+        marker_toolbar_rect = marker_control[0].button(marker_control[1]).rectangle()
+        toolbar_left, toolbar_top, toolbar_right, toolbar_bottom = win32gui.GetWindowRect(marker_control[0].handle)
+        if (0 <= marker_toolbar_rect.left < marker_toolbar_rect.right <= toolbar_right - toolbar_left and
+                0 <= marker_toolbar_rect.top < marker_toolbar_rect.bottom <= toolbar_bottom - toolbar_top):
+            marker_box = (toolbar_left + marker_toolbar_rect.left, toolbar_top + marker_toolbar_rect.top,
+                          toolbar_left + marker_toolbar_rect.right, toolbar_top + marker_toolbar_rect.bottom)
+        else:
+            marker_box = (marker_toolbar_rect.left, marker_toolbar_rect.top,
+                          marker_toolbar_rect.right, marker_toolbar_rect.bottom)
+        marker_label_pixels = 0
+        marker_toolbar_image = ImageGrab.grab().convert("RGB")
+        marker_deadline = time.time() + 3
+        while time.time() < marker_deadline:
+            marker_toolbar_image = ImageGrab.grab().convert("RGB")
+            marker_crop = marker_toolbar_image.crop(marker_box)
+            marker_label_pixels = sum(
+                1 for red, green, blue in marker_crop.getdata()
+                if max(red, green, blue) < 180
+            )
+            if marker_label_pixels >= 8:
+                break
+            time.sleep(0.05)
+        marker_toolbar_image.crop(marker_box).save(output / "07-fixed-marker-toolbar-button.png")
+        if marker_label_pixels < 8:
+            raise AssertionError(
+                "the added fixed Marker toolbar button has no visible text or image: "
+                f"dark_pixels={marker_label_pixels}, rectangle={marker_box!r}"
+            )
+        record("context_menu_fixed_marker_appears_in_toolbar", marker_command="0x7D00",
+               selected_word=selected_for_fixed_marker, visible_dark_pixels=marker_label_pixels)
+
+        # Adding an already registered word is idempotent; it must not remove
+        # the marker or make its submenu entries disappear.
+        window.right_click_input(coords=(90, 242))
+        popup_deadline = time.time() + 3
+        popup = 0
+        while time.time() < popup_deadline:
+            popup = win32gui.FindWindow("#32768", None)
+            if popup and win32gui.IsWindowVisible(popup):
+                break
+            time.sleep(0.05)
+        if not popup or not win32gui.IsWindowVisible(popup):
+            raise AssertionError("reopening the right-click menu after adding a Marker failed")
+        popup_menu = int(win32gui.SendMessage(popup, 0x01E1, 0, 0))
+        root_marker_index = next((
+            index for index in range(win32gui.GetMenuItemCount(popup_menu))
+            if menu_item_text(popup_menu, index) == "マーカー"
+        ), -1) if popup_menu else -1
+        marker_menu = win32gui.GetSubMenu(popup_menu, root_marker_index) if root_marker_index >= 0 else 0
+        marker_submenu_index = next((
+            index for index in range(win32gui.GetMenuItemCount(marker_menu))
+            if menu_item_text(marker_menu, index).startswith("色変更：GUI-SMOKE-HYPHEN")
+        ), -1) if marker_menu else -1
+        per_marker_menu = win32gui.GetSubMenu(marker_menu, marker_submenu_index) if marker_submenu_index >= 0 else 0
+        per_marker_items = [menu_item_text(per_marker_menu, index)
+                            for index in range(win32gui.GetMenuItemCount(per_marker_menu))] if per_marker_menu else []
+        if ("解除" not in per_marker_items or "次の色に変更" not in per_marker_items or
+                "色を選択..." not in per_marker_items):
+            raise AssertionError(
+                "Marker submenu actions disappeared after adding a word: "
+                f"items={per_marker_items!r}"
+            )
+        add_again_index = next((
+            index for index in range(win32gui.GetMenuItemCount(popup_menu))
+            if menu_item_text(popup_menu, index) == "選択語を固定マーカーに追加"
+        ), -1)
+        if add_again_index < 0:
+            raise AssertionError("the idempotent Marker add command disappeared from the context menu")
+        click_menu_position(window.handle, popup_menu, add_again_index)
+        time.sleep(0.3)
+        marker_control = toolbar_button(window, 0x7D00)
+        if marker_control is None or toolbar_state(marker_control[0], 0x7D00) & 0x08:
+            raise AssertionError("adding the same fixed Marker twice removed or hid its toolbar button")
+        window.type_keys("{ESC}")
+        record("fixed_marker_submenu_actions_remain_after_add", marker_word=selected_for_fixed_marker,
+               submenu_items=per_marker_items)
+
         # Restore the runner's original values after proving the feature.
         window.menu_select("Option->Common Settings")
         settings = app.window(title="Common Setting")
@@ -1494,6 +1712,69 @@ def main() -> int:
         app.wait_for_process_exit(timeout=20)
         record("close_curl_test_application")
 
+        bracket_sample = output / "gui-smoke-bracket-box.cpp"
+        bracket_sample.write_bytes(b"()\r\n()\r\nx\r\n")
+        app = Application(backend="win32").start(f'"{exe}" "{bracket_sample}"', timeout=30)
+        window = app.top_window()
+        window.wait("visible enabled", timeout=45)
+        deadline = time.time() + 10
+        while bracket_sample.name.casefold() not in window.window_text().casefold() and time.time() < deadline:
+            time.sleep(0.2)
+            window = app.top_window()
+        if bracket_sample.name.casefold() not in window.window_text().casefold():
+            raise AssertionError(f"Sakura did not open the bracket-box fixture: {window.window_text()!r}")
+        window.set_focus()
+        window.maximize()
+        bracket_control = toolbar_button(window, 0x7CFD)
+        if bracket_control is None:
+            raise AssertionError("rainbow bracket toolbar button was not present for the paired-box test")
+        bracket_toolbar, bracket_index = bracket_control
+        if not (toolbar_state(bracket_toolbar, 0x7CFD) & 0x01):
+            click_toolbar_button(bracket_toolbar, bracket_index)
+        time.sleep(0.3)
+        window.click_input(coords=(44, 124))  # Move to a line with no brackets for the baseline.
+        window.type_keys("{HOME}")
+        time.sleep(0.2)
+        bracket_box_baseline = window.capture_as_image()
+        window.click_input(coords=(44, 92))  # First line's closing parenthesis.
+        time.sleep(0.3)
+        first_pair_image = window.capture_as_image()
+        window.click_input(coords=(44, 108))  # Second line's closing parenthesis.
+        time.sleep(0.3)
+        second_pair_image = window.capture_as_image()
+        first_pair_box = (28, 88, 46, 110)
+        second_pair_box = (28, 104, 46, 126)
+
+        def black_frame_pixels(image, box):
+            return sum(
+                1 for red, green, blue in image.convert("RGB").crop(box).getdata()
+                if max(red, green, blue) < 40
+            )
+
+        baseline_first_black = black_frame_pixels(bracket_box_baseline, first_pair_box)
+        baseline_second_black = black_frame_pixels(bracket_box_baseline, second_pair_box)
+        first_box_activation = black_frame_pixels(first_pair_image, first_pair_box) - baseline_first_black
+        second_box_activation = black_frame_pixels(second_pair_image, second_pair_box) - baseline_second_black
+        stale_first_box_pixels = black_frame_pixels(second_pair_image, first_pair_box) - baseline_first_black
+        if first_box_activation < 8 or second_box_activation < 8:
+            raise AssertionError(
+                "clicking each parenthesis did not visibly frame its matching half: "
+                f"new black border pixels: first={first_box_activation}, second={second_box_activation}"
+            )
+        if stale_first_box_pixels >= first_box_activation * 0.5:
+            raise AssertionError(
+                "the previous parenthesis frame remained after switching to another pair: "
+                f"old black border pixels={stale_first_box_pixels}, "
+                f"original active-frame pixels={first_box_activation}"
+            )
+        record("only_latest_rainbow_bracket_pair_is_framed",
+               first_pair_frame_pixels=first_box_activation,
+               second_pair_frame_pixels=second_box_activation,
+               stale_first_frame_pixels=stale_first_box_pixels)
+        window.close()
+        app.wait_for_process_exit(timeout=20)
+        record("close_bracket_box_test_application")
+
         fold_sample = output / "gui-smoke-fold.cpp"
         fold_original = (
             "int main() {\r\n"
@@ -1524,24 +1805,40 @@ def main() -> int:
         time.sleep(0.3)
         window.maximize()
         window.click_input(coords=(90, 92))
-        fold_control = toolbar_button(window, 31575)  # F_CODEFOLD_TOGGLE
+        fold_control = toolbar_button(window, 0x7CF5)  # CODEFOLD_BUTTON
         if fold_control is None:
             raise AssertionError("code-fold toolbar button was not found")
         fold_toolbar, fold_index = fold_control
-        if not (toolbar_state(fold_toolbar, 31575) & 0x04):
+        if not (toolbar_state(fold_toolbar, 0x7CF5) & 0x04):
             raise AssertionError("折りたたみ toolbar action is disabled while folding is at its default-off state")
         fold_initial = window.capture_as_image()
+        fold_initial.save(output / "15-fold-feature-before-toggle.png")
         click_toolbar_button(fold_toolbar, fold_index)
         time.sleep(0.3)
+        # Restore the same editor focus/caret position before comparing. The
+        # toolbar command temporarily takes focus, which changes caret paint.
+        window.click_input(coords=(90, 92))
+        time.sleep(0.2)
         fold_first_click = window.capture_as_image()
-        if not (toolbar_state(fold_toolbar, 31575) & 0x01):
-            raise AssertionError("折りたたみ toolbar button did not stay sunken after collapsing")
-        first_click_change = sum(ImageStat.Stat(ImageChops.difference(
-            fold_initial.convert("RGB").crop((25, 80, 700, 300)),
-            fold_first_click.convert("RGB").crop((25, 80, 700, 300)),
-        )).sum)
-        if first_click_change < 1000:
-            raise AssertionError("the first 折りたたみ click did not enable and fold the current block")
+        fold_first_click.save(output / "15-fold-feature-after-toggle.png")
+        if not (toolbar_state(fold_toolbar, 0x7CF5) & 0x01):
+            raise AssertionError("折りたたみ toolbar button did not stay sunken after enabling folding")
+        final_line_box = (60, 170, 700, 240)
+        final_line_before = sum(
+            1 for pixel in fold_initial.convert("RGB").crop(final_line_box).getdata()
+            if max(pixel) < 128
+        )
+        final_line_after = sum(
+            1 for pixel in fold_first_click.convert("RGB").crop(final_line_box).getdata()
+            if max(pixel) < 128
+        )
+        if final_line_before < 8 or final_line_after < 8:
+            raise AssertionError(
+                "the 折りたたみ toolbar toggle hid the fixture's final source line: "
+                f"dark_pixels_before={final_line_before}, after={final_line_after}"
+            )
+        record("code_fold_toolbar_only_enables_feature", final_line_dark_pixels_before=final_line_before,
+               final_line_dark_pixels_after=final_line_after)
         window.menu_select("Option->Common Settings")
         settings = app.window(title="Common Setting")
         settings.wait("visible enabled", timeout=15)
@@ -1550,7 +1847,6 @@ def main() -> int:
             raise AssertionError("using 折りたたみ did not enable the code-fold feature")
         settings.child_window(control_id=2).click_input()
         settings.wait_not("visible", timeout=10)
-        click_toolbar_button(fold_toolbar, fold_index)
         time.sleep(0.3)
         fold_before = window.capture_as_image()
         # The chevron sits in a wider two-column gutter; test the second column too.
@@ -1574,7 +1870,7 @@ def main() -> int:
             raise AssertionError("clicking the right edge of the fold gutter did not restore the block")
         if fold_sample.read_bytes() != fold_original:
             raise AssertionError("gutter folding changed the source file")
-        click_toolbar_button(fold_toolbar, fold_index)
+        window.click_input(coords=(15, 92))  # collapse the same block for selection regressions
         time.sleep(0.5)
         fold_collapsed = window.capture_as_image()
         fold_collapsed.save(output / "16-codefold-collapsed.png")
@@ -1586,6 +1882,58 @@ def main() -> int:
             raise AssertionError(f"code-fold toolbar action did not visibly change the editor: {fold_change}")
         if fold_sample.read_bytes() != fold_original:
             raise AssertionError("collapsing a block changed the saved source text")
+        # Only compare the area where the hidden body lines would be drawn.
+        # Selection highlighting/caret changes on the visible header or closing
+        # line must not be mistaken for the fold opening.
+        hidden_content_box = (25, 124, 700, 300)
+        fold_hidden_expand_delta = sum(ImageStat.Stat(ImageChops.difference(
+            fold_collapsed.convert("RGB").crop(hidden_content_box),
+            gutter_expanded.convert("RGB").crop(hidden_content_box),
+        )).sum)
+        if fold_hidden_expand_delta < 1000:
+            raise AssertionError("GUI fixture does not expose a measurable hidden fold body")
+
+        def assert_hidden_body_stays_collapsed(image, action):
+            delta = sum(ImageStat.Stat(ImageChops.difference(
+                fold_collapsed.convert("RGB").crop(hidden_content_box),
+                image.convert("RGB").crop(hidden_content_box),
+            )).sum)
+            if delta >= fold_hidden_expand_delta * 0.5:
+                raise AssertionError(
+                    f"{action} expanded the collapsed block's hidden body: "
+                    f"hidden-content delta={delta}, expand delta={fold_hidden_expand_delta}"
+                )
+            return delta
+
+        # A partial drag selection must leave the hidden block collapsed too.
+        window.drag_mouse_input(src=(60, 92), dst=(160, 92))
+        time.sleep(0.3)
+        fold_after_mouse_selection = window.capture_as_image()
+        mouse_selection_fold_delta = assert_hidden_body_stays_collapsed(
+            fold_after_mouse_selection, "partial mouse selection on the header line")
+        # Also select the visible closing delimiter. It belongs to the parser's
+        # inclusive logical fold range, so passive coordinate conversion must
+        # not expand the block just because the selection ends on this row.
+        window.click_input(coords=(15, 92))  # expand from the header row
+        window.click_input(coords=(15, 92))  # restore the collapsed baseline
+        time.sleep(0.3)
+        fold_collapsed_closing_line = window.capture_as_image()
+        window.drag_mouse_input(src=(46, 108), dst=(90, 108))
+        time.sleep(0.3)
+        fold_after_closing_line_selection = window.capture_as_image()
+        closing_line_selection_delta = assert_hidden_body_stays_collapsed(
+            fold_after_closing_line_selection, "partial mouse selection on the visible closing line")
+        record("mouse_selection_preserves_code_folds", header_pixel_delta=mouse_selection_fold_delta,
+               closing_line_pixel_delta=closing_line_selection_delta)
+        # Selecting the complete logical document must preserve collapsed
+        # regions. Deselect at the EOF, then compare against the collapsed view.
+        window.set_focus()
+        win32gui.SendMessage(window.handle, win32con.WM_COMMAND, 30401, 0)  # F_SELECTALL
+        time.sleep(0.2)
+        fold_after_select_all = window.capture_as_image()
+        select_all_fold_delta = assert_hidden_body_stays_collapsed(
+            fold_after_select_all, "selecting the whole document")
+        record("select_all_preserves_code_folds", pixel_delta=select_all_fold_delta)
         rainbow_control = toolbar_button(window, 0x7CFD)
         if rainbow_control is None:
             raise AssertionError("rainbow bracket toolbar button was not present beside the fold control")
@@ -1604,11 +1952,9 @@ def main() -> int:
                 "enabling rainbow brackets expanded or substantially changed the folded block: "
                 f"fold delta={fold_change}, interaction delta={interaction_change}"
             )
-        click_toolbar_button(fold_toolbar, fold_index)
+        window.click_input(coords=(15, 92))
         time.sleep(0.3)
         fold_expanded = window.capture_as_image()
-        if toolbar_state(fold_toolbar, 31575) & 0x01:
-            raise AssertionError("折りたたみ toolbar button stayed sunken after expanding")
         fold_expanded.save(output / "17-codefold-expanded.png")
         fold_expand_change_with_rainbow = sum(ImageStat.Stat(ImageChops.difference(
             folded_with_rainbow.convert("RGB").crop((25, 80, 700, 300)),
@@ -1616,7 +1962,7 @@ def main() -> int:
         )).sum)
         if fold_expand_change_with_rainbow < 1000:
             raise AssertionError(
-                "code-fold expand action did not visibly restore the block while rainbow brackets were enabled: "
+            "clicking the fold gutter did not visibly restore the block while rainbow brackets were enabled: "
                 f"delta={fold_expand_change_with_rainbow}"
             )
         click_toolbar_button(rainbow_toolbar, rainbow_index)

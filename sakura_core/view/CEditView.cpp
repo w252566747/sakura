@@ -1742,13 +1742,16 @@ int	CEditView::CreatePopUpMenuSub( HMENU hMenu, int nMenuIdx, int* pParentMenus,
 				auto itemMenu = ::CreatePopupMenu();
 				::AppendMenuW(itemMenu, MF_STRING, IDM_WORDMARKER_REMOVE_BASE + static_cast<UINT>(index), L"解除");
 				::AppendMenuW(itemMenu, MF_STRING, IDM_WORDMARKER_COLOR_BASE + static_cast<UINT>(index), L"次の色に変更");
+				::AppendMenuW(itemMenu, MF_STRING, IDM_WORDMARKER_PICK_COLOR_BASE + static_cast<UINT>(index), L"色を選択...");
 				::AppendMenuW(markerMenu, MF_POPUP, reinterpret_cast<UINT_PTR>(itemMenu), label.c_str());
 			}
 			::AppendMenuW(markerMenu, MF_SEPARATOR, 0, nullptr);
 			::AppendMenuW(markerMenu, MF_STRING, IDM_WORDMARKER_CLEAR, L"固定マーカーをすべて解除");
+		} else {
+			::AppendMenuW(markerMenu, MF_STRING | MF_GRAYED, 0, L"固定マーカーはありません");
 		}
 		::AppendMenuW(hMenu, MF_SEPARATOR, 0, nullptr);
-		::AppendMenuW(hMenu, MF_STRING, IDM_WORDMARKER_TOGGLE, L"選択語を固定マーカーに追加／解除");
+		::AppendMenuW(hMenu, MF_STRING, IDM_WORDMARKER_TOGGLE, L"選択語を固定マーカーに追加");
 		::AppendMenuW(hMenu, MF_POPUP, reinterpret_cast<UINT_PTR>(markerMenu), L"マーカー");
 	}
 
@@ -1761,6 +1764,15 @@ int	CEditView::CreatePopUpMenuSub( HMENU hMenu, int nMenuIdx, int* pParentMenus,
 	int cMenuItems = ::GetMenuItemCount( hMenu );
 	for (int nPos = 0; nPos < cMenuItems; nPos++) {
 		EFunctionCode	id = (EFunctionCode)::GetMenuItemID(hMenu, nPos);
+		const UINT command = static_cast<UINT>(id);
+		// Marker menu commands are not Sakura function codes. Leave their
+		// enabled state alone instead of letting IsFuncEnable gray them out.
+		if (command == IDM_WORDMARKER_TOGGLE || command == IDM_WORDMARKER_CLEAR ||
+			(command >= IDM_WORDMARKER_REMOVE_BASE && command < IDM_WORDMARKER_REMOVE_BASE + 32) ||
+			(command >= IDM_WORDMARKER_COLOR_BASE && command < IDM_WORDMARKER_COLOR_BASE + 32) ||
+			(command >= IDM_WORDMARKER_PICK_COLOR_BASE && command < IDM_WORDMARKER_PICK_COLOR_BASE + 32)) {
+			continue;
+		}
 		UINT		fuFlags;
 		/* 機能が利用可能か調べる */
 		//	Jan.  8, 2006 genta 機能が有効な場合には明示的に再設定しないようにする．

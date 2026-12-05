@@ -52,18 +52,26 @@ void CDocEditor::SetModified( bool flag, bool redraw)
 		GetEditWnd().UpdateCaption();
 }
 
-void CDocEditor::OnBeforeLoad([[maybe_unused]] SLoadInfo* sLoadInfo)
+void CDocEditor::OnBeforeLoad(SLoadInfo* sLoadInfo)
 {
 	GetEditWnd().NotifyRealtimeFilterDocumentLoading(m_pcDocRef);
 	//ビューのテキスト選択解除
 	GetEditWnd().Views_DisableSelectArea(true);
+	// Keep this document's fold state when reloading the same file. Clear it
+	// before a different file is loaded into the same document object.
+	const bool sameNamedFile = sLoadInfo && sLoadInfo->cFilePath.IsValidPath()
+		&& m_pcDocRef->m_cDocFile.GetFilePathClass().IsValidPath()
+		&& sLoadInfo->IsSamePath(m_pcDocRef->m_cDocFile.GetFilePath());
+	if (!sameNamedFile)
+		m_pcDocRef->m_cLayoutMgr.ResetCodeFolds();
 }
 
 void CDocEditor::OnAfterLoad(const SLoadInfo& sLoadInfo)
 {
 	CEditDoc* pcDoc = GetListeningDoc();
-	// ファイル切り替え後に前文書の行番号ベースの折りたたみ状態を持ち越さない。
-	pcDoc->m_cLayoutMgr.ResetCodeFolds();
+	// Reparse fold regions after loading. When this is the same path, retain only
+	// collapsed ranges that still match the new document structure.
+	pcDoc->m_cLayoutMgr.ResetCodeFolds(true);
 	const STypeConfig& type = pcDoc->m_cDocType.GetDocumentAttribute();
 
 	if (type.m_bDetectIndentationStyleOnFileLoad) {

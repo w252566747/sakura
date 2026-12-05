@@ -83,7 +83,7 @@ void CViewCommander::Command_SELECTALL( void )
 	//int nX, nY;
 	CLayoutRange sRange;
 	sRange.SetFrom(CLayoutPoint(0,0));
-	GetDocument()->m_cLayoutMgr.GetEndLayoutPos(sRange.GetToPointer());
+	GetDocument()->m_cLayoutMgr.GetEndLayoutPos(sRange.GetToPointer(), false);
 	m_pCommanderView->GetSelectionInfo().SetSelectArea( sRange );
 
 	/* 選択領域描画 */

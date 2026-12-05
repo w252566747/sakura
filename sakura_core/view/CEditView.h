@@ -86,6 +86,7 @@ constexpr int IDM_WORDMARKER_TOGGLE = 2060;
 constexpr int IDM_WORDMARKER_CLEAR = 2061;
 constexpr int IDM_WORDMARKER_REMOVE_BASE = 2100;
 constexpr int IDM_WORDMARKER_COLOR_BASE = 2140;
+constexpr int IDM_WORDMARKER_PICK_COLOR_BASE = 2180;
 
 ///	マウスからコマンドが実行された場合の上位ビット
 ///	@date 2006.05.19 genta

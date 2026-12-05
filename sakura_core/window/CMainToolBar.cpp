@@ -135,6 +135,54 @@ bool IsCustomDrawEnhancementButton(UINT command)
 		(command >= WORDMARKER_BUTTON_BASE && command <= WORDMARKER_OVERFLOW_BUTTON);
 }
 
+bool IsCenteredTextEnhancementButton(UINT command)
+{
+	return command == CURL_SYNTAX_BUTTON || command == RAINBOW_BRACKET_BUTTON ||
+		command == CODEFOLD_BUTTON || command == REALTIME_FILTER_BUTTON;
+}
+
+void DrawCenteredTextEnhancementButtons(HWND toolbar)
+{
+	if (!::IsWindow(toolbar)) return;
+	HDC dc = ::GetDC(toolbar);
+	if (!dc) return;
+	const HFONT font = reinterpret_cast<HFONT>(::SendMessage(toolbar, WM_GETFONT, 0, 0));
+	const int saved = ::SaveDC(dc);
+	if (saved) {
+		if (font) ::SelectObject(dc, font);
+		::SetBkMode(dc, TRANSPARENT);
+		for (const UINT command : { CURL_SYNTAX_BUTTON, RAINBOW_BRACKET_BUTTON,
+			CODEFOLD_BUTTON, REALTIME_FILTER_BUTTON }) {
+			const int index = static_cast<int>(::SendMessage(toolbar, TB_COMMANDTOINDEX, command, 0));
+			if (index < 0) continue;
+			RECT rect{};
+			if (!::SendMessage(toolbar, TB_GETITEMRECT, index, reinterpret_cast<LPARAM>(&rect))) continue;
+			const bool enabled = (::SendMessage(toolbar, TB_ISBUTTONENABLED, command, 0) & 0x01) != 0;
+			const bool checked = (::SendMessage(toolbar, TB_ISBUTTONCHECKED, command, 0) & 0x01) != 0;
+			const bool pressed = (::SendMessage(toolbar, TB_ISBUTTONPRESSED, command, 0) & 0x01) != 0;
+			const bool latched = checked && command != REALTIME_FILTER_BUTTON;
+			RECT interior = rect;
+			::InflateRect(&interior, -1, -1);
+			::FillRect(dc, &interior, ::GetSysColorBrush(COLOR_BTNFACE));
+			if (latched || pressed) {
+				RECT edge = rect;
+				::DrawEdge(dc, &edge, EDGE_SUNKEN, BF_RECT);
+			}
+
+			wchar_t label[256]{};
+			const LRESULT length = ::SendMessageW(toolbar, TB_GETBUTTONTEXTW, command,
+				reinterpret_cast<LPARAM>(label));
+			if (length <= 0) continue;
+			::SetTextColor(dc, enabled ? GetSysColor(COLOR_BTNTEXT) : GetSysColor(COLOR_GRAYTEXT));
+			RECT textRect = rect;
+			::DrawTextW(dc, label, static_cast<int>(length), &textRect,
+				DT_CENTER | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX);
+		}
+		::RestoreDC(dc, saved);
+	}
+	::ReleaseDC(toolbar, dc);
+}
+
 void DrawCustomEnhancementButton(HWND toolbar, NMTBCUSTOMDRAW* customDraw)
 {
 	const UINT command = static_cast<UINT>(customDraw->nmcd.dwItemSpec);
@@ -176,8 +224,18 @@ void DrawCustomEnhancementButton(HWND toolbar, NMTBCUSTOMDRAW* customDraw)
 	}
 
 	RECT textRect = rect;
-	const bool centeredTextOnly = command == RAINBOW_BRACKET_BUTTON ||
+	const bool centeredTextOnly = command == CURL_SYNTAX_BUTTON ||
+		command == RAINBOW_BRACKET_BUTTON ||
 		command == CODEFOLD_BUTTON || command == REALTIME_FILTER_BUTTON;
+	RECT buttonRect = rect;
+	if (centeredTextOnly) {
+		// Use the toolbar's item rectangle directly. NM_CUSTOMDRAW::rc can be
+		// inset by the common control, which visibly shifts text-only labels left.
+		RECT itemRect{};
+		if (::SendMessage(toolbar, TB_GETITEMRECT, index, reinterpret_cast<LPARAM>(&itemRect))) {
+			buttonRect = itemRect;
+		}
+	}
 	const HIMAGELIST imageList = reinterpret_cast<HIMAGELIST>(
 		::SendMessage(toolbar, TB_GETIMAGELIST, 0, 0));
 	int imageWidth = 0;
@@ -191,11 +249,14 @@ void DrawCustomEnhancementButton(HWND toolbar, NMTBCUSTOMDRAW* customDraw)
 		::ImageList_Draw(imageList, button.iBitmap, customDraw->nmcd.hdc, imageX, imageY, drawStyle);
 		textRect.left = imageX + imageWidth + DpiScaleX(4);
 		textRect.right -= DpiScaleX(4);
-	} else {
-		const int offset = sunken ? DpiScaleX(1) : 0;
-		textRect.left += DpiScaleX(centeredTextOnly ? 2 : 4) + offset;
-		textRect.right -= DpiScaleX(centeredTextOnly ? 2 : 4);
+		textRect.left += offset;
+		textRect.right += offset;
 		textRect.top += sunken ? DpiScaleY(1) : 0;
+		textRect.bottom += sunken ? DpiScaleY(1) : 0;
+	} else {
+		const int inset = DpiScaleX(centeredTextOnly ? 2 : 4);
+		textRect.left += inset;
+		textRect.right -= inset;
 	}
 
 	if (!label.empty()) {
@@ -206,8 +267,13 @@ void DrawCustomEnhancementButton(HWND toolbar, NMTBCUSTOMDRAW* customDraw)
 			::SetBkMode(customDraw->nmcd.hdc, TRANSPARENT);
 			::SetTextColor(customDraw->nmcd.hdc,
 				enabled ? GetSysColor(COLOR_BTNTEXT) : GetSysColor(COLOR_GRAYTEXT));
-			::DrawTextW(customDraw->nmcd.hdc, label.c_str(), static_cast<int>(label.size()), &textRect,
-				DT_CENTER | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX);
+			if (centeredTextOnly) {
+				::DrawTextW(customDraw->nmcd.hdc, label.c_str(), static_cast<int>(label.size()), &buttonRect,
+					DT_CENTER | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX);
+			} else {
+				::DrawTextW(customDraw->nmcd.hdc, label.c_str(), static_cast<int>(label.size()), &textRect,
+					DT_CENTER | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX);
+			}
 			::RestoreDC(customDraw->nmcd.hdc, saved);
 		}
 	}
@@ -241,6 +307,13 @@ bool CMainToolBar::HandleEnhancementToolbarNotify(NMHDR* header, LRESULT* result
 
 	NMTBCUSTOMDRAW buttonDraw = *customDraw;
 	buttonDraw.nmcd.dwItemSpec = command;
+	if (IsCenteredTextEnhancementButton(command)) {
+		// The toolbar's NM_CUSTOMDRAW HDC is clipped to its text area on some
+		// common-control versions. Leave native painting intact; the toolbar
+		// subclass centers these four labels after the native WM_PAINT completes.
+		*result = CDRF_DODEFAULT;
+		return true;
+	}
 	DrawCustomEnhancementButton(m_hwndEnhancementToolBar, &buttonDraw);
 	*result = CDRF_SKIPDEFAULT;
 	return true;
@@ -307,6 +380,13 @@ LRESULT CALLBACK CMainToolBar::ToolBarWndProc(HWND hWnd, UINT msg, WPARAM wParam
 {
 	auto* self = reinterpret_cast<CMainToolBar*>(dwRefData);
 	switch (msg) {
+	case WM_PAINT:
+		if (self && hWnd == self->m_hwndEnhancementToolBar) {
+			const LRESULT result = ::DefSubclassProc(hWnd, msg, wParam, lParam);
+			DrawCenteredTextEnhancementButtons(hWnd);
+			return result;
+		}
+		break;
 	case WM_NOTIFY:
 		if (self && hWnd == self->m_pOwner->GetHwnd() && lParam != 0) {
 			auto* header = reinterpret_cast<NMHDR*>(lParam);
@@ -982,8 +1062,7 @@ void CMainToolBar::RefreshMarkerControls()
 		markerColors.push_back(entry.enabled ? chosenColor : RGB(210, 210, 210));
 		markerEnabled.push_back(entry.enabled);
 	}
-	COLORREF autoColor = RGB(255, 233, 172);
-	if (hasAutomatic) autoColor = colors[COLORIDX_DIFF_DELETE].m_sColorAttr.m_cBACK;
+	COLORREF autoColor = static_cast<COLORREF>(CWordMarker::AUTOMATIC_HIGHLIGHT_COLOR);
 	const int currentButtonCount = static_cast<int>(::SendMessage(m_hwndEnhancementToolBar, TB_BUTTONCOUNT, 0, 0));
 	const bool toolbarNeedsBuild = currentButtonCount <= m_nEnhancementMarkerStart;
 	const bool layoutChanged = toolbarNeedsBuild || wordsChanged || hasAutomatic != m_markerAutoButtonVisible || autoWord != m_markerAutoWord;
@@ -1182,8 +1261,21 @@ void CMainToolBar::RefreshMarkerControls()
 	overflowButton.fsStyle = BTNS_BUTTON | BTNS_AUTOSIZE | BTNS_SHOWTEXT;
 	overflowButton.iString = firstString + static_cast<int>(labelIndex);
 	buttons.push_back(overflowButton);
-	if (!buttons.empty()) ::SendMessage(m_hwndEnhancementToolBar, TB_ADDBUTTONS,
-		static_cast<WPARAM>(buttons.size()), reinterpret_cast<LPARAM>(buttons.data()));
+	if (!buttons.empty()) {
+		::SendMessage(m_hwndEnhancementToolBar, TB_ADDBUTTONS,
+			static_cast<WPARAM>(buttons.size()), reinterpret_cast<LPARAM>(buttons.data()));
+		// The Marker toolbar is rebuilt after the base enhancement strings have
+		// already been installed. Bind each label directly so later string-table
+		// additions cannot leave a stale or missing iString index on Win32.
+		for (size_t index = 0; index < buttons.size(); ++index) {
+			TBBUTTONINFO textInfo{};
+			textInfo.cbSize = sizeof(textInfo);
+			textInfo.dwMask = TBIF_TEXT;
+			textInfo.pszText = const_cast<LPWSTR>(labels[index].c_str());
+			::SendMessage(m_hwndEnhancementToolBar, TB_SETBUTTONINFO,
+				buttons[index].idCommand, reinterpret_cast<LPARAM>(&textInfo));
+		}
+	}
 	::SendMessage(m_hwndEnhancementToolBar, TB_AUTOSIZE, 0, 0);
 	auto buttonWidthAt = [&](int index) {
 		RECT item{};
@@ -1560,6 +1652,7 @@ void CMainToolBar::UpdateMarkerVisibility()
 		TBBUTTON button{};
 		RECT item{};
 		if (::SendMessage(m_hwndEnhancementToolBar, TB_GETBUTTON, index, reinterpret_cast<LPARAM>(&button)) &&
+			button.idCommand != WORDMARKER_SPACER_BUTTON &&
 			!(button.fsState & TBSTATE_HIDDEN) &&
 			::SendMessage(m_hwndEnhancementToolBar, TB_GETITEMRECT, index, reinterpret_cast<LPARAM>(&item))) {
 			anchorRight = std::max(anchorRight, item.right);
@@ -1651,12 +1744,17 @@ void CMainToolBar::LayoutMarkerControls()
 	}
 	const int width = client.right - leftLimit;
 	const int y = toolbar.top + (toolbar.bottom - toolbar.top - height) / 2;
-	::ShowWindow(m_hwndEnhancementToolBar, SW_SHOW);
+	if (!::IsWindowVisible(m_hwndEnhancementToolBar)) {
+		::ShowWindow(m_hwndEnhancementToolBar, SW_SHOW);
+	}
 	RECT currentToolbar{};
 	::GetWindowRect(m_hwndEnhancementToolBar, &currentToolbar);
 	::MapWindowPoints(nullptr, parent, reinterpret_cast<POINT*>(&currentToolbar), 2);
 	if (currentToolbar.left != leftLimit || currentToolbar.top != y ||
 		currentToolbar.right != leftLimit + width || currentToolbar.bottom != y + height) {
+		// Keep the enhancement toolbar above the native toolbar. It is a sibling
+		// overlay positioned over the Rebar's unused area, so preserving an older
+		// z-order can leave the entire enhancement row covered after repaint.
 		::SetWindowPos(m_hwndEnhancementToolBar, HWND_TOP, leftLimit, y, width, height, SWP_NOACTIVATE);
 	}
 
@@ -1693,7 +1791,9 @@ void CMainToolBar::HandleMarkerColorChange(UINT controlId)
 	std::vector<unsigned> palette;
 	for (int index = COLORIDX_SEARCH + 1; index <= COLORIDX_SEARCHTAIL; ++index) {
 		const auto& attr = colors[index].m_sColorAttr;
-		if (attr.m_cTEXT != attr.m_cBACK) palette.push_back(static_cast<unsigned>(index - COLORIDX_SEARCH));
+		if (attr.m_cTEXT != attr.m_cBACK) {
+			palette.push_back(static_cast<unsigned>(index - COLORIDX_SEARCH));
+		}
 	}
 	markers.SetColor(markerIndex, markers.NextColor(palette));
 	m_pOwner->GetActiveView().Redraw();

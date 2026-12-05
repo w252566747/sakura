@@ -14,6 +14,7 @@ def check_hidden_line_navigation_wiring() -> None:
     bookmarks = (ROOT / "sakura_core/cmd/CViewCommander_Bookmark.cpp").read_text(encoding="utf-8-sig")
     search = (ROOT / "sakura_core/cmd/CViewCommander_Search.cpp").read_text(encoding="utf-8-sig")
     edit_window = (ROOT / "sakura_core/window/CEditWnd.cpp").read_text(encoding="utf-8-sig")
+    editor = (ROOT / "sakura_core/doc/CDocEditor.cpp").read_text(encoding="utf-8-sig")
     mouse = (ROOT / "sakura_core/view/CEditView_Mouse.cpp").read_text(encoding="utf-8-sig")
     edit_view = (ROOT / "sakura_core/view/CEditView.cpp").read_text(encoding="utf-8-sig")
     text_area = (ROOT / "sakura_core/view/CTextArea.h").read_text(encoding="utf-8-sig")
@@ -24,7 +25,8 @@ def check_hidden_line_navigation_wiring() -> None:
     end = manager_source.index("void CLayoutMgr::LayoutToLogic(", begin)
     conversion = manager_source[begin:end]
     assert "IsCodeFoldHiddenLine(ptLogic.y)" in conversion
-    assert "ExpandCodeFoldsContaining(ptLogic.y)" in conversion
+    assert conversion.count("ExpandCodeFoldsContaining(ptLogic.y)") == 1
+    assert "if (expandHiddenLine) {\n\t\t\tExpandCodeFoldsContaining(ptLogic.y);" in conversion
     assert "LogicToLayout(ptXY,&ptLayout)" in bookmarks  # bookmark and function-list navigation
     assert "rLayoutMgr.LogicToLayout( CLogicPoint(nIdxTo, pcLayout->GetLogicLineNo())" in search
     assert "m_cLayoutMgr.LogicToLayout(CLogicPoint(diagnostic.column - 1, diagnostic.line - 1)" in edit_window
@@ -43,6 +45,25 @@ def check_hidden_line_navigation_wiring() -> None:
     assert "gutterWidth = CTextArea::CODE_FOLD_GUTTER_COLUMNS * nCharWidth" in text_drawer
     assert "region.lastLine - 1" in manager_source
     assert "region->lastLine - region->firstLine - 1" in manager_source
+    assert "ResetCodeFolds(bool preserveValidCollapsedRegions = false)" in manager_header
+    assert "ResetCodeFolds(true)" in editor
+    before_load = editor.split("void CDocEditor::OnBeforeLoad(", 1)[1].split("void CDocEditor::OnAfterLoad(", 1)[0]
+    assert "sLoadInfo->cFilePath.IsValidPath()" in before_load
+    assert "m_pcDocRef->m_cDocFile.GetFilePathClass().IsValidPath()" in before_load
+    assert "sLoadInfo->IsSamePath(m_pcDocRef->m_cDocFile.GetFilePath())" in before_load
+    after_load = editor.split("void CDocEditor::OnAfterLoad(", 1)[1].split("void CDocEditor::OnAfterSave(", 1)[0]
+    assert "ResetCodeFolds();" not in after_load
+    assert "if (preserveValidCollapsedRegions)" in manager_source
+    assert "IsCodeFoldSupported() && EnsureCodeFoldRegions()" in manager_source
+    assert "return parsed.firstLine == collapsed.firstLine && parsed.lastLine == collapsed.lastLine;" in manager_source
+    assert "ResetCodeFolds()" not in edit_window
+    end_layout = manager_source.split("void CLayoutMgr::GetEndLayoutPos(", 1)[1].split("void CLayoutMgr::", 1)[0]
+    assert "bool expandHiddenLine" in end_layout
+    assert "if (expandHiddenLine && m_pcDocLineMgr" in end_layout
+    select_commands = (ROOT / "sakura_core/cmd/CViewCommander_Select.cpp").read_text(encoding="utf-8-sig")
+    assert "GetEndLayoutPos(sRange.GetToPointer(), false)" in select_commands
+    selection_view = (ROOT / "sakura_core/view/CViewSelect.cpp").read_text(encoding="utf-8-sig")
+    assert "GetEndLayoutPos( &ptLast, false )" in selection_view
 
 
 def main() -> None:

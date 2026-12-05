@@ -34,7 +34,55 @@ def check_toolbar_wiring() -> None:
     assert "::DrawEdge(customDraw->nmcd.hdc, &edgeRect" in toolbar
     assert "sunken ? EDGE_SUNKEN : EDGE_RAISED" in toolbar
     assert "DT_CENTER | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX" in toolbar
-    assert "const bool centeredTextOnly = command == RAINBOW_BRACKET_BUTTON" in toolbar
+    centered_labels = toolbar.split("const bool centeredTextOnly =", 1)[1].split(
+        "const HIMAGELIST imageList", 1)[0]
+    for command in ("CURL_SYNTAX_BUTTON", "RAINBOW_BRACKET_BUTTON",
+                    "CODEFOLD_BUTTON", "REALTIME_FILTER_BUTTON"):
+        assert command in centered_labels
+    centered_draw = toolbar.split("void DrawCenteredTextEnhancementButtons(HWND toolbar)", 1)[1].split(
+        "void DrawCustomEnhancementButton", 1)[0]
+    assert "TB_GETITEMRECT" in centered_draw
+    assert "DT_CENTER | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX" in centered_draw
+    assert "OffsetRect(&textRect, DpiScaleX(2), 0)" not in centered_draw
+    assert "WM_PAINT" in toolbar and "DrawCenteredTextEnhancementButtons(hWnd)" in toolbar
+    assert "*result = CDRF_DODEFAULT;" in toolbar
+    assert "GetTextExtentPoint32W" not in centered_draw
+    assert "TextOutW(customDraw->nmcd.hdc" not in centered_draw
+    assert "opticalCenterOffset" not in toolbar
+
+    assert "AUTOMATIC_HIGHLIGHT_COLOR" in toolbar
+    marker_color_handler = toolbar.split("void CMainToolBar::HandleMarkerColorChange(UINT controlId)", 1)[1].split(
+        "void CMainToolBar::HandleMarkerControl(UINT controlId)", 1
+    )[0]
+    assert "markers.NextColor(palette)" in marker_color_handler
+    assert "ChooseColorW" not in marker_color_handler
+    layout_handler = toolbar.split("void CMainToolBar::LayoutMarkerControls()", 1)[1].split(
+        "void CMainToolBar::HandleMarkerColorChange", 1
+    )[0]
+    assert "::SetWindowPos(m_hwndEnhancementToolBar, HWND_TOP" in layout_handler
+    assert "SWP_NOZORDER" not in layout_handler
+    assert "if (!::IsWindowVisible(m_hwndEnhancementToolBar))" in layout_handler
+    assert "OffsetRect(&textRect, DpiScaleX(1), DpiScaleY(1))" not in centered_draw
+    assert "OffsetRect(&buttonRect, DpiScaleX(1), DpiScaleY(1))" not in toolbar
+    marker_menu = (ROOT / "sakura_core/view/CEditView.cpp").read_text(encoding="utf-8-sig")
+    assert 'L"色を選択..."' in marker_menu
+    marker_commands = (ROOT / "sakura_core/cmd/CViewCommander_CustMenu.cpp").read_text(encoding="utf-8-sig")
+    assert "IDM_WORDMARKER_PICK_COLOR_BASE" in marker_commands
+    assert "EncodeCustomColor(chooser.rgbResult)" in marker_commands
+    automatic_colors = (ROOT / "sakura_core/view/colors/CColor_Found.cpp").read_text(encoding="utf-8-sig")
+    assert "AUTOMATIC_HIGHLIGHT_COLOR" in automatic_colors
+
+    edit_view = (ROOT / "sakura_core/view/CEditView.cpp").read_text(encoding="utf-8-sig")
+    marker_menu_validation = edit_view.split("int cMenuItems = ::GetMenuItemCount( hMenu );", 1)[1].split(
+        "POINT\t\tpo;", 1
+    )[0]
+    assert "IDM_WORDMARKER_TOGGLE" in marker_menu_validation
+    assert "IDM_WORDMARKER_CLEAR" in marker_menu_validation
+    assert "IDM_WORDMARKER_REMOVE_BASE" in marker_menu_validation
+    assert "IDM_WORDMARKER_COLOR_BASE" in marker_menu_validation
+    assert "continue;" in marker_menu_validation
+    assert 'L"マーカー"' in edit_view
+    assert 'L"選択語を固定マーカーに追加"' in edit_view
     assert "if (!centeredTextOnly && button.iBitmap >= 0" in toolbar
     draw_filter = toolbar.split("bool IsCustomDrawEnhancementButton(UINT command)", 1)[1].split("\n}", 1)[0]
     for command in ("CURL_SYNTAX_BUTTON", "RAINBOW_BRACKET_BUTTON", "CODEFOLD_BUTTON",
@@ -83,6 +131,7 @@ def check_toolbar_wiring() -> None:
         "void CMainToolBar::HandleMarkerColorChange", 1)[0]
     assert "TB_AUTOSIZE" not in visibility_layout
     assert "TB_AUTOSIZE" not in marker_layout
+    assert "button.idCommand != WORDMARKER_SPACER_BUTTON" in visibility_layout
     assert "currentToolbar.left != leftLimit || currentToolbar.top != y" in marker_layout
     assert "TOOLBAR_MENU_CURL_SYNTAX = 0xE601" in toolbar
     assert "TOOLBAR_MENU_CODEFOLD = 0xE605" in toolbar
@@ -156,7 +205,7 @@ def check_runtime_feature_wiring() -> None:
     assert "RefreshCurlSyntaxRealtime" in edit_window and "RefreshScrollBarMarkerFeature" in edit_window
     assert "ToggleRealtimeFilter();" in edit_window and "ToggleCSVTableMode();" in edit_window
     assert "enhancementtoolbar::IsEnabled(enhancementtoolbar::Group::CSVTable)" in edit_window
-    assert "ResetCodeFolds();" in edit_window
+    assert "ResetCodeFolds();" not in edit_window
     assert "Group::CodeFolding" in layout
     fold_support = layout.split("bool CLayoutMgr::IsCodeFoldSupported() const", 1)[1].split("\nbool CLayoutMgr::EnsureCodeFoldRegions()", 1)[0]
     assert "m_pTypeConfig != nullptr" in fold_support and "m_pcDocLineMgr != nullptr" in fold_support

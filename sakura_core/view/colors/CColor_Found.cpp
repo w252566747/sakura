@@ -155,9 +155,11 @@ bool CColor_WordMarker::BeginColor(const CStringRef& cStr, int nPos)
 	const auto color = CWordMarker::Instance().ColorAt(m_index);
 	const auto& colors = view->GetDocument()->m_cDocType.GetDocumentAttribute().m_ColorInfoArr;
 	if (m_index == 33) {
-		// Automatic selection highlighting uses Sakura's default pale orange marker color.
-		// This color slot is independent of the Find palette and the toolbar reads the same slot.
-		m_color = COLORIDX_DIFF_DELETE;
+		// Keep automatic selection highlighting independent from the document's
+		// diff palette: the user requested a consistent pale green.
+		m_color = COLORIDX_TEXT;
+		m_directBackColor = static_cast<COLORREF>(CWordMarker::AUTOMATIC_HIGHLIGHT_COLOR);
+		m_hasDirectBackColor = true;
 		m_end = end;
 		return true;
 	}

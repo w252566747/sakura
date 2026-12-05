@@ -559,14 +559,26 @@ CLayoutInt CLayoutMgr::GetFirstCollapsedFoldDisplayLine() const
 	return CLayoutInt(0);
 }
 
-void CLayoutMgr::ResetCodeFolds()
+void CLayoutMgr::ResetCodeFolds(bool preserveValidCollapsedRegions)
 {
-	m_vCollapsedCodeFolds.clear();
+	if (!preserveValidCollapsedRegions) m_vCollapsedCodeFolds.clear();
 	m_vFoldHiddenLogicalLines.clear();
 	m_vCodeFoldRegions.clear();
 	m_bCodeFoldRegionsValid = false;
-	if (m_bRealtimeFilterActive) RebuildVisibleLineCount();
-	else m_nVisibleLines = m_nLines;
+	if (preserveValidCollapsedRegions) {
+		if (IsCodeFoldSupported() && EnsureCodeFoldRegions()) {
+			m_vCollapsedCodeFolds.erase(std::remove_if(m_vCollapsedCodeFolds.begin(), m_vCollapsedCodeFolds.end(), [this](const codefold::Region& collapsed) {
+				return std::none_of(m_vCodeFoldRegions.begin(), m_vCodeFoldRegions.end(), [&collapsed](const codefold::Region& parsed) {
+					return parsed.firstLine == collapsed.firstLine && parsed.lastLine == collapsed.lastLine;
+				});
+			}), m_vCollapsedCodeFolds.end());
+		}
+		RebuildFoldHiddenRanges();
+	} else if (m_bRealtimeFilterActive) {
+		RebuildVisibleLineCount();
+	} else {
+		m_nVisibleLines = m_nLines;
+	}
 	m_pLayoutPrevRefer = nullptr;
 	m_nPrevReferLine = CLayoutInt(0);
 	m_nEOFLine = CLayoutInt(-1);
@@ -741,7 +753,8 @@ bool CLayoutMgr::IsEndOfLine(
 	@date 2006.10.01 Moca メンバで保持するように。データ変更時には、_DoLayout/DoLayout_Rangeで無効にする。
 */
 void CLayoutMgr::GetEndLayoutPos(
-	CLayoutPoint* ptLayoutEnd //[out]
+	CLayoutPoint* ptLayoutEnd, //[out]
+	bool expandHiddenLine
 )
 {
 	if( -1 != m_nEOFLine ){
@@ -758,9 +771,9 @@ void CLayoutMgr::GetEndLayoutPos(
 		m_nEOFLine = ptLayoutEnd->y;
 		return;
 	}
-	// Ctrl+End / 全選択の終端は必ず実ファイル末尾へ到達させる。
-	// 末尾が折りたたみ範囲内なら先に展開して、可視行座標と物理末尾を一致させる。
-	if (m_pcDocLineMgr && m_pcDocLineMgr->GetLineCount() > CLogicInt(0)) {
+	// Ctrl+End may expand the last folded block to put the caret at physical EOF.
+	// Selection callers pass false so measuring the endpoint never changes folds.
+	if (expandHiddenLine && m_pcDocLineMgr && m_pcDocLineMgr->GetLineCount() > CLogicInt(0)) {
 		ExpandCodeFoldsContaining(m_pcDocLineMgr->GetLineCount() - CLogicInt(1));
 	}
 
@@ -1107,8 +1120,8 @@ void CLayoutMgr::LogicToLayout(
 	const CLayout*	pLayout;
 	if (IsCodeFoldActive() || IsRealtimeFilterActive()) {
 		// 論理行番号と表示行番号は折りたたみ後に一致しない。
-		// 対象行が隠れている場合は展開し、先頭から表示行番号を数えて正しい位置を得る。
-		ExpandCodeFoldsContaining(ptLogic.y);
+		// 隠れた行は関数冒頭で必要に応じて展開済み。ここは座標を引くだけにし、
+		// 可視の閉じ括弧行を含む選択・描画中の変換で折りたたみ状態を変更しない。
 		nCaretPosY = CLayoutInt(0);
 		pLayout = m_pLayoutTop;
 		while (pLayout && pLayout->GetLogicLineNo() < ptLogic.y) {

@@ -4544,8 +4544,9 @@ LRESULT CEditWnd::DispatchEvent(
 				ToggleRealtimeFilter();
 			if (!enhancementtoolbar::IsEnabled(enhancementtoolbar::Group::CSVTable) && m_bCSVTableMode)
 				ToggleCSVTableMode();
-			if (!enhancementtoolbar::IsEnabled(enhancementtoolbar::Group::CodeFolding))
-				GetDocument()->m_cLayoutMgr.ResetCodeFolds();
+			// Disabling the folding feature hides fold markers and folded lines,
+			// but must not discard the document's collapsed regions. Re-enabling
+			// the toolbar feature should restore the same fold state.
 			const bool curlSyntaxRuntimeEnabled = curlsyntax::IsRealtimeEnabled();
 			if (curlSyntaxRuntimeEnabled != m_bCurlSyntaxRuntimeEnabled) {
 				m_bCurlSyntaxRuntimeEnabled = curlSyntaxRuntimeEnabled;
