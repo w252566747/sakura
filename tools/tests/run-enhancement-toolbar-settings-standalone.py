@@ -59,9 +59,18 @@ def check_toolbar_wiring() -> None:
     layout_handler = toolbar.split("void CMainToolBar::LayoutMarkerControls()", 1)[1].split(
         "void CMainToolBar::HandleMarkerColorChange", 1
     )[0]
-    assert "::SetWindowPos(m_hwndEnhancementToolBar, HWND_TOP" in layout_handler
-    assert "SWP_NOZORDER" not in layout_handler
-    assert "if (!::IsWindowVisible(m_hwndEnhancementToolBar))" in layout_handler
+    assert "const bool toolbarNeedsShow" in layout_handler
+    assert "toolbarNeedsShow ? HWND_TOP : nullptr" in layout_handler
+    assert "toolbarNeedsShow ? SWP_SHOWWINDOW : SWP_NOZORDER" in layout_handler
+    assert "toolbarGeometryChanged" in layout_handler
+    enhancement_create = toolbar.split("void CMainToolBar::RefreshCurlSyntaxControl()", 1)[1].split(
+        "void CMainToolBar::LoadEnhancementToolbarSettings()", 1
+    )[0]
+    toolbar_style = enhancement_create.split("const DWORD style =", 1)[1].split(
+        "m_hwndEnhancementToolBar = ::CreateWindowExW", 1
+    )[0]
+    assert "WS_CHILD | WS_CLIPSIBLINGS | TBSTYLE_LIST" in toolbar_style
+    assert "WS_VISIBLE" not in toolbar_style
     assert "OffsetRect(&textRect, DpiScaleX(1), DpiScaleY(1))" not in centered_draw
     assert "OffsetRect(&buttonRect, DpiScaleX(1), DpiScaleY(1))" not in toolbar
     marker_menu = (ROOT / "sakura_core/view/CEditView.cpp").read_text(encoding="utf-8-sig")

@@ -1314,7 +1314,7 @@ void CMainToolBar::RefreshCurlSyntaxControl()
 	if (!m_hwndToolBar || !::IsWindow(m_hwndToolBar)) return;
 	if (!::IsWindow(m_hwndEnhancementToolBar)) {
 		const LONG_PTR nativeStyle = ::GetWindowLongPtr(m_hwndToolBar, GWL_STYLE);
-		const DWORD style = WS_CHILD | WS_VISIBLE | WS_CLIPSIBLINGS | TBSTYLE_LIST | TBSTYLE_TOOLTIPS |
+		const DWORD style = WS_CHILD | WS_CLIPSIBLINGS | TBSTYLE_LIST | TBSTYLE_TOOLTIPS |
 			CCS_NORESIZE | CCS_NOPARENTALIGN | CCS_NODIVIDER | (nativeStyle & TBSTYLE_FLAT);
 		m_hwndEnhancementToolBar = ::CreateWindowExW(0, TOOLBARCLASSNAMEW, nullptr, style,
 			0, 0, 0, 0, m_pOwner->GetHwnd(), reinterpret_cast<HMENU>(static_cast<INT_PTR>(ENHANCEMENT_TOOLBAR_ID)),
@@ -1744,18 +1744,20 @@ void CMainToolBar::LayoutMarkerControls()
 	}
 	const int width = client.right - leftLimit;
 	const int y = toolbar.top + (toolbar.bottom - toolbar.top - height) / 2;
-	if (!::IsWindowVisible(m_hwndEnhancementToolBar)) {
-		::ShowWindow(m_hwndEnhancementToolBar, SW_SHOW);
-	}
+	const bool toolbarNeedsShow =
+		(::GetWindowLongPtr(m_hwndEnhancementToolBar, GWL_STYLE) & WS_VISIBLE) == 0;
 	RECT currentToolbar{};
 	::GetWindowRect(m_hwndEnhancementToolBar, &currentToolbar);
 	::MapWindowPoints(nullptr, parent, reinterpret_cast<POINT*>(&currentToolbar), 2);
-	if (currentToolbar.left != leftLimit || currentToolbar.top != y ||
-		currentToolbar.right != leftLimit + width || currentToolbar.bottom != y + height) {
-		// Keep the enhancement toolbar above the native toolbar. It is a sibling
-		// overlay positioned over the Rebar's unused area, so preserving an older
-		// z-order can leave the entire enhancement row covered after repaint.
-		::SetWindowPos(m_hwndEnhancementToolBar, HWND_TOP, leftLimit, y, width, height, SWP_NOACTIVATE);
+	const bool toolbarGeometryChanged = currentToolbar.left != leftLimit || currentToolbar.top != y ||
+		currentToolbar.right != leftLimit + width || currentToolbar.bottom != y + height;
+	if (toolbarNeedsShow || toolbarGeometryChanged) {
+		// Promote the overlay only when it first appears or returns from hidden
+		// state. Subsequent size/position updates preserve z-order to avoid the
+		// toolbar visibly jumping ahead of neighboring controls on each layout pass.
+		const HWND insertAfter = toolbarNeedsShow ? HWND_TOP : nullptr;
+		const UINT flags = SWP_NOACTIVATE | (toolbarNeedsShow ? SWP_SHOWWINDOW : SWP_NOZORDER);
+		::SetWindowPos(m_hwndEnhancementToolBar, insertAfter, leftLimit, y, width, height, flags);
 	}
 
 	// Keep the current spacer while measuring. Resetting it to 3 px on each pass
