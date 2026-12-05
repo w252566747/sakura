@@ -193,7 +193,7 @@ void DrawCustomEnhancementButton(HWND toolbar, NMTBCUSTOMDRAW* customDraw)
 	// NM_CUSTOMDRAW::rc is expressed in the custom-draw HDC's coordinate space.
 	// TB_GETITEMRECT instead returns toolbar-client coordinates and shifts labels
 	// when used directly with this item-specific HDC.
-	const RECT buttonRect = rect;
+	RECT buttonRect = rect;
 	const HIMAGELIST imageList = reinterpret_cast<HIMAGELIST>(
 		::SendMessage(toolbar, TB_GETIMAGELIST, 0, 0));
 	int imageWidth = 0;
