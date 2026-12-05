@@ -39,28 +39,56 @@ def check_toolbar_wiring() -> None:
     for command in ("CURL_SYNTAX_BUTTON", "RAINBOW_BRACKET_BUTTON",
                     "CODEFOLD_BUTTON", "REALTIME_FILTER_BUTTON"):
         assert command in centered_labels
-    centered_draw = toolbar.split("void DrawCenteredTextEnhancementButtons(HWND toolbar)", 1)[1].split(
-        "void DrawCustomEnhancementButton", 1)[0]
+    centered_draw = toolbar.split("void DrawCustomEnhancementButton(HWND toolbar, NMTBCUSTOMDRAW* customDraw)", 1)[1].split(
+        "bool CMainToolBar::HandleEnhancementToolbarNotify", 1)[0]
     assert "TB_GETITEMRECT" in centered_draw
+    assert "DrawTextW(customDraw->nmcd.hdc, label.c_str()" in centered_draw
+    assert "GetToolbarTextColor()" in centered_draw
+    assert "COLORREF GetToolbarTextColor()" in toolbar
+    assert "return RGB(0, 0, 0);" in toolbar
     assert "DT_CENTER | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX" in centered_draw
-    assert "OffsetRect(&textRect, DpiScaleX(2), 0)" not in centered_draw
-    assert "WM_PAINT" in toolbar and "DrawCenteredTextEnhancementButtons(hWnd)" in toolbar
-    assert "*result = CDRF_DODEFAULT;" in toolbar
+    assert "DrawCenteredTextEnhancementButtons" not in toolbar
+    assert "case WM_PAINT:" not in toolbar
+    assert "*result = CDRF_DODEFAULT;" not in toolbar
+    notify_draw = toolbar.split("bool CMainToolBar::HandleEnhancementToolbarNotify", 1)[1].split(
+        "CMainToolBar::CMainToolBar", 1)[0]
+    assert "DrawCustomEnhancementButton(m_hwndEnhancementToolBar, &buttonDraw);" in notify_draw
+    assert "*result = CDRF_SKIPDEFAULT;" in notify_draw
     assert "GetTextExtentPoint32W" not in centered_draw
     assert "TextOutW(customDraw->nmcd.hdc" not in centered_draw
     assert "opticalCenterOffset" not in toolbar
 
     assert "AUTOMATIC_HIGHLIGHT_COLOR" in toolbar
+    marker_header = (ROOT / "sakura_core/view/colors/CWordMarker.h").read_text(encoding="utf-8-sig")
+    assert "AUTOMATIC_HIGHLIGHT_COLOR = 0x00FFE0BFu" in marker_header
     marker_color_handler = toolbar.split("void CMainToolBar::HandleMarkerColorChange(UINT controlId)", 1)[1].split(
         "void CMainToolBar::HandleMarkerControl(UINT controlId)", 1
     )[0]
     assert "markers.NextColor(palette)" in marker_color_handler
     assert "ChooseColorW" not in marker_color_handler
+    right_click_handler = toolbar.split("case WM_RBUTTONDOWN:", 1)[1].split(
+        "case WM_RBUTTONUP:", 1
+    )[0]
+    assert "TB_BUTTONCOUNT" in right_click_handler
+    assert "TB_GETITEMRECT" in right_click_handler
+    assert "PtInRect(&buttonRect, point)" in right_click_handler
+    assert "HandleMarkerColorChange(hitCommand)" in right_click_handler
+    assert "TB_HITTEST" not in right_click_handler
     layout_handler = toolbar.split("void CMainToolBar::LayoutMarkerControls()", 1)[1].split(
         "void CMainToolBar::HandleMarkerColorChange", 1
     )[0]
-    assert "SWP_NOZORDER" in layout_handler
-    assert "if (!::IsWindowVisible(m_hwndEnhancementToolBar))" in layout_handler
+    assert "const bool toolbarNeedsShow" in layout_handler
+    assert "toolbarNeedsShow ? HWND_TOP : nullptr" in layout_handler
+    assert "toolbarNeedsShow ? SWP_SHOWWINDOW : SWP_NOZORDER" in layout_handler
+    assert "toolbarGeometryChanged" in layout_handler
+    enhancement_create = toolbar.split("void CMainToolBar::RefreshCurlSyntaxControl()", 1)[1].split(
+        "void CMainToolBar::LoadEnhancementToolbarSettings()", 1
+    )[0]
+    toolbar_style = enhancement_create.split("const DWORD style =", 1)[1].split(
+        "m_hwndEnhancementToolBar = ::CreateWindowExW", 1
+    )[0]
+    assert "WS_CHILD | WS_CLIPSIBLINGS | TBSTYLE_LIST" in toolbar_style
+    assert "WS_VISIBLE" not in toolbar_style
     assert "OffsetRect(&textRect, DpiScaleX(1), DpiScaleY(1))" not in centered_draw
     assert "OffsetRect(&buttonRect, DpiScaleX(1), DpiScaleY(1))" not in toolbar
     marker_menu = (ROOT / "sakura_core/view/CEditView.cpp").read_text(encoding="utf-8-sig")

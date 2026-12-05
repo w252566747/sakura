@@ -141,46 +141,9 @@ bool IsCenteredTextEnhancementButton(UINT command)
 		command == CODEFOLD_BUTTON || command == REALTIME_FILTER_BUTTON;
 }
 
-void DrawCenteredTextEnhancementButtons(HWND toolbar)
+COLORREF GetToolbarTextColor()
 {
-	if (!::IsWindow(toolbar)) return;
-	HDC dc = ::GetDC(toolbar);
-	if (!dc) return;
-	const HFONT font = reinterpret_cast<HFONT>(::SendMessage(toolbar, WM_GETFONT, 0, 0));
-	const int saved = ::SaveDC(dc);
-	if (saved) {
-		if (font) ::SelectObject(dc, font);
-		::SetBkMode(dc, TRANSPARENT);
-		for (const UINT command : { CURL_SYNTAX_BUTTON, RAINBOW_BRACKET_BUTTON,
-			CODEFOLD_BUTTON, REALTIME_FILTER_BUTTON }) {
-			const int index = static_cast<int>(::SendMessage(toolbar, TB_COMMANDTOINDEX, command, 0));
-			if (index < 0) continue;
-			RECT rect{};
-			if (!::SendMessage(toolbar, TB_GETITEMRECT, index, reinterpret_cast<LPARAM>(&rect))) continue;
-			const bool enabled = (::SendMessage(toolbar, TB_ISBUTTONENABLED, command, 0) & 0x01) != 0;
-			const bool checked = (::SendMessage(toolbar, TB_ISBUTTONCHECKED, command, 0) & 0x01) != 0;
-			const bool pressed = (::SendMessage(toolbar, TB_ISBUTTONPRESSED, command, 0) & 0x01) != 0;
-			const bool latched = checked && command != REALTIME_FILTER_BUTTON;
-			RECT interior = rect;
-			::InflateRect(&interior, -1, -1);
-			::FillRect(dc, &interior, ::GetSysColorBrush(COLOR_BTNFACE));
-			if (latched || pressed) {
-				RECT edge = rect;
-				::DrawEdge(dc, &edge, EDGE_SUNKEN, BF_RECT);
-			}
-
-			wchar_t label[256]{};
-			const LRESULT length = ::SendMessageW(toolbar, TB_GETBUTTONTEXTW, command,
-				reinterpret_cast<LPARAM>(label));
-			if (length <= 0) continue;
-			::SetTextColor(dc, enabled ? GetSysColor(COLOR_BTNTEXT) : GetSysColor(COLOR_GRAYTEXT));
-			RECT textRect = rect;
-			::DrawTextW(dc, label, static_cast<int>(length), &textRect,
-				DT_CENTER | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX);
-		}
-		::RestoreDC(dc, saved);
-	}
-	::ReleaseDC(toolbar, dc);
+	return RGB(0, 0, 0);
 }
 
 void DrawCustomEnhancementButton(HWND toolbar, NMTBCUSTOMDRAW* customDraw)
@@ -266,7 +229,7 @@ void DrawCustomEnhancementButton(HWND toolbar, NMTBCUSTOMDRAW* customDraw)
 			if (font) ::SelectObject(customDraw->nmcd.hdc, font);
 			::SetBkMode(customDraw->nmcd.hdc, TRANSPARENT);
 			::SetTextColor(customDraw->nmcd.hdc,
-				enabled ? GetSysColor(COLOR_BTNTEXT) : GetSysColor(COLOR_GRAYTEXT));
+				GetToolbarTextColor());
 			if (centeredTextOnly) {
 				::DrawTextW(customDraw->nmcd.hdc, label.c_str(), static_cast<int>(label.size()), &buttonRect,
 					DT_CENTER | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX);
@@ -307,13 +270,6 @@ bool CMainToolBar::HandleEnhancementToolbarNotify(NMHDR* header, LRESULT* result
 
 	NMTBCUSTOMDRAW buttonDraw = *customDraw;
 	buttonDraw.nmcd.dwItemSpec = command;
-	if (IsCenteredTextEnhancementButton(command)) {
-		// The toolbar's NM_CUSTOMDRAW HDC is clipped to its text area on some
-		// common-control versions. Leave native painting intact; the toolbar
-		// subclass centers these four labels after the native WM_PAINT completes.
-		*result = CDRF_DODEFAULT;
-		return true;
-	}
 	DrawCustomEnhancementButton(m_hwndEnhancementToolBar, &buttonDraw);
 	*result = CDRF_SKIPDEFAULT;
 	return true;
@@ -380,13 +336,6 @@ LRESULT CALLBACK CMainToolBar::ToolBarWndProc(HWND hWnd, UINT msg, WPARAM wParam
 {
 	auto* self = reinterpret_cast<CMainToolBar*>(dwRefData);
 	switch (msg) {
-	case WM_PAINT:
-		if (self && hWnd == self->m_hwndEnhancementToolBar) {
-			const LRESULT result = ::DefSubclassProc(hWnd, msg, wParam, lParam);
-			DrawCenteredTextEnhancementButtons(hWnd);
-			return result;
-		}
-		break;
 	case WM_NOTIFY:
 		if (self && hWnd == self->m_pOwner->GetHwnd() && lParam != 0) {
 			auto* header = reinterpret_cast<NMHDR*>(lParam);
@@ -501,10 +450,20 @@ LRESULT CALLBACK CMainToolBar::ToolBarWndProc(HWND hWnd, UINT msg, WPARAM wParam
 	case WM_RBUTTONDOWN:
 		if (self && hWnd == self->m_hwndEnhancementToolBar) {
 			POINT point{ GET_X_LPARAM(lParam), GET_Y_LPARAM(lParam) };
-			const int index = static_cast<int>(::SendMessage(hWnd, TB_HITTEST, 0, reinterpret_cast<LPARAM>(&point)));
-			TBBUTTON button{};
-			if (index >= 0 && ::SendMessage(hWnd, TB_GETBUTTON, index, reinterpret_cast<LPARAM>(&button)) &&
-				button.idCommand == RAINBOW_BRACKET_BUTTON) {
+			UINT hitCommand = 0;
+			const int buttonCount = static_cast<int>(::SendMessage(hWnd, TB_BUTTONCOUNT, 0, 0));
+			for (int index = 0; index < buttonCount; ++index) {
+				TBBUTTON button{};
+				RECT buttonRect{};
+				if (!::SendMessage(hWnd, TB_GETBUTTON, index, reinterpret_cast<LPARAM>(&button)) ||
+					(button.fsStyle & BTNS_SEP) || (button.fsState & TBSTATE_HIDDEN) ||
+					!::SendMessage(hWnd, TB_GETITEMRECT, index, reinterpret_cast<LPARAM>(&buttonRect))) continue;
+				if (::PtInRect(&buttonRect, point)) {
+					hitCommand = button.idCommand;
+					break;
+				}
+			}
+			if (hitCommand == RAINBOW_BRACKET_BUTTON) {
 				HMENU menu = ::CreatePopupMenu();
 				if (menu) {
 					const bool enabled = CEditView::IsRainbowUnmatchedHighlightEnabled();
@@ -531,9 +490,8 @@ LRESULT CALLBACK CMainToolBar::ToolBarWndProc(HWND hWnd, UINT msg, WPARAM wParam
 				}
 				return 0L;
 			}
-			if (index >= 0 && ::SendMessage(hWnd, TB_GETBUTTON, index, reinterpret_cast<LPARAM>(&button)) &&
-				button.idCommand >= WORDMARKER_BUTTON_BASE && button.idCommand < WORDMARKER_AUTO_BUTTON) {
-				self->HandleMarkerColorChange(button.idCommand);
+			if (hitCommand >= WORDMARKER_BUTTON_BASE && hitCommand < WORDMARKER_AUTO_BUTTON) {
+				self->HandleMarkerColorChange(hitCommand);
 				return 0L;
 			}
 			self->ShowEnhancementToolbarMenu(point);
@@ -1314,7 +1272,7 @@ void CMainToolBar::RefreshCurlSyntaxControl()
 	if (!m_hwndToolBar || !::IsWindow(m_hwndToolBar)) return;
 	if (!::IsWindow(m_hwndEnhancementToolBar)) {
 		const LONG_PTR nativeStyle = ::GetWindowLongPtr(m_hwndToolBar, GWL_STYLE);
-		const DWORD style = WS_CHILD | WS_VISIBLE | WS_CLIPSIBLINGS | TBSTYLE_LIST | TBSTYLE_TOOLTIPS |
+		const DWORD style = WS_CHILD | WS_CLIPSIBLINGS | TBSTYLE_LIST | TBSTYLE_TOOLTIPS |
 			CCS_NORESIZE | CCS_NOPARENTALIGN | CCS_NODIVIDER | (nativeStyle & TBSTYLE_FLAT);
 		m_hwndEnhancementToolBar = ::CreateWindowExW(0, TOOLBARCLASSNAMEW, nullptr, style,
 			0, 0, 0, 0, m_pOwner->GetHwnd(), reinterpret_cast<HMENU>(static_cast<INT_PTR>(ENHANCEMENT_TOOLBAR_ID)),
@@ -1744,18 +1702,20 @@ void CMainToolBar::LayoutMarkerControls()
 	}
 	const int width = client.right - leftLimit;
 	const int y = toolbar.top + (toolbar.bottom - toolbar.top - height) / 2;
-	if (!::IsWindowVisible(m_hwndEnhancementToolBar)) {
-		::ShowWindow(m_hwndEnhancementToolBar, SW_SHOW);
-	}
+	const bool toolbarNeedsShow =
+		(::GetWindowLongPtr(m_hwndEnhancementToolBar, GWL_STYLE) & WS_VISIBLE) == 0;
 	RECT currentToolbar{};
 	::GetWindowRect(m_hwndEnhancementToolBar, &currentToolbar);
 	::MapWindowPoints(nullptr, parent, reinterpret_cast<POINT*>(&currentToolbar), 2);
-	if (currentToolbar.left != leftLimit || currentToolbar.top != y ||
-		currentToolbar.right != leftLimit + width || currentToolbar.bottom != y + height) {
-		// Preserve the established child-window z-order during geometry updates.
-		// Re-raising the overlay on every resize can flash/reorder adjacent toolbar items.
-		::SetWindowPos(m_hwndEnhancementToolBar, nullptr, leftLimit, y, width, height,
-			SWP_NOACTIVATE | SWP_NOZORDER);
+	const bool toolbarGeometryChanged = currentToolbar.left != leftLimit || currentToolbar.top != y ||
+		currentToolbar.right != leftLimit + width || currentToolbar.bottom != y + height;
+	if (toolbarNeedsShow || toolbarGeometryChanged) {
+		// Promote the overlay only when it first appears or returns from hidden
+		// state. Subsequent size/position updates preserve z-order to avoid the
+		// toolbar visibly jumping ahead of neighboring controls on each layout pass.
+		const HWND insertAfter = toolbarNeedsShow ? HWND_TOP : nullptr;
+		const UINT flags = SWP_NOACTIVATE | (toolbarNeedsShow ? SWP_SHOWWINDOW : SWP_NOZORDER);
+		::SetWindowPos(m_hwndEnhancementToolBar, insertAfter, leftLimit, y, width, height, flags);
 	}
 
 	// Keep the current spacer while measuring. Resetting it to 3 px on each pass

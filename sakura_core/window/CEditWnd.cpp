@@ -1,7825 +1,5034 @@
-ï»¿/*!	@file
-	@brief ç·¨é›†ã‚¦ã‚£ãƒ³ãƒ‰ã‚¦ï¼ˆå¤–æž ï¼‰ç®¡ç†ã‚¯ãƒ©ã‚¹
-
-	@author Norio Nakatani
-*/
-/*
-	Copyright (C) 1998-2001, Norio Nakatani
-	Copyright (C) 2000-2001, genta, jepro, ao
-	Copyright (C) 2001, MIK, Stonee, Misaka, hor, YAZAKI
-	Copyright (C) 2002, YAZAKI, genta, hor, aroka, minfu, é¬¼, MIK, ai
-	Copyright (C) 2003, genta, MIK, Moca, wmlhq, ryoji, KEITA
-	Copyright (C) 2004, genta, Moca, yasu, MIK, novice, Kazika
-	Copyright (C) 2005, genta, MIK, Moca, aroka, ryoji
-	Copyright (C) 2006, genta, ryoji, aroka, fon, yukihane
-	Copyright (C) 2007, ryoji
-	Copyright (C) 2008, ryoji, nasukoji
-	Copyright (C) 2009, ryoji, nasukoji, Hidetaka Sakai
-	Copyright (C) 2010, ryoji, Mocaã€Uchi
-	Copyright (C) 2011, ryoji
-	Copyright (C) 2013, Uchi
-	Copyright (C) 2018-2026, Sakura Editor Organization
-
-	SPDX-License-Identifier: Zlib
-*/
-
-#include "StdAfx.h"
-#include <ShlObj.h>
-#include <algorithm>
-#include <chrono>
-#include <cwctype>
-#include <limits>
-#include <string_view>
-
-#include "window/CEditWnd.h"
-#include "window/EnhancementToolbarSettings.h"
-#include "parse/CSVTableSettings.h"
-#include "parse/CSVTableSnapshotChunk.h"
-#include "parse/CSVStatistics.h"
-#include "_main/CControlTray.h"
-#include "_main/CCommandLine.h"	/// 2003/1/26 aroka
-#include "_main/CAppMode.h"
-#include "basis/CErrorInfo.h"
-#include "dlg/CDlgAbout.h"
-#include "dlg/CDlgInput1.h"
-#include "dlg/CDlgPrintSetting.h"
-#include "env/CShareData.h"
-#include "env/CAppNodeManager.h"
-#include "env/CSakuraEnvironment.h"
-#include "charset/CCodeFactory.h"
-#include "charset/CCodeBase.h"
-#include "CEditApp.h"
-#include "recent/CMRUFile.h"
-#include "recent/CMRUFolder.h"
-#include "util/module.h"
-#include "util/os.h"		//WM_MOUSEWHEEL,WM_THEMECHANGED
-#include "util/window.h"
-#include "util/shell.h"
-#include "util/string_ex2.h"
-#include "plugin/CJackManager.h"
-#include "agent/CGrepAgent.h"
-#include "env/CMarkMgr.h"
-#include "docplus/CBookmarkManager.h"
-#include "doc/layout/CLayout.h"
-#include "doc/CEditDoc.h"
-#include "doc/logic/CDocLine.h"
-#include "view/colors/CWordMarker.h"
-#include "config/system_constants.h"
-#include "debug/CRunningTimer.h"
-#include "apiwrap/StdApi.h"
-#include "apiwrap/CommonControl.h"
-#include "sakura_rc.h"
-#include "config/app_constants.h"
-#include "recent/CRecentEditNode.h"
-#include "recent/CRecentFile.h"
-#include "recent/CRecentFolder.h"
-#include "apiwrap/DarkMode.h"
-
-#include "macro/CMacroFactory.h"
-#include "view/colors/CColorStrategy.h"
-#include "view/figures/CFigureManager.h"
-
-//@@@ 2002.01.14 YAZAKI å°åˆ·ãƒ—ãƒ¬ãƒ“ãƒ¥ãƒ¼ã‚’CPrintPreviewã«ç‹¬ç«‹ã•ã›ãŸã®ã§
-//	å®šç¾©ã‚’å‰Šé™¤
-
-#define		YOHAKU_X		4		/* ã‚¦ã‚£ãƒ³ãƒ‰ã‚¦å†…ã®æž ã¨ç´™ã®éš™é–“æœ€å°å€¤ */
-#define		YOHAKU_Y		4		/* ã‚¦ã‚£ãƒ³ãƒ‰ã‚¦å†…ã®æž ã¨ç´™ã®éš™é–“æœ€å°å€¤ */
-
-// ã‚¿ã‚¤ãƒˆãƒ«ãƒãƒ¼ã®ã‚·ã‚¹ãƒ†ãƒ ãƒ¡ãƒ‹ãƒ¥ãƒ¼ã‹ã‚‰ãƒ•ã‚¡ã‚¤ãƒ«åãƒ»ãƒ‘ã‚¹ã‚’ã‚³ãƒ”ãƒ¼ã™ã‚‹ã‚³ãƒžãƒ³ãƒ‰
-static constexpr UINT SC_COPY_DOCUMENT_FILENAME = 0x1F00;
-static constexpr UINT SC_COPY_DOCUMENT_FULL_PATH = 0x1F10;
-
-static void EnsureTitleBarCopyMenu(HWND hwnd, bool hasFilePath)
-{
-	HMENU hSystemMenu = ::GetSystemMenu(hwnd, FALSE);
-	if (!hSystemMenu) return;
-	if (::GetMenuState(hSystemMenu, SC_COPY_DOCUMENT_FILENAME, MF_BYCOMMAND) == -1) {
-		::AppendMenuW(hSystemMenu, MF_SEPARATOR, 0, nullptr);
-		::AppendMenuW(hSystemMenu, MF_STRING, SC_COPY_DOCUMENT_FILENAME, L"ãƒ•ã‚¡ã‚¤ãƒ«åã‚’ã‚³ãƒ”ãƒ¼");
-		::AppendMenuW(hSystemMenu, MF_STRING, SC_COPY_DOCUMENT_FULL_PATH, L"ãƒ•ãƒ«ãƒ‘ã‚¹ã‚’ã‚³ãƒ”ãƒ¼");
-	}
-	const UINT pathItemState = MF_BYCOMMAND | (hasFilePath ? MF_ENABLED : MF_GRAYED);
-	::EnableMenuItem(hSystemMenu, SC_COPY_DOCUMENT_FILENAME, pathItemState);
-	::EnableMenuItem(hSystemMenu, SC_COPY_DOCUMENT_FULL_PATH, pathItemState);
-}
-
-static constexpr std::size_t CSV_BATCH_EDIT_MAX_SOURCE_CHARS = 8u * 1024u * 1024u;
-static constexpr std::size_t CSV_BATCH_EDIT_MAX_RECORDS = 100000u;
-static INT_PTR CALLBACK RealtimeFilterDialogProc(HWND hwnd, UINT message, WPARAM wParam, LPARAM lParam)
-{
-	HWND owner = reinterpret_cast<HWND>(::GetWindowLongPtrW(hwnd, GWLP_USERDATA));
-	if (message == WM_INITDIALOG) {
-		owner = reinterpret_cast<HWND>(lParam);
-		::SetWindowLongPtrW(hwnd, GWLP_USERDATA, reinterpret_cast<LONG_PTR>(owner));
-		return TRUE;
-	}
-	if (message == WM_COMMAND && owner) {
-		::SendMessageW(owner, message, wParam, lParam);
-		return TRUE;
-	}
-	if (message == WM_CLOSE || (message == WM_SYSCOMMAND && (wParam & 0xFFF0) == SC_CLOSE)) {
-		// Hide this modeless window immediately, then return focus to the active
-		// editor view while keeping the filtered result applied.
-		::ShowWindow(hwnd, SW_HIDE);
-		if (owner && ::IsWindow(owner))
-			::SendMessageW(owner, WM_COMMAND, MAKEWPARAM(0, IDC_REALTIME_FILTER_CLOSE), 0);
-		return TRUE;
-	}
-	return FALSE;
-}
-
-static std::size_t GetRealtimeFilterContextRows(HWND combo)
-{
-	wchar_t text[32]{};
-	const LRESULT selection = ::SendMessageW(combo, CB_GETCURSEL, 0, 0);
-	if (selection < 0 || selection >= ::SendMessageW(combo, CB_GETCOUNT, 0, 0)) return 0;
-	if (::SendMessageW(combo, CB_GETLBTEXT, selection, reinterpret_cast<LPARAM>(text)) == CB_ERR) return 0;
-	wchar_t* end = nullptr;
-	const unsigned long long value = std::wcstoull(text, &end, 10);
-	if (!end || end == text || *end != L'\0') return 0;
-	return static_cast<std::size_t>(std::min<unsigned long long>(value, 1000000ull));
-}
-//@@@ 2002.01.14 YAZAKI å°åˆ·ãƒ—ãƒ¬ãƒ“ãƒ¥ãƒ¼ã‚’CPrintPreviewã«ç‹¬ç«‹ã•ã›ãŸã®ã§
-//	å®šç¾©ã‚’å‰Šé™¤
-
-//	çŠ¶æ³ã«ã‚ˆã‚Šãƒ¡ãƒ‹ãƒ¥ãƒ¼ã®è¡¨ç¤ºã‚’å¤‰ãˆã‚‹ã‚³ãƒžãƒ³ãƒ‰ãƒªã‚¹ãƒˆ(SetMenuFuncSelã§ä½¿ç”¨)
-//		2010/5/19	Uchi
-//		2012/10/19	syat	å„å›½èªžå¯¾å¿œã®ãŸã‚å®šæ•°åŒ–
-struct SFuncMenuName {
-	EFunctionCode	eFunc;
-	int				nNameId[2];		// é¸æŠžæ–‡å­—åˆ—ID
-};
-
-static const SFuncMenuName	sFuncMenuName[] = {
-	{F_RECKEYMACRO,			{F_RECKEYMACRO_REC,				F_RECKEYMACRO_APPE}},
-	{F_SAVEKEYMACRO,		{F_SAVEKEYMACRO_REC,			F_SAVEKEYMACRO_APPE}},
-	{F_LOADKEYMACRO,		{F_LOADKEYMACRO_REC,			F_LOADKEYMACRO_APPE}},
-	{F_EXECKEYMACRO,		{F_EXECKEYMACRO_REC,			F_EXECKEYMACRO_APPE}},
-	{F_SPLIT_V,				{F_SPLIT_V_ON,					F_SPLIT_V_OFF}},
-	{F_SPLIT_H,				{F_SPLIT_H_ON,					F_SPLIT_H_OFF}},
-	{F_SPLIT_VH,			{F_SPLIT_VH_ON,					F_SPLIT_VH_OFF}},
-	{F_TAB_CLOSEOTHER,		{F_TAB_CLOSEOTHER_TAB,			F_TAB_CLOSEOTHER_WINDOW}},
-	{F_TOPMOST,				{F_TOPMOST_SET,					F_TOPMOST_REL}},
-	{F_BIND_WINDOW,			{F_TAB_GROUPIZE,				F_TAB_GROUPDEL}},
-	{F_SHOWTOOLBAR,			{F_SHOWTOOLBAR_ON,				F_SHOWTOOLBAR_OFF}},
-	{F_SHOWFUNCKEY,			{F_SHOWFUNCKEY_ON,				F_SHOWFUNCKEY_OFF}},
-	{F_SHOWTAB,				{F_SHOWTAB_ON,					F_SHOWTAB_OFF}},
-	{F_SHOWSTATUSBAR,		{F_SHOWSTATUSBAR_ON,			F_SHOWSTATUSBAR_OFF}},
-	{F_SHOWMINIMAP,			{F_SHOWMINIMAP_ON,				F_SHOWMINIMAP_OFF}},
-	{F_TOGGLE_KEY_SEARCH,	{F_TOGGLE_KEY_SEARCH_ON,		F_TOGGLE_KEY_SEARCH_OFF}},
-};
-
-static void ShowCodeBox( HWND hWnd, CEditDoc* pcEditDoc )
-{
-	// ã‚«ãƒ¼ã‚½ãƒ«ä½ç½®ã®æ–‡å­—åˆ—ã‚’å–å¾—
-	const CLayout*	pcLayout;
-	CLogicInt		nLineLen;
-	const CEditView* pcView = &GetEditWnd().GetActiveView();
-	const CCaret* pcCaret = &pcView->GetCaret();
-	const CLayoutMgr* pLayoutMgr = &pcEditDoc->m_cLayoutMgr;
-	const wchar_t*	pLine = pLayoutMgr->GetLineStr( pcCaret->GetCaretLayoutPos().GetY2(), &nLineLen, &pcLayout );
-
-	// -- -- -- -- ã‚­ãƒ£ãƒ¬ãƒƒãƒˆä½ç½®ã®æ–‡å­—æƒ…å ± -> szCaretChar -- -- -- -- //
-	//
-	if( pLine ){
-		// æŒ‡å®šã•ã‚ŒãŸæ¡ã«å¯¾å¿œã™ã‚‹è¡Œã®ãƒ‡ãƒ¼ã‚¿å†…ã®ä½ç½®ã‚’èª¿ã¹ã‚‹
-		CLogicInt nIdx = pcView->LineColumnToIndex( pcLayout, pcCaret->GetCaretLayoutPos().GetX2() );
-		if( nIdx < nLineLen ){
-			if( nIdx < nLineLen - (pcLayout->GetLayoutEol().GetLen()?1:0) ){
-				// ä¸€æ™‚çš„ã«è¡¨ç¤ºæ–¹æ³•ã®è¨­å®šã‚’å¤‰æ›´ã™ã‚‹
-				CommonSetting_Statusbar sStatusbar;
-				sStatusbar.m_bDispUniInSjis		= false;
-				sStatusbar.m_bDispUniInJis		= false;
-				sStatusbar.m_bDispUniInEuc		= false;
-				sStatusbar.m_bDispUtf8Codepoint	= false;
-				sStatusbar.m_bDispSPCodepoint	= false;
-
-				WCHAR szMsg[128];
-				WCHAR szCode[CODE_CODEMAX][32];
-				wchar_t szChar[3];
-				int nCharChars = CNativeW::GetSizeOfChar( pLine, nLineLen, nIdx );
-				memcpy(szChar, &pLine[nIdx], nCharChars * sizeof(wchar_t));
-				szChar[nCharChars] = L'\0';
-				for( int i = 0; i < CODE_CODEMAX; i++ ){
-					if( i == CODE_SJIS || i == CODE_JIS || i == CODE_EUC || i == CODE_LATIN1 || i == CODE_UNICODE || i == CODE_UTF8 || i == CODE_CESU8 ){
-						//auto_sprintf( szCaretChar, L"%04x", );
-						//ä»»æ„ã®æ–‡å­—ã‚³ãƒ¼ãƒ‰ã‹ã‚‰Unicodeã¸å¤‰æ›ã™ã‚‹		2008/6/9 Uchi
-						CCodeBase* pCode = CCodeFactory::CreateCodeBase((ECodeType)i, false);
-						EConvertResult ret = pCode->UnicodeToHex(&pLine[nIdx], nLineLen - nIdx, szCode[i], &sStatusbar);
-						delete pCode;
-						if (ret != RESULT_COMPLETE) {
-							// ã†ã¾ãã‚³ãƒ¼ãƒ‰ãŒå–ã‚Œãªã‹ã£ãŸ
-							wcscpy(szCode[i], L"-");
-						}
-					}
-				}
-				// ã‚³ãƒ¼ãƒ‰ãƒã‚¤ãƒ³ãƒˆéƒ¨ï¼ˆã‚µãƒ­ã‚²ãƒ¼ãƒˆãƒšã‚¢ã‚‚ï¼‰
-				WCHAR szCodeCP[32];
-				sStatusbar.m_bDispSPCodepoint = true;
-				CCodeBase* pCode = CCodeFactory::CreateCodeBase(CODE_UNICODE, false);
-				EConvertResult ret = pCode->UnicodeToHex(&pLine[nIdx], nLineLen - nIdx, szCodeCP, &sStatusbar);
-				delete pCode;
-				if (ret != RESULT_COMPLETE) {
-					// ã†ã¾ãã‚³ãƒ¼ãƒ‰ãŒå–ã‚Œãªã‹ã£ãŸ
-					wcscpy(szCodeCP, L"-");
-				}
-
-				// ãƒ¡ãƒƒã‚»ãƒ¼ã‚¸ãƒœãƒƒã‚¯ã‚¹è¡¨ç¤º
-				auto_sprintf(szMsg, LS(STR_ERR_DLGEDITWND13),
-					szChar, szCodeCP, szCode[CODE_SJIS], szCode[CODE_JIS], szCode[CODE_EUC], szCode[CODE_LATIN1], szCode[CODE_UNICODE], szCode[CODE_UTF8], szCode[CODE_CESU8]);
-				::MessageBox( hWnd, szMsg, GSTR_APPNAME, MB_OK );
-			}
-		}
-	}
-}
-
-/*!
- * ç·¨é›†ã‚¦ã‚¤ãƒ³ãƒ‰ã‚¦ã®ã‚¢ãƒ‰ãƒ¬ã‚¹ã‚’å–å¾—ã—ã¾ã™ã€‚
- */
-CEditWnd* GetEditWndPtr() noexcept
-{
-	return CEditWnd::getInstance();
-}
-
-/*!
- * ç·¨é›†ã‚¦ã‚¤ãƒ³ãƒ‰ã‚¦ã®å‚ç…§ã‚’å–å¾—ã—ã¾ã™ã€‚
- *
- * ç·¨é›†ã‚¦ã‚¤ãƒ³ãƒ‰ã‚¦ã®ç”Ÿå­˜æœŸé–“ã¯ã¯ã‚¨ãƒ‡ã‚£ã‚¿ãƒ—ãƒ­ã‚»ã‚¹ã¨åŒã˜ãªã®ã§ã€
- * ã»ã¨ã‚“ã©ã®å ´åˆã€ã“ã®ã‚°ãƒ­ãƒ¼ãƒãƒ«é–¢æ•°ã‚’ä½¿ã£ã¦ã‚¢ã‚¯ã‚»ã‚¹ã§ãã¾ã™ã€‚
- *
- * @throws CEditWndãŒç”Ÿæˆã•ã‚Œã¦ã„ãªã„
- */
-CEditWnd& GetEditWnd()
-{
-	auto pcEditWnd = GetEditWndPtr();
-	if (!pcEditWnd) {
-		throw std::domain_error("CEditWnd is not initialized");
-	}
-	return *pcEditWnd;
-}
-
-CViewFont* GetViewFont(bool isMiniMap)
-{
-	return GetEditWnd().GetViewFont(isMiniMap);
-}
-
-//	/* ãƒ¡ãƒƒã‚»ãƒ¼ã‚¸ãƒ«ãƒ¼ãƒ— */
-//	DWORD MessageLoop_Thread( DWORD pCEditWndObject );
-
-LRESULT CALLBACK CEditWndProc(
-	HWND	hwnd,	// handle of window
-	UINT	uMsg,	// message identifier
-	WPARAM	wParam,	// first message parameter
-	LPARAM	lParam 	// second message parameter
-)
-{
-	CEditWnd* pcWnd = ( CEditWnd* )::GetWindowLongPtr( hwnd, GWLP_USERDATA );
-	if( pcWnd ){
-		return pcWnd->DispatchEvent( hwnd, uMsg, wParam, lParam );
-	}
-	return ::DefWindowProc( hwnd, uMsg, wParam, lParam );
-}
-
-CEditWnd::CEditWnd()
-{
-	m_bCurlSyntaxRuntimeEnabled = curlsyntax::IsRealtimeEnabled();
-	const auto& csvSettings = csvtable::GetUserSettings();
-	m_chCSVDelimiter = csvSettings.delimiter;
-	m_bCSVAutoDetectDelimiter = csvSettings.autoDetectDelimiter;
-	m_bCSVHasHeader = csvSettings.hasHeader;
-	m_nCurlSyntaxErrorListHeight = curlsyntax::GetErrorListHeight();
-	const auto& cTypeConfig = GetEditDoc().m_cDocType.GetDocumentAttribute();
-	auto& cLayoutMgr = GetEditDoc().m_cLayoutMgr;
-	cLayoutMgr.SetLayoutInfo( true, false, cTypeConfig,
-		cLayoutMgr.GetTabSpaceKetas(), cLayoutMgr.m_tsvInfo.m_nTsvMode,
-		cLayoutMgr.GetMaxLineKetas(), CLayoutXInt(-1), &GetLogfont() );
-
-	// [0] - [3] ã¾ã§ä½œæˆãƒ»åˆæœŸåŒ–ã—ã¦ã„ãŸã‚‚ã®ã‚’[0]ã ã‘ä½œã‚‹ã€‚ã»ã‹ã¯åˆ†å‰²ã•ã‚Œã‚‹ã¾ã§ä½•ã‚‚ã—ãªã„
-	m_pcEditViewArr[0] = std::make_unique<CEditView>();
-	m_pcEditView = m_pcEditViewArr[0].get();
-}
-
-CEditWnd::~CEditWnd()
-{
-	::KillTimer(m_hWnd, IDT_CSV_TABLE_SNAPSHOT);
-	m_pCSVTableSnapshotScanLine = nullptr;
-	m_nCSVTableSnapshotLineOffset = 0;
-	m_strCSVTableSnapshotText.clear();
-	::KillTimer(m_hWnd, IDT_REALTIME_FILTER_SCAN);
-	if (m_pRealtimeFilterService) {
-		m_pRealtimeFilterService->Cancel();
-		m_pRealtimeFilterService.reset();
-	}
-	if (m_hwndRealtimeFilterBar) {
-		::DestroyWindow(m_hwndRealtimeFilterBar);
-		m_hwndRealtimeFilterBar = nullptr;
-	}
-	if (m_hwndCurlSyntaxTooltip) ::DestroyWindow(m_hwndCurlSyntaxTooltip);
-	::KillTimer(m_hWnd, IDT_CURL_SYNTAX);
-	if (m_pCurlSyntaxCheckService) m_pCurlSyntaxCheckService->Cancel();
-	if (m_pCSVTableParseService) {
-		m_pCSVTableParseService->Cancel();
-		m_pCSVTableParseService.reset(); // Join before destroying the result mailbox.
-	}
-	if (m_pCSVTableQueryService) {
-		m_pCSVTableQueryService->Cancel();
-		m_pCSVTableQueryService.reset();
-	}
-	if (m_pCSVValidationService) {
-		m_pCSVValidationService->Cancel();
-		m_pCSVValidationService.reset();
-	}
-	{
-		std::lock_guard<std::mutex> lock(m_curlSyntaxMailboxMutex);
-		m_curlSyntaxMailbox.reset();
-	}
-	{
-		std::lock_guard<std::mutex> lock(m_csvTableMailboxMutex);
-		m_csvTableMailbox.reset();
-	}
-	{
-		std::lock_guard<std::mutex> lock(m_csvTableQueryMailboxMutex);
-		m_csvTableQueryMailbox.reset();
-	}
-	{
-		std::lock_guard<std::mutex> lock(m_csvValidationMailboxMutex);
-		m_csvValidationMailbox.reset();
-	}
-	CMacroFactory::resetInstance();
-	CColorStrategyPool::resetInstance();
-	CFigureManager::resetInstance();
-
-	delete[] m_pszLastCaption;
-
-	m_hWnd = nullptr;
-}
-
-bool CEditWnd::IsCurlSyntaxDocument() const
-{
-	const CEditDoc* document = GetDocument();
-	if (!document) return false;
-	std::wstring typeName = document->m_cDocType.GetDocumentAttribute().m_szTypeName;
-	std::transform(typeName.begin(), typeName.end(), typeName.begin(), [](wchar_t ch) { return static_cast<wchar_t>(std::towlower(ch)); });
-	if (typeName.find(L"curl") != std::wstring::npos) return true;
-	const LPCWSTR extension = document->m_cDocFile.GetFilePathClass().GetExt(true);
-	return extension && (_wcsicmp(extension, L"scurl") == 0
-		|| _wcsicmp(extension, L"dcurl") == 0
-		|| _wcsicmp(extension, L"curl") == 0
-		|| _wcsicmp(extension, L"mcurl") == 0
-		|| _wcsicmp(extension, L"xcurl") == 0);
-}
-
-void CEditWnd::NotifyCurlSyntaxContentChanged(CEditDoc* document)
-{
-	if (!document) return;
-	++document->m_uCurlSyntaxVersion;
-	++document->m_uCurlSyntaxDiagnosticsGeneration;
-	document->m_bCurlSyntaxResultStale = true;
-	document->m_vCurlSyntaxDiagnostics.clear();
-	if (document == GetDocument() && (m_bCSVValidationListActive || m_bCSVValidationHasResult)) {
-		m_bCSVValidationStale = true;
-		m_uCSVValidationPendingOffset = static_cast<std::size_t>(-1);
-		if (m_pCSVValidationService) m_pCSVValidationService->Cancel();
-	}
-	RefreshCurlSyntaxErrorList();
-	if (document != GetDocument()) return;
-	if (m_bCSVTableMode) ScheduleCSVTableParse();
-	if (m_bRealtimeFilterMode && !m_bRealtimeFilterDocumentLoading) InvalidateRealtimeFilterResults();
-	HideCurlSyntaxTooltip();
-	::KillTimer(GetHwnd(), IDT_CURL_SYNTAX);
-	if (m_pCurlSyntaxCheckService) m_pCurlSyntaxCheckService->Cancel();
-	if (curlsyntax::IsRealtimeEnabled() && IsCurlSyntaxDocument() && GetHwnd()) {
-		::SetTimer(GetHwnd(), IDT_CURL_SYNTAX, 500, nullptr);
-	}
-}
-
-void CEditWnd::ToggleRealtimeFilter()
-{
-	if (m_bRealtimeFilterMode) {
-		// Reopening the criteria window must preserve both the current criteria
-		// and the already-applied source view.
-		if (m_hwndRealtimeFilterBar && ::IsWindow(m_hwndRealtimeFilterBar)) {
-			::ShowWindow(m_hwndRealtimeFilterBar, SW_SHOW);
-			::SetWindowPos(m_hwndRealtimeFilterBar, HWND_TOP, 0, 0, 0, 0,
-				SWP_NOMOVE | SWP_NOSIZE | SWP_SHOWWINDOW);
-			::SetFocus(m_hwndRealtimeFilterInclude);
-			m_cToolbar.UpdateToolbar();
-		}
-		return;
-	}
-	if (m_bCSVTableMode) {
-		SendStatusMessage(L"CSV ãƒ†ãƒ¼ãƒ–ãƒ«è¡¨ç¤ºã‚’çµ‚äº†ã—ã¦ã‹ã‚‰ãƒ•ã‚£ãƒ«ã‚¿ãƒ¼ã‚’é–‹ã„ã¦ãã ã•ã„ã€‚");
-		return;
-	}
-	if (!enhancementtoolbar::IsEnabled(enhancementtoolbar::Group::RealtimeFilter)) return;
-	if (!GetDocument() || !m_cSplitterWnd.GetHwnd()) return;
-	if (!m_hwndRealtimeFilterBar) {
-		auto destroyFilterControls = [this]() {
-			if (m_hwndRealtimeFilterBar) ::DestroyWindow(m_hwndRealtimeFilterBar);
-			m_hwndRealtimeFilterBar = nullptr;
-			m_hwndRealtimeFilterInclude = m_hwndRealtimeFilterExclude = nullptr;
-			m_hwndRealtimeFilterLogic = m_hwndRealtimeFilterCase = m_hwndRealtimeFilterRegex = nullptr;
-			m_hwndRealtimeFilterContext = m_hwndRealtimeFilterStats = m_hwndRealtimeFilterAutoScroll = nullptr;
-			m_hwndRealtimeFilterCancel = m_hwndRealtimeFilterRun = nullptr;
-		};
-		HINSTANCE instance = CEditApp::getInstance()->GetAppInstance();
-		m_hwndRealtimeFilterBar = ::CreateDialogParamW(instance, MAKEINTRESOURCEW(IDD_REALTIME_FILTER),
-			GetHwnd(), RealtimeFilterDialogProc, reinterpret_cast<LPARAM>(GetHwnd()));
-		if (!m_hwndRealtimeFilterBar) {
-			SendStatusMessage(L"ãƒ•ã‚£ãƒ«ã‚¿ãƒ¼ç”»é¢ã‚’ä½œæˆã§ãã¾ã›ã‚“ã§ã—ãŸã€‚");
-			return;
-		}
-		m_hwndRealtimeFilterInclude = ::GetDlgItem(m_hwndRealtimeFilterBar, IDC_REALTIME_FILTER_INCLUDE);
-		m_hwndRealtimeFilterExclude = ::GetDlgItem(m_hwndRealtimeFilterBar, IDC_REALTIME_FILTER_EXCLUDE);
-		m_hwndRealtimeFilterLogic = ::GetDlgItem(m_hwndRealtimeFilterBar, IDC_REALTIME_FILTER_LOGIC);
-		m_hwndRealtimeFilterCase = ::GetDlgItem(m_hwndRealtimeFilterBar, IDC_REALTIME_FILTER_CASE);
-		m_hwndRealtimeFilterRegex = ::GetDlgItem(m_hwndRealtimeFilterBar, IDC_REALTIME_FILTER_REGEX);
-		m_hwndRealtimeFilterContext = ::GetDlgItem(m_hwndRealtimeFilterBar, IDC_REALTIME_FILTER_CONTEXT);
-		m_hwndRealtimeFilterStats = ::GetDlgItem(m_hwndRealtimeFilterBar, IDC_REALTIME_FILTER_STATS);
-		m_hwndRealtimeFilterAutoScroll = ::GetDlgItem(m_hwndRealtimeFilterBar, IDC_REALTIME_FILTER_AUTOSCROLL);
-		m_hwndRealtimeFilterCancel = ::GetDlgItem(m_hwndRealtimeFilterBar, IDC_REALTIME_FILTER_CANCEL);
-		m_hwndRealtimeFilterRun = ::GetDlgItem(m_hwndRealtimeFilterBar, IDC_REALTIME_FILTER_RUN);
-		if (!m_hwndRealtimeFilterInclude || !m_hwndRealtimeFilterExclude ||
-			!m_hwndRealtimeFilterLogic || !m_hwndRealtimeFilterCase || !m_hwndRealtimeFilterRegex ||
-			!m_hwndRealtimeFilterContext || !m_hwndRealtimeFilterStats || !m_hwndRealtimeFilterAutoScroll ||
-			!m_hwndRealtimeFilterCancel || !m_hwndRealtimeFilterRun ||
-			!::GetDlgItem(m_hwndRealtimeFilterBar, IDC_REALTIME_FILTER_CLEAR) ||
-			!::GetDlgItem(m_hwndRealtimeFilterBar, IDC_REALTIME_FILTER_MARK) ||
-			!::GetDlgItem(m_hwndRealtimeFilterBar, IDC_REALTIME_FILTER_CLOSE)) {
-			destroyFilterControls();
-			SendStatusMessage(L"ãƒªã‚¢ãƒ«ã‚¿ã‚¤ãƒ ãƒ•ã‚£ãƒ«ã‚¿ãƒ¼ã®ç”»é¢ã‚’ä½œæˆã§ãã¾ã›ã‚“ã§ã—ãŸã€‚");
-			return;
-		}
-		::SendMessageW(m_hwndRealtimeFilterInclude, EM_SETCUEBANNER, TRUE,
-			reinterpret_cast<LPARAM>(L"è¤‡æ•°èªžå¥ã¯ , åŒºåˆ‡ã‚Šã§å…¥åŠ›"));
-		::SendMessageW(m_hwndRealtimeFilterExclude, EM_SETCUEBANNER, TRUE,
-			reinterpret_cast<LPARAM>(L"é™¤å¤–èªžå¥ã‚‚ã€Œ,ã€ã§åŒºåˆ‡ã£ã¦å…¥åŠ›"));
-		::SendMessageW(m_hwndRealtimeFilterLogic, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(L"ã™ã¹ã¦ã®èªžå¥ã«ä¸€è‡´"));
-		::SendMessageW(m_hwndRealtimeFilterLogic, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(L"ã„ãšã‚Œã‹ã®èªžå¥ã«ä¸€è‡´"));
-		::SendMessageW(m_hwndRealtimeFilterLogic, CB_SETCURSEL, 0, 0);
-		for (const wchar_t* value : { L"0", L"3", L"5", L"10" }) {
-			::SendMessageW(m_hwndRealtimeFilterContext, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(value));
-		}
-		::SendMessageW(m_hwndRealtimeFilterContext, CB_SETCURSEL, 0, 0);
-		::SetWindowTextW(m_hwndRealtimeFilterStats,
-			L"è¤‡æ•°èªžå¥ã¯ , åŒºåˆ‡ã‚Šã§å…¥åŠ›ã€‚ï¼»æ¤œç´¢å®Ÿè¡Œï¼½ã§çµžã‚Šè¾¼ã¿ã¾ã™ã€‚");
-		INITCOMMONCONTROLSEX controls{ sizeof(controls), ICC_LISTVIEW_CLASSES };
-		::InitCommonControlsEx(&controls);
-		m_hwndRealtimeFilterList = ::CreateWindowExW(WS_EX_CLIENTEDGE, WC_LISTVIEWW, L"",
-			WS_CHILD | WS_CLIPSIBLINGS | LVS_REPORT | LVS_OWNERDATA | LVS_NOCOLUMNHEADER | LVS_SHOWSELALWAYS,
-			0, 0, 0, 0, GetHwnd(), nullptr, instance, nullptr);
-		if (!m_hwndRealtimeFilterList) {
-			destroyFilterControls();
-			SendStatusMessage(L"ãƒ•ã‚£ãƒ«ã‚¿ãƒ¼çµæžœä¸€è¦§ã‚’ä½œæˆã§ãã¾ã›ã‚“ã§ã—ãŸã€‚");
-			return;
-		}
-		ListView_SetExtendedListViewStyle(m_hwndRealtimeFilterList,
-			LVS_EX_DOUBLEBUFFER | LVS_EX_LABELTIP | LVS_EX_FULLROWSELECT);
-		LVCOLUMNW column{};
-		column.mask = LVCF_TEXT | LVCF_WIDTH;
-		column.pszText = const_cast<LPWSTR>(L"ãƒ•ã‚£ãƒ«ã‚¿ãƒ¼çµæžœ");
-		column.cx = DpiScaleX(1200);
-		ListView_InsertColumn(m_hwndRealtimeFilterList, 0, &column);
-		::SendMessageW(m_hwndRealtimeFilterList, WM_SETFONT,
-			reinterpret_cast<WPARAM>(::GetStockObject(DEFAULT_GUI_FONT)), FALSE);
-		DarkMode::setChildCtrlsTheme(m_hwndRealtimeFilterBar);
-		DarkMode::setChildCtrlsSubclassAndTheme(m_hwndRealtimeFilterBar);
-	}
-	m_bRealtimeFilterMode = true;
-	m_bRealtimeFilterButtonOn = true;
-	::ShowWindow(m_hwndRealtimeFilterBar, SW_SHOW);
-	if (m_hwndRealtimeFilterList) ::ShowWindow(m_hwndRealtimeFilterList, SW_HIDE);
-	for (int id = IDC_REALTIME_FILTER_INCLUDE_LABEL; id <= IDC_REALTIME_FILTER_MARK; ++id) {
-		if (HWND control = ::GetDlgItem(m_hwndRealtimeFilterBar, id)) ::ShowWindow(control, SW_SHOW);
-	}
-	if (m_hwndRealtimeFilterCancel) ::ShowWindow(m_hwndRealtimeFilterCancel, SW_HIDE);
-	RECT ownerRect{};
-	::GetWindowRect(GetHwnd(), &ownerRect);
-	RECT dialogRect{};
-	::GetWindowRect(m_hwndRealtimeFilterBar, &dialogRect);
-	const int dialogWidth = dialogRect.right - dialogRect.left;
-	const int dialogHeight = dialogRect.bottom - dialogRect.top;
-	int x = ownerRect.left + DpiScaleX(80);
-	int y = ownerRect.top + DpiScaleY(80);
-	if (HWND findDialog = m_cDlgFind.GetHwnd(); findDialog && ::IsWindow(findDialog)) {
-		RECT findRect{};
-		if (::GetWindowRect(findDialog, &findRect)) { x = findRect.left; y = findRect.top; }
-	}
-	const int ownerLeft = static_cast<int>(ownerRect.left);
-	const int ownerRight = static_cast<int>(ownerRect.right);
-	const int ownerTop = static_cast<int>(ownerRect.top);
-	const int ownerBottom = static_cast<int>(ownerRect.bottom);
-	x = std::max(ownerLeft, std::min(ownerRight - dialogWidth, x));
-	y = std::max(ownerTop, std::min(ownerBottom - dialogHeight, y));
-	::SetWindowPos(m_hwndRealtimeFilterBar, HWND_TOP, x, y, dialogWidth, dialogHeight, SWP_SHOWWINDOW);
-	::SetFocus(m_hwndRealtimeFilterInclude);
-	InvalidateRealtimeFilterResults();
-	m_cToolbar.UpdateToolbar();
-}
-
-bool CEditWnd::IsRealtimeFilterEnabled() const noexcept
-{
-	return m_bRealtimeFilterButtonOn;
-}
-
-void CEditWnd::NotifyRealtimeFilterDocumentLoading(CEditDoc* document)
-{
-	if (document != GetDocument()) return;
-	if (m_bCSVTableMode) {
-		::KillTimer(GetHwnd(), IDT_CSV_TABLE_SNAPSHOT);
-		m_pCSVTableSnapshotScanLine = nullptr;
-		m_nCSVTableSnapshotLineOffset = 0;
-		m_strCSVTableSnapshotText.clear();
-		FinishCSVCellEdit(false);
-		++m_uCSVQueryGeneration;
-		m_nCSVPendingEditRow = m_nCSVPendingEditColumn = -1;
-		m_nCSVSortPendingSourceRow = -1;
-		m_uCSVValidationPendingOffset = static_cast<std::size_t>(-1);
-		if (m_pCSVTableParseService) m_pCSVTableParseService->Cancel();
-		if (m_pCSVTableQueryService) m_pCSVTableQueryService->Cancel();
-		if (m_pCSVValidationService) m_pCSVValidationService->Cancel();
-		m_csvTableModel.reset();
-		m_csvTableSnapshot.reset();
-		m_vCSVTableViewRows.clear();
-		m_bCSVTableViewOrderIdentity = true;
-		m_bCSVValidationStale = true;
-		m_bCSVValidationHasResult = false;
-		m_vCSVValidationDiagnostics.clear();
-		if (m_hwndCSVTable) {
-			ListView_SetItemCountEx(m_hwndCSVTable, 0, LVSICF_NOINVALIDATEALL | LVSICF_NOSCROLL);
-			::InvalidateRect(m_hwndCSVTable, nullptr, TRUE);
-		}
-		RefreshCurlSyntaxErrorList();
-	}
-	if (!m_bRealtimeFilterMode) return;
-	m_bRealtimeFilterDocumentLoading = true;
-	::KillTimer(GetHwnd(), IDT_REALTIME_FILTER_SCAN);
-	if (m_pRealtimeFilterService) m_pRealtimeFilterService->Cancel();
-	++m_uRealtimeFilterToken;
-	m_bRealtimeFilterAppendCachePending = m_bRealtimeFilterScanComplete &&
-		document->m_uCurlSyntaxVersion == m_uRealtimeFilterDocumentVersion &&
-		m_vRealtimeFilterLineFingerprints.size() == m_vRealtimeFilterLineIndex.size();
-	if (m_bRealtimeFilterAppendCachePending) {
-		m_vRealtimeFilterAppendCacheFingerprints = std::move(m_vRealtimeFilterLineFingerprints);
-		m_vRealtimeFilterAppendCacheMatches = std::move(m_vRealtimeFilterMatches);
-	} else {
-		m_vRealtimeFilterAppendCacheFingerprints.clear();
-		m_vRealtimeFilterAppendCacheMatches.clear();
-	}
-	m_bRealtimeFilterBatchInFlight = false;
-	m_bRealtimeFilterHasPendingBatch = false;
-	m_bRealtimeFilterScanComplete = false;
-	m_bRealtimeFilterScanActive = false;
-	if (m_hwndRealtimeFilterRun) {
-		::EnableWindow(m_hwndRealtimeFilterRun, FALSE);
-		::ShowWindow(m_hwndRealtimeFilterRun, SW_SHOW);
-	}
-	if (m_hwndRealtimeFilterCancel) ::ShowWindow(m_hwndRealtimeFilterCancel, SW_HIDE);
-	m_bRealtimeFilterAppendCacheActive = false;
-	m_pRealtimeFilterScanLine = nullptr;
-	m_vRealtimeFilterPendingBatch.clear();
-	m_vRealtimeFilterLineIndex.clear();
-	m_vRealtimeFilterLineFingerprints.clear();
-	m_vRealtimeFilterMatches.clear();
-	m_vRealtimeFilterVisibleRanges.clear();
-	const bool wasFiltered = GetDocument() && GetDocument()->m_cLayoutMgr.IsRealtimeFilterActive();
-	if (GetDocument()) GetDocument()->m_cLayoutMgr.SetRealtimeFilterVisibleRanges({}, false);
-	if (wasFiltered) {
-		GetActiveView().Redraw();
-		GetActiveView().AdjustScrollBars();
-	}
-	if (m_hwndRealtimeFilterList) {
-		ListView_SetItemCountEx(m_hwndRealtimeFilterList, 0, LVSICF_NOINVALIDATEALL | LVSICF_NOSCROLL);
-		::InvalidateRect(m_hwndRealtimeFilterList, nullptr, TRUE);
-	}
-	if (m_hwndRealtimeFilterStats) ::SetWindowTextW(m_hwndRealtimeFilterStats, L"æ–‡æ›¸ã‚’èª­ã¿è¾¼ã¿ä¸­â€¦");
-}
-
-void CEditWnd::NotifyRealtimeFilterDocumentLoadFinished(CEditDoc* document)
-{
-	if (document != GetDocument()) return;
-	if (m_bCSVTableMode) ScheduleCSVTableParse();
-	m_bRealtimeFilterDocumentLoading = false;
-	InvalidateRealtimeFilterResults(m_bRealtimeFilterAppendCachePending);
-}
-
-void CEditWnd::CloseRealtimeFilter(bool refreshLayout)
-{
-	if (!m_bRealtimeFilterMode) return;
-	m_bRealtimeFilterMode = false;
-	m_bRealtimeFilterButtonOn = false;
-	m_bRealtimeFilterDocumentLoading = false;
-	m_bRealtimeFilterScanActive = false;
-	::KillTimer(GetHwnd(), IDT_REALTIME_FILTER_SCAN);
-	if (m_pRealtimeFilterService) m_pRealtimeFilterService->Cancel();
-	++m_uRealtimeFilterToken;
-	m_bRealtimeFilterBatchInFlight = false;
-	m_bRealtimeFilterHasPendingBatch = false;
-	m_pRealtimeFilterScanLine = nullptr;
-	m_vRealtimeFilterPendingBatch.clear();
-	m_vRealtimeFilterLineIndex.clear();
-	m_vRealtimeFilterLineFingerprints.clear();
-	m_vRealtimeFilterMatches.clear();
-	m_vRealtimeFilterVisibleRanges.clear();
-	if (GetDocument()) GetDocument()->m_cLayoutMgr.SetRealtimeFilterVisibleRanges({}, false);
-	m_vRealtimeFilterAppendCacheFingerprints.clear();
-	m_vRealtimeFilterAppendCacheMatches.clear();
-	m_bRealtimeFilterAppendCachePending = false;
-	m_bRealtimeFilterAppendCacheActive = false;
-	if (m_hwndRealtimeFilterBar) ::ShowWindow(m_hwndRealtimeFilterBar, SW_HIDE);
-	for (int id = IDC_REALTIME_FILTER_INCLUDE_LABEL; id <= IDC_REALTIME_FILTER_MARK; ++id) {
-		if (HWND control = ::GetDlgItem(m_hwndRealtimeFilterBar, id)) ::ShowWindow(control, SW_HIDE);
-	}
-	if (m_hwndRealtimeFilterList) {
-		ListView_SetItemCountEx(m_hwndRealtimeFilterList, 0, LVSICF_NOINVALIDATEALL | LVSICF_NOSCROLL);
-		::ShowWindow(m_hwndRealtimeFilterList, SW_HIDE);
-	}
-	if (m_cSplitterWnd.GetHwnd()) ::ShowWindow(m_cSplitterWnd.GetHwnd(), SW_SHOW);
-	if (refreshLayout) {
-		RECT client{};
-		::GetClientRect(GetHwnd(), &client);
-		OnSize(SIZE_RESTORED, MAKELPARAM(client.right, client.bottom));
-		GetActiveView().SetFocus();
-		GetActiveView().AdjustScrollBars();
-	}
-	m_cToolbar.UpdateToolbar();
-}
-
-void CEditWnd::InvalidateRealtimeFilterResults(bool keepAppendCache)
-{
-	if (!m_bRealtimeFilterMode) return;
-	if (!keepAppendCache) {
-		m_vRealtimeFilterAppendCacheFingerprints.clear();
-		m_vRealtimeFilterAppendCacheMatches.clear();
-		m_bRealtimeFilterAppendCachePending = false;
-		m_bRealtimeFilterAppendCacheActive = false;
-	}
-	::KillTimer(GetHwnd(), IDT_REALTIME_FILTER_SCAN);
-	if (m_pRealtimeFilterService) m_pRealtimeFilterService->Cancel();
-	++m_uRealtimeFilterToken;
-	m_bRealtimeFilterBatchInFlight = false;
-	m_bRealtimeFilterHasPendingBatch = false;
-	m_bRealtimeFilterScanComplete = false;
-	m_pRealtimeFilterScanLine = nullptr;
-	m_vRealtimeFilterPendingBatch.clear();
-	m_vRealtimeFilterLineIndex.clear();
-	m_vRealtimeFilterLineFingerprints.clear();
-	m_vRealtimeFilterMatches.clear();
-	m_vRealtimeFilterVisibleRanges.clear();
-	const bool wasFiltered = GetDocument() && GetDocument()->m_cLayoutMgr.IsRealtimeFilterActive();
-	if (GetDocument()) GetDocument()->m_cLayoutMgr.SetRealtimeFilterVisibleRanges({}, false);
-	if (wasFiltered) {
-		GetActiveView().Redraw();
-		GetActiveView().AdjustScrollBars();
-	}
-	if (m_hwndRealtimeFilterList) {
-		ListView_SetItemCountEx(m_hwndRealtimeFilterList, 0, LVSICF_NOINVALIDATEALL | LVSICF_NOSCROLL);
-		::InvalidateRect(m_hwndRealtimeFilterList, nullptr, TRUE);
-	}
-	m_bRealtimeFilterScanActive = false;
-	if (m_hwndRealtimeFilterRun) {
-		::EnableWindow(m_hwndRealtimeFilterRun, !m_bRealtimeFilterDocumentLoading);
-		::ShowWindow(m_hwndRealtimeFilterRun, SW_SHOW);
-	}
-	if (m_hwndRealtimeFilterCancel) ::ShowWindow(m_hwndRealtimeFilterCancel, SW_HIDE);
-	if (m_hwndRealtimeFilterStats) {
-		::SetWindowTextW(m_hwndRealtimeFilterStats, m_bRealtimeFilterDocumentLoading
-			? L"æ–‡æ›¸ã‚’èª­ã¿è¾¼ã¿ä¸­â€¦" : L"æ¡ä»¶ã‚’è¨­å®šã—ã¦ï¼»æ¤œç´¢å®Ÿè¡Œï¼½ã‚’æŠ¼ã—ã¦ãã ã•ã„ã€‚");
-	}
-	m_cToolbar.UpdateToolbar();
-	// Filtering is deliberately manual: edits only invalidate the result and
-	// restore all source rows. The worker starts from the Search button only.
-}
-
-void CEditWnd::ContinueRealtimeFilterScan()
-{
-	if (!m_bRealtimeFilterMode || !GetDocument() || !m_pRealtimeFilterService) return;
-	if (GetDocument()->m_uCurlSyntaxVersion != m_uRealtimeFilterDocumentVersion) {
-		InvalidateRealtimeFilterResults();
-		return;
-	}
-	if (m_bRealtimeFilterBatchInFlight) return;
-	if (!m_bRealtimeFilterHasPendingBatch) {
-		std::vector<textfilter::Line> batch;
-		const auto started = std::chrono::steady_clock::now();
-		try {
-			while (m_pRealtimeFilterScanLine && batch.size() < 2048 &&
-				std::chrono::steady_clock::now() - started < std::chrono::milliseconds(4)) {
-				const CDocLine* line = m_pRealtimeFilterScanLine;
-				const std::size_t lineNumber = m_vRealtimeFilterLineIndex.size();
-				const CLogicInt lineLength = line->GetLengthWithoutEOL();
-				const std::wstring_view lineText(line->GetPtr(),
-					lineLength > CLogicInt(0) ? static_cast<std::size_t>(lineLength) : 0u);
-				const std::uint64_t fingerprint = textfilter::FingerprintLine(lineText, line->GetEol().IsValid());
-				if (m_bRealtimeFilterAppendCacheActive &&
-					lineNumber < m_vRealtimeFilterAppendCacheFingerprints.size() &&
-					fingerprint != m_vRealtimeFilterAppendCacheFingerprints[lineNumber]) {
-					// The reloaded document was edited or truncated, not merely appended.
-					// No batch was sent while validating the old prefix, so restarting at
-					// line zero is safe and produces a complete result set.
-					m_bRealtimeFilterAppendCacheActive = false;
-					m_bRealtimeFilterAppendCachePending = false;
-					m_vRealtimeFilterAppendCacheFingerprints.clear();
-					m_vRealtimeFilterAppendCacheMatches.clear();
-					m_vRealtimeFilterLineIndex.clear();
-					m_vRealtimeFilterLineFingerprints.clear();
-					m_vRealtimeFilterMatches.clear();
-					m_nRealtimeFilterScannedLines = 0;
-					m_pRealtimeFilterScanLine = GetDocument()->m_cDocLineMgr.GetDocLineTop();
-					::SetTimer(GetHwnd(), IDT_REALTIME_FILTER_SCAN, 1, nullptr);
-					return;
-				}
-
-				m_vRealtimeFilterLineIndex.push_back(line);
-				m_vRealtimeFilterLineFingerprints.push_back(fingerprint);
-				m_pRealtimeFilterScanLine = line->GetNextLine();
-
-				if (m_bRealtimeFilterAppendCacheActive &&
-					lineNumber < m_vRealtimeFilterAppendCacheFingerprints.size()) {
-					// Prefix line already validated; reuse its previous match result.
-					++m_nRealtimeFilterScannedLines;
-					continue;
-				}
-				if (m_bRealtimeFilterAppendCacheActive) {
-					// The entire old document matched by fingerprint. Keep its matches,
-					// then send only newly appended lines to the worker.
-					m_vRealtimeFilterMatches = std::move(m_vRealtimeFilterAppendCacheMatches);
-					m_vRealtimeFilterAppendCacheFingerprints.clear();
-					m_vRealtimeFilterAppendCacheMatches.clear();
-					m_bRealtimeFilterAppendCacheActive = false;
-					m_bRealtimeFilterAppendCachePending = false;
-				}
-				batch.push_back({ lineNumber, std::wstring(lineText) });
-			}
-		} catch (...) {
-			::KillTimer(GetHwnd(), IDT_REALTIME_FILTER_SCAN);
-			m_pRealtimeFilterService->Cancel();
-			m_bRealtimeFilterScanActive = false;
-			m_bRealtimeFilterScanComplete = false;
-			m_bRealtimeFilterBatchInFlight = false;
-			m_bRealtimeFilterHasPendingBatch = false;
-			if (m_hwndRealtimeFilterCancel) ::ShowWindow(m_hwndRealtimeFilterCancel, SW_HIDE);
-			if (m_hwndRealtimeFilterRun) {
-				::EnableWindow(m_hwndRealtimeFilterRun, TRUE);
-				::ShowWindow(m_hwndRealtimeFilterRun, SW_SHOW);
-			}
-			if (m_hwndRealtimeFilterStats) ::SetWindowTextW(m_hwndRealtimeFilterStats, L"ãƒ¡ãƒ¢ãƒªä¸è¶³ã§ãƒ•ã‚£ãƒ«ã‚¿ãƒ¼ã‚’ä¸­æ–­ã—ã¾ã—ãŸã€‚");
-			SendStatusMessage(L"ãƒ¡ãƒ¢ãƒªä¸è¶³ã§ãƒ•ã‚£ãƒ«ã‚¿ãƒ¼ã‚’ä¸­æ–­ã—ã¾ã—ãŸã€‚");
-			return;
-		}
-		if (m_bRealtimeFilterAppendCacheActive && !m_pRealtimeFilterScanLine) {
-			if (m_vRealtimeFilterLineIndex.size() < m_vRealtimeFilterAppendCacheFingerprints.size()) {
-				// A shorter reload is not an append. Restart with a full scan.
-				m_bRealtimeFilterAppendCacheActive = false;
-				m_bRealtimeFilterAppendCachePending = false;
-				m_vRealtimeFilterAppendCacheFingerprints.clear();
-				m_vRealtimeFilterAppendCacheMatches.clear();
-				m_vRealtimeFilterLineIndex.clear();
-				m_vRealtimeFilterLineFingerprints.clear();
-				m_vRealtimeFilterMatches.clear();
-				m_nRealtimeFilterScannedLines = 0;
-				m_pRealtimeFilterScanLine = GetDocument()->m_cDocLineMgr.GetDocLineTop();
-				::SetTimer(GetHwnd(), IDT_REALTIME_FILTER_SCAN, 1, nullptr);
-				return;
-			}
-			// Exact same content after reload: reuse every match and publish an
-			// empty final batch so the UI can finish normally.
-			m_vRealtimeFilterMatches = std::move(m_vRealtimeFilterAppendCacheMatches);
-			m_vRealtimeFilterAppendCacheFingerprints.clear();
-			m_vRealtimeFilterAppendCacheMatches.clear();
-			m_bRealtimeFilterAppendCacheActive = false;
-			m_bRealtimeFilterAppendCachePending = false;
-		}
-		if (batch.empty() && m_pRealtimeFilterScanLine && m_bRealtimeFilterAppendCacheActive) {
-			const std::wstring progress = L"ä¸€è‡´ " + std::to_wstring(m_vRealtimeFilterAppendCacheMatches.size()) +
-				L" è¡Œ / ç¢ºèªæ¸ˆã¿ " + std::to_wstring(m_nRealtimeFilterScannedLines) + L" / å…¨ " +
-				std::to_wstring(m_nRealtimeFilterTotalLines) + L" è¡Œ";
-			if (m_hwndRealtimeFilterStats) ::SetWindowTextW(m_hwndRealtimeFilterStats, progress.c_str());
-			::SetTimer(GetHwnd(), IDT_REALTIME_FILTER_SCAN, 1, nullptr);
-			return;
-		}
-		m_vRealtimeFilterPendingBatch = std::move(batch);
-		m_bRealtimeFilterPendingBatchFinal = m_pRealtimeFilterScanLine == nullptr;
-		m_bRealtimeFilterHasPendingBatch = true;
-	}
-	if (m_pRealtimeFilterService->Submit(m_uRealtimeFilterToken,
-		std::move(m_vRealtimeFilterPendingBatch), m_bRealtimeFilterPendingBatchFinal)) {
-		m_vRealtimeFilterPendingBatch.clear();
-		m_bRealtimeFilterHasPendingBatch = false;
-		m_bRealtimeFilterBatchInFlight = true;
-		if (m_bRealtimeFilterPendingBatchFinal) ::KillTimer(GetHwnd(), IDT_REALTIME_FILTER_SCAN);
-	} else {
-		::SetTimer(GetHwnd(), IDT_REALTIME_FILTER_SCAN, 10, nullptr);
-	}
-}
-
-void CEditWnd::AcceptRealtimeFilterResult()
-{
-	std::optional<textfilter::BatchResult> result;
-	{
-		std::lock_guard<std::mutex> lock(m_realtimeFilterMailboxMutex);
-		result.swap(m_realtimeFilterMailbox);
-	}
-	if (!result || !m_bRealtimeFilterMode || !GetDocument() ||
-		result->requestToken != m_uRealtimeFilterToken ||
-		result->documentVersion != GetDocument()->m_uCurlSyntaxVersion) return;
-	m_bRealtimeFilterBatchInFlight = false;
-	if (result->failed) {
-		m_bRealtimeFilterScanComplete = false;
-		m_bRealtimeFilterScanActive = false;
-		if (m_hwndRealtimeFilterCancel) ::ShowWindow(m_hwndRealtimeFilterCancel, SW_HIDE);
-		if (m_hwndRealtimeFilterRun) ::ShowWindow(m_hwndRealtimeFilterRun, SW_SHOW);
-		::KillTimer(GetHwnd(), IDT_REALTIME_FILTER_SCAN);
-		if (m_hwndRealtimeFilterStats) ::SetWindowTextW(m_hwndRealtimeFilterStats, result->error.c_str());
-		SendStatusMessage(result->error.c_str());
-		return;
-	}
-	const std::size_t previouslyScannedLines = m_nRealtimeFilterScannedLines;
-	m_nRealtimeFilterScannedLines += result->scannedLines;
-	try {
-		m_vRealtimeFilterMatches.insert(m_vRealtimeFilterMatches.end(),
-			result->matchingLines.begin(), result->matchingLines.end());
-	} catch (...) {
-		m_bRealtimeFilterScanComplete = false;
-		m_bRealtimeFilterScanActive = false;
-		if (m_hwndRealtimeFilterCancel) ::ShowWindow(m_hwndRealtimeFilterCancel, SW_HIDE);
-		if (m_hwndRealtimeFilterRun) ::ShowWindow(m_hwndRealtimeFilterRun, SW_SHOW);
-		::KillTimer(GetHwnd(), IDT_REALTIME_FILTER_SCAN);
-		if (m_pRealtimeFilterService) m_pRealtimeFilterService->Cancel();
-		if (m_hwndRealtimeFilterStats) ::SetWindowTextW(m_hwndRealtimeFilterStats, L"çµæžœã‚’ä¿å­˜ã§ãã‚‹ãƒ¡ãƒ¢ãƒªãŒã‚ã‚Šã¾ã›ã‚“ã€‚");
-		SendStatusMessage(L"çµæžœã‚’ä¿å­˜ã§ãã‚‹ãƒ¡ãƒ¢ãƒªãŒã‚ã‚Šã¾ã›ã‚“ã€‚");
-		return;
-	}
-	m_bRealtimeFilterScanComplete = result->finalBatch;
-	m_bRealtimeFilterScanActive = !result->finalBatch;
-	if (m_bRealtimeFilterScanActive) {
-		if (m_hwndRealtimeFilterRun) ::ShowWindow(m_hwndRealtimeFilterRun, SW_HIDE);
-		if (m_hwndRealtimeFilterCancel) ::ShowWindow(m_hwndRealtimeFilterCancel, SW_SHOW);
-	} else {
-		if (m_hwndRealtimeFilterCancel) ::ShowWindow(m_hwndRealtimeFilterCancel, SW_HIDE);
-		if (m_hwndRealtimeFilterRun) ::ShowWindow(m_hwndRealtimeFilterRun, SW_SHOW);
-		// Restore focus after hiding the focused Cancel button so the criteria
-		// remain editable and can be run again immediately.
-		if (m_hwndRealtimeFilterBar && ::IsWindowVisible(m_hwndRealtimeFilterBar) &&
-			m_hwndRealtimeFilterInclude && ::IsWindowEnabled(m_hwndRealtimeFilterInclude)) {
-			::SetFocus(m_hwndRealtimeFilterInclude);
-		}
-	}
-	try {
-		const std::size_t contextRows = GetRealtimeFilterContextRows(m_hwndRealtimeFilterContext);
-		m_vRealtimeFilterVisibleRanges = textfilter::BuildVisibleRanges(m_vRealtimeFilterMatches,
-			m_nRealtimeFilterTotalLines, contextRows);
-	} catch (...) {
-		m_vRealtimeFilterVisibleRanges.clear();
-		m_bRealtimeFilterScanComplete = false;
-		m_bRealtimeFilterScanActive = false;
-		if (m_hwndRealtimeFilterCancel) ::ShowWindow(m_hwndRealtimeFilterCancel, SW_HIDE);
-		if (m_hwndRealtimeFilterRun) ::ShowWindow(m_hwndRealtimeFilterRun, SW_SHOW);
-		::KillTimer(GetHwnd(), IDT_REALTIME_FILTER_SCAN);
-		if (m_pRealtimeFilterService) m_pRealtimeFilterService->Cancel();
-		ListView_SetItemCountEx(m_hwndRealtimeFilterList, 0, LVSICF_NOINVALIDATEALL | LVSICF_NOSCROLL);
-		::InvalidateRect(m_hwndRealtimeFilterList, nullptr, TRUE);
-		if (m_hwndRealtimeFilterStats) ::SetWindowTextW(m_hwndRealtimeFilterStats, L"è¡¨ç¤ºç¯„å›²ã‚’ä½œæˆã§ãã‚‹ãƒ¡ãƒ¢ãƒªãŒã‚ã‚Šã¾ã›ã‚“ã€‚");
-		SendStatusMessage(L"è¡¨ç¤ºç¯„å›²ã‚’ä½œæˆã§ãã‚‹ãƒ¡ãƒ¢ãƒªãŒã‚ã‚Šã¾ã›ã‚“ã€‚");
-		return;
-	}
-	const std::size_t visible = textfilter::CountVisibleLines(m_vRealtimeFilterVisibleRanges);
-	const std::size_t publishQuantum = std::max<std::size_t>(1000, m_nRealtimeFilterTotalLines / 10);
-	const bool publishSourceView = result->finalBatch ||
-		m_nRealtimeFilterScannedLines / publishQuantum > previouslyScannedLines / publishQuantum;
-	if (publishSourceView) {
-		std::vector<std::pair<std::size_t, std::size_t>> displayRanges;
-		try {
-			displayRanges.reserve(m_vRealtimeFilterVisibleRanges.size());
-			for (const auto& range : m_vRealtimeFilterVisibleRanges) displayRanges.emplace_back(range.first, range.last);
-			GetDocument()->m_cLayoutMgr.SetRealtimeFilterVisibleRanges(displayRanges, true);
-		} catch (...) {
-			GetDocument()->m_cLayoutMgr.SetRealtimeFilterVisibleRanges({}, false);
-			SendStatusMessage(L"ãƒ•ã‚£ãƒ«ã‚¿ãƒ¼è¡¨ç¤ºç¯„å›²ã‚’é©ç”¨ã§ãã‚‹ãƒ¡ãƒ¢ãƒªãŒã‚ã‚Šã¾ã›ã‚“ã€‚");
-		}
-		m_cToolbar.UpdateToolbar();
-		GetActiveView().Redraw();
-		GetActiveView().AdjustScrollBars();
-	}
-	ListView_SetItemCountEx(m_hwndRealtimeFilterList,
-		static_cast<int>(std::min<std::size_t>(visible, static_cast<std::size_t>(std::numeric_limits<int>::max()))),
-		LVSICF_NOINVALIDATEALL | LVSICF_NOSCROLL);
-	::InvalidateRect(m_hwndRealtimeFilterList, nullptr, TRUE);
-	if (result->finalBatch && m_bRealtimeFilterAutoScroll &&
-		!m_vRealtimeFilterMatches.empty() && visible > 0) {
-		// Navigate the editor itself; the legacy result ListView is intentionally
-		// hidden and therefore cannot provide visible auto-scroll behavior.
-		const std::size_t targetLine = m_vRealtimeFilterMatches.back();
-		if (targetLine < m_vRealtimeFilterLineIndex.size() &&
-			targetLine <= static_cast<std::size_t>(std::numeric_limits<Int>::max())) {
-			CLayoutPoint targetPosition;
-			GetDocument()->m_cLayoutMgr.LogicToLayout(
-				CLogicPoint(CLogicInt(0), CLogicInt(static_cast<Int>(targetLine))),
-				&targetPosition, CLayoutInt(0), false);
-			GetActiveView().ScrollAtV(targetPosition.y);
-		}
-	}
-	if (result->finalBatch) {
-		const std::wstring stats = L"ä¸€è‡´ " + std::to_wstring(m_vRealtimeFilterMatches.size()) +
-			L" è¡Œ / è¡¨ç¤º " + std::to_wstring(visible) + L" è¡Œ / å…¨ " +
-			std::to_wstring(m_vRealtimeFilterLineIndex.size()) + L" è¡Œ";
-		if (m_hwndRealtimeFilterStats) ::SetWindowTextW(m_hwndRealtimeFilterStats, stats.c_str());
-	} else {
-		const std::wstring progress = L"ä¸€è‡´ " + std::to_wstring(m_vRealtimeFilterMatches.size()) +
-			L" è¡Œ / è¡¨ç¤º " + std::to_wstring(visible) + L" è¡Œ / ç¢ºèªæ¸ˆã¿ " +
-			std::to_wstring(m_nRealtimeFilterScannedLines) + L" / å…¨ " +
-			std::to_wstring(m_nRealtimeFilterTotalLines) + L" è¡Œ";
-		if (m_hwndRealtimeFilterStats) ::SetWindowTextW(m_hwndRealtimeFilterStats, progress.c_str());
-		::SetTimer(GetHwnd(), IDT_REALTIME_FILTER_SCAN, 1, nullptr);
-	}
-}
-
-void CEditWnd::UpdateRealtimeFilterLayout()
-{
-	if (!m_bRealtimeFilterMode || !m_hwndRealtimeFilterList || !m_cSplitterWnd.GetHwnd()) return;
-	::ShowWindow(m_hwndRealtimeFilterList, SW_HIDE);
-}
-
-void CEditWnd::ClearRealtimeFilterConditions()
-{
-	m_bRealtimeFilterButtonOn = false;
-	if (m_hwndRealtimeFilterInclude) ::SetWindowTextW(m_hwndRealtimeFilterInclude, L"");
-	if (m_hwndRealtimeFilterExclude) ::SetWindowTextW(m_hwndRealtimeFilterExclude, L"");
-	if (m_hwndRealtimeFilterLogic) ::SendMessageW(m_hwndRealtimeFilterLogic, CB_SETCURSEL, 0, 0);
-	if (m_hwndRealtimeFilterCase) ::SendMessageW(m_hwndRealtimeFilterCase, BM_SETCHECK, BST_UNCHECKED, 0);
-	if (m_hwndRealtimeFilterRegex) ::SendMessageW(m_hwndRealtimeFilterRegex, BM_SETCHECK, BST_UNCHECKED, 0);
-	if (m_hwndRealtimeFilterContext) ::SendMessageW(m_hwndRealtimeFilterContext, CB_SETCURSEL, 0, 0);
-	InvalidateRealtimeFilterResults();
-}
-
-void CEditWnd::StartRealtimeFilterScan()
-{
-	if (!m_bRealtimeFilterMode || m_bRealtimeFilterDocumentLoading || !GetDocument() || m_bRealtimeFilterScanActive) return;
-	m_bRealtimeFilterScanActive = true;
-	if (m_hwndRealtimeFilterRun) ::ShowWindow(m_hwndRealtimeFilterRun, SW_HIDE);
-	if (m_hwndRealtimeFilterCancel) ::ShowWindow(m_hwndRealtimeFilterCancel, SW_SHOW);
-	if (m_hwndRealtimeFilterStats) ::SetWindowTextW(m_hwndRealtimeFilterStats, L"æ¤œç´¢ä¸­â€¦");
-	try {
-		if (!m_pRealtimeFilterService) m_pRealtimeFilterService = std::make_unique<textfilter::Service>();
-		textfilter::Options options;
-		auto readTerms = [](HWND edit) {
-			const int length = ::GetWindowTextLengthW(edit);
-			std::wstring value(static_cast<std::size_t>(std::max(0, length)) + 1, L'\0');
-			::GetWindowTextW(edit, value.data(), length + 1);
-			value.resize(static_cast<std::size_t>(std::max(0, length)));
-			return textfilter::ParseTerms(value);
-		};
-		options.includeTerms = readTerms(m_hwndRealtimeFilterInclude);
-		options.excludeTerms = readTerms(m_hwndRealtimeFilterExclude);
-		if (options.includeTerms.empty() && options.excludeTerms.empty()) {
-			ClearRealtimeFilterConditions();
-			return;
-		}
-		m_bRealtimeFilterButtonOn = true;
-		m_cToolbar.UpdateToolbar();
-		options.logic = ::SendMessageW(m_hwndRealtimeFilterLogic, CB_GETCURSEL, 0, 0) == 1
-			? textfilter::Logic::Or : textfilter::Logic::And;
-		options.caseSensitive = ::SendMessageW(m_hwndRealtimeFilterCase, BM_GETCHECK, 0, 0) == BST_CHECKED;
-		options.regularExpression = ::SendMessageW(m_hwndRealtimeFilterRegex, BM_GETCHECK, 0, 0) == BST_CHECKED;
-		options.regexDllPath = GetDllShareData().m_Common.m_sSearch.m_szRegexpLib;
-		options.contextRows = GetRealtimeFilterContextRows(m_hwndRealtimeFilterContext);
-		m_uRealtimeFilterDocumentVersion = GetDocument()->m_uCurlSyntaxVersion;
-		m_nRealtimeFilterTotalLines = static_cast<std::size_t>(std::max<CLogicInt>(0, GetDocument()->m_cDocLineMgr.GetLineCount()));
-		m_nRealtimeFilterScannedLines = 0;
-		m_pRealtimeFilterScanLine = GetDocument()->m_cDocLineMgr.GetDocLineTop();
-		m_vRealtimeFilterLineIndex.clear();
-		m_vRealtimeFilterLineFingerprints.clear();
-		m_vRealtimeFilterMatches.clear();
-		m_vRealtimeFilterVisibleRanges.clear();
-		m_bRealtimeFilterAppendCacheActive = m_bRealtimeFilterAppendCachePending;
-		m_bRealtimeFilterBatchInFlight = false;
-		m_bRealtimeFilterHasPendingBatch = false;
-		m_bRealtimeFilterScanComplete = false;
-		const std::uint64_t token = m_uRealtimeFilterToken;
-		const HWND resultWindow = GetHwnd();
-		m_pRealtimeFilterService->Begin(token, m_uRealtimeFilterDocumentVersion, std::move(options),
-			[this, resultWindow](textfilter::BatchResult result) {
-				{
-					std::lock_guard<std::mutex> lock(m_realtimeFilterMailboxMutex);
-					m_realtimeFilterMailbox = std::move(result);
-				}
-				if (!::PostMessage(resultWindow, MYWM_REALTIME_FILTER_RESULT, 0, 0)) {
-					std::lock_guard<std::mutex> lock(m_realtimeFilterMailboxMutex);
-					m_realtimeFilterMailbox.reset();
-				}
-			});
-		::SetTimer(GetHwnd(), IDT_REALTIME_FILTER_SCAN, 1, nullptr);
-	} catch (...) {
-		m_bRealtimeFilterScanActive = false;
-		if (m_hwndRealtimeFilterCancel) ::ShowWindow(m_hwndRealtimeFilterCancel, SW_HIDE);
-		if (m_hwndRealtimeFilterRun) ::ShowWindow(m_hwndRealtimeFilterRun, SW_SHOW);
-		if (m_hwndRealtimeFilterStats) ::SetWindowTextW(m_hwndRealtimeFilterStats, L"ãƒ•ã‚£ãƒ«ã‚¿ãƒ¼ã‚’é–‹å§‹ã§ãã¾ã›ã‚“ã§ã—ãŸã€‚");
-		SendStatusMessage(L"ãƒ•ã‚£ãƒ«ã‚¿ãƒ¼ã‚’é–‹å§‹ã§ãã¾ã›ã‚“ã§ã—ãŸã€‚");
-	}
-}
-
-void CEditWnd::ToggleCSVTableMode()
-{
-	if (m_bCSVTableMode) {
-		::KillTimer(GetHwnd(), IDT_CSV_TABLE_SNAPSHOT);
-		m_pCSVTableSnapshotScanLine = nullptr;
-		m_nCSVTableSnapshotLineOffset = 0;
-		m_strCSVTableSnapshotText.clear();
-		FinishCSVCellEdit(true);
-		m_nCSVPendingEditRow = m_nCSVPendingEditColumn = -1;
-		m_nCSVSortPendingSourceRow = -1;
-		m_uCSVValidationPendingOffset = static_cast<std::size_t>(-1);
-		::KillTimer(GetHwnd(), IDT_CSV_SELECTION_STATS);
-		m_bCSVTableMode = false;
-		++m_uCSVQueryGeneration;
-		if (m_pCSVTableParseService) m_pCSVTableParseService->Cancel();
-		if (m_pCSVTableQueryService) m_pCSVTableQueryService->Cancel();
-		if (m_pCSVValidationService) m_pCSVValidationService->Cancel();
-		m_bCSVValidationListActive = false;
-		m_bCSVValidationStale = false;
-		m_bCSVValidationHasResult = false;
-		m_vCSVValidationDiagnostics.clear();
-		RefreshCurlSyntaxErrorList();
-		if (m_hwndCSVTable) ::ShowWindow(m_hwndCSVTable, SW_HIDE);
-		if (m_cSplitterWnd.GetHwnd()) ::ShowWindow(m_cSplitterWnd.GetHwnd(), SW_SHOW);
-		m_csvTableModel.reset();
-		m_csvTableSnapshot.reset();
-		m_vCSVTableViewRows.clear();
-		m_bCSVTableViewOrderIdentity = true;
-		GetActiveView().SetFocus();
-		m_cToolbar.UpdateToolbar();
-		return;
-	}
-	if (!enhancementtoolbar::IsEnabled(enhancementtoolbar::Group::CSVTable)) return;
-	if (!GetDocument() || !m_cSplitterWnd.GetHwnd()) return;
-	if (!m_hwndCSVTable) {
-		INITCOMMONCONTROLSEX controls{ sizeof(controls), ICC_LISTVIEW_CLASSES };
-		::InitCommonControlsEx(&controls);
-		m_hwndCSVTable = ::CreateWindowExW(WS_EX_CLIENTEDGE, WC_LISTVIEWW, L"",
-			WS_CHILD | WS_CLIPSIBLINGS | LVS_REPORT | LVS_OWNERDATA | LVS_SHOWSELALWAYS,
-			0, 0, 0, 0, GetHwnd(), nullptr, CEditApp::getInstance()->GetAppInstance(), nullptr);
-		if (!m_hwndCSVTable) {
-			SendStatusMessage(L"CSVãƒ†ãƒ¼ãƒ–ãƒ«ã‚’ä½œæˆã§ãã¾ã›ã‚“ã§ã—ãŸã€‚");
-			return;
-		}
-		ListView_SetExtendedListViewStyle(m_hwndCSVTable,
-			LVS_EX_FULLROWSELECT | LVS_EX_GRIDLINES | LVS_EX_DOUBLEBUFFER | LVS_EX_LABELTIP);
-		::SendMessage(m_hwndCSVTable, WM_SETFONT,
-			reinterpret_cast<WPARAM>(::GetStockObject(DEFAULT_GUI_FONT)), FALSE);
-	}
-	m_bCSVTableMode = true;
-	::ShowWindow(m_cSplitterWnd.GetHwnd(), SW_HIDE);
-	::ShowWindow(m_hwndCSVTable, SW_SHOW);
-	UpdateCSVTableLayout();
-	::SetFocus(m_hwndCSVTable);
-	ScheduleCSVTableParse();
-	m_cToolbar.UpdateToolbar();
-}
-
-void CEditWnd::RunCSVCheck()
-{
-	if (!enhancementtoolbar::IsEnabled(enhancementtoolbar::Group::CSVTable)) return;
-	if (!m_bCSVTableMode) {
-		SendStatusMessage(L"CSVãƒ†ãƒ¼ãƒ–ãƒ«è¡¨ç¤ºã«åˆ‡ã‚Šæ›¿ãˆã¦ã‹ã‚‰ CSV ãƒã‚§ãƒƒã‚¯ã‚’å®Ÿè¡Œã—ã¦ãã ã•ã„ã€‚");
-		return;
-	}
-	if (m_bCSVValidationListActive && m_bCurlSyntaxErrorListVisible && !m_bCSVValidationStale) {
-		m_bCSVValidationListActive = false;
-		m_bCurlSyntaxErrorListVisible = false;
-		if (m_hwndCurlSyntaxErrorSummary) ::ShowWindow(m_hwndCurlSyntaxErrorSummary, SW_HIDE);
-		if (m_hwndCurlSyntaxErrorList) ::ShowWindow(m_hwndCurlSyntaxErrorList, SW_HIDE);
-		RECT client{};
-		::GetClientRect(GetHwnd(), &client);
-		OnSize(SIZE_RESTORED, MAKELPARAM(client.right, client.bottom));
-		return;
-	}
-	const CEditDoc* currentDocument = GetDocument();
-	if (!m_bCSVValidationListActive && m_bCSVValidationHasResult && !m_bCSVValidationStale &&
-		currentDocument && m_uCSVValidationVersion == currentDocument->m_uCurlSyntaxVersion) {
-		m_bCSVValidationListActive = true;
-		CreateCurlSyntaxErrorList();
-		if (!m_hwndCurlSyntaxErrorList) return;
-		m_bCurlSyntaxErrorListVisible = true;
-		if (m_hwndCurlSyntaxErrorSummary) ::ShowWindow(m_hwndCurlSyntaxErrorSummary, SW_SHOW);
-		::ShowWindow(m_hwndCurlSyntaxErrorList, SW_SHOW);
-		RefreshCurlSyntaxErrorList();
-		RECT client{};
-		::GetClientRect(GetHwnd(), &client);
-		OnSize(SIZE_RESTORED, MAKELPARAM(client.right, client.bottom));
-		return;
-	}
-	if (!m_csvTableSnapshot || !GetDocument() ||
-		m_csvTableSnapshot->DocumentVersion() != GetDocument()->m_uCurlSyntaxVersion) {
-		SendStatusMessage(L"CSV ãƒ†ãƒ¼ãƒ–ãƒ«ã®è§£æžãŒå®Œäº†ã—ã¦ã‹ã‚‰å®Ÿè¡Œã—ã¦ãã ã•ã„ã€‚");
-		return;
-	}
-	try {
-		if (!m_pCSVValidationService) m_pCSVValidationService = std::make_unique<csvtable::CSVValidationService>();
-	} catch (...) {
-		SendStatusMessage(L"CSV ãƒã‚§ãƒƒã‚¯ã‚’é–‹å§‹ã§ãã¾ã›ã‚“ã§ã—ãŸã€‚");
-		return;
-	}
-	m_bCSVValidationListActive = true;
-	m_bCSVValidationStale = true;
-	CreateCurlSyntaxErrorList();
-	if (!m_hwndCurlSyntaxErrorList) return;
-	m_bCurlSyntaxErrorListVisible = true;
-	if (m_hwndCurlSyntaxErrorSummary) ::ShowWindow(m_hwndCurlSyntaxErrorSummary, SW_SHOW);
-	::ShowWindow(m_hwndCurlSyntaxErrorList, SW_SHOW);
-	RefreshCurlSyntaxErrorList();
-	RECT client{};
-	::GetClientRect(GetHwnd(), &client);
-	OnSize(SIZE_RESTORED, MAKELPARAM(client.right, client.bottom));
-	CEditDoc* document = GetDocument();
-	const std::uint64_t documentId = static_cast<std::uint64_t>(reinterpret_cast<std::uintptr_t>(document));
-	const HWND resultWindow = GetHwnd();
-	try {
-		csvtable::ValidationOptions options;
-		options.hasHeader = m_bCSVHasHeader;
-		m_pCSVValidationService->Schedule(documentId, m_csvTableSnapshot, std::move(options),
-			[this, resultWindow](csvtable::ValidationResult result) {
-				{
-					std::lock_guard<std::mutex> lock(m_csvValidationMailboxMutex);
-					m_csvValidationMailbox = std::move(result);
-				}
-				if (!::PostMessage(resultWindow, MYWM_CSV_VALIDATION_RESULT, 0, 0)) {
-					std::lock_guard<std::mutex> lock(m_csvValidationMailboxMutex);
-					m_csvValidationMailbox.reset();
-				}
-			});
-	} catch (...) {
-		m_bCSVValidationStale = false;
-		SendStatusMessage(L"CSV ãƒã‚§ãƒƒã‚¯è¦æ±‚ã‚’ä½œæˆã§ãã¾ã›ã‚“ã§ã—ãŸã€‚");
-	}
-}
-
-void CEditWnd::AcceptCSVValidationResult()
-{
-	std::optional<csvtable::ValidationResult> result;
-	{
-		std::lock_guard<std::mutex> lock(m_csvValidationMailboxMutex);
-		result.swap(m_csvValidationMailbox);
-	}
-	if (!m_bCSVTableMode || !m_bCSVValidationListActive || !result) return;
-	const CEditDoc* document = GetDocument();
-	const std::uint64_t documentId = static_cast<std::uint64_t>(reinterpret_cast<std::uintptr_t>(document));
-	if (!document || result->documentId != documentId ||
-		result->documentVersion != document->m_uCurlSyntaxVersion || !m_csvTableSnapshot ||
-		result->documentVersion != m_csvTableSnapshot->DocumentVersion()) return;
-	if (result->failed) {
-		m_bCSVValidationStale = false;
-		m_bCSVValidationHasResult = false;
-		m_vCSVValidationDiagnostics.clear();
-		SendStatusMessage(L"CSV ãƒã‚§ãƒƒã‚¯ã«å¤±æ•—ã—ã¾ã—ãŸã€‚");
-	} else {
-		m_bCSVValidationStale = false;
-		m_bCSVValidationHasResult = true;
-		m_uCSVValidationVersion = result->documentVersion;
-		m_vCSVValidationDiagnostics = std::move(result->diagnostics);
-	}
-	RefreshCurlSyntaxErrorList();
-}
-
-void CEditWnd::SetCSVDelimiter(wchar_t delimiter, bool autoDetect)
-{
-	if (delimiter == L'"' || delimiter == L'\r' || delimiter == L'\n' || delimiter == L'\0') return;
-	m_chCSVDelimiter = delimiter;
-	m_bCSVAutoDetectDelimiter = autoDetect;
-	auto& settings = csvtable::GetUserSettings();
-	settings.delimiter = delimiter;
-	settings.autoDetectDelimiter = autoDetect;
-	if (m_bCSVValidationListActive || m_bCSVValidationHasResult) {
-		m_bCSVValidationStale = true;
-		if (m_pCSVValidationService) m_pCSVValidationService->Cancel();
-		RefreshCurlSyntaxErrorList();
-	}
-	if (m_bCSVTableMode) ScheduleCSVTableParse();
-}
-
-void CEditWnd::ToggleCSVHeader()
-{
-	m_bCSVHasHeader = !m_bCSVHasHeader;
-	csvtable::GetUserSettings().hasHeader = m_bCSVHasHeader;
-	if (!m_bCSVTableMode || !m_csvTableSnapshot) return;
-	if (m_bCSVValidationListActive || m_bCSVValidationHasResult) {
-		m_bCSVValidationStale = true;
-		if (m_pCSVValidationService) m_pCSVValidationService->Cancel();
-		RefreshCurlSyntaxErrorList();
-	}
-	try {
-		m_csvTableModel = std::make_unique<csvtable::CSVTableModel>(m_csvTableSnapshot, m_bCSVHasHeader);
-	} catch (...) {
-		m_bCSVHasHeader = !m_bCSVHasHeader;
-		csvtable::GetUserSettings().hasHeader = m_bCSVHasHeader;
-		SendStatusMessage(L"CSV ã®ãƒ˜ãƒƒãƒ€ãƒ¼è¨­å®šã‚’åˆ‡ã‚Šæ›¿ãˆã‚‰ã‚Œã¾ã›ã‚“ã§ã—ãŸã€‚");
-		return;
-	}
-	m_nCSVPendingEditRow = m_nCSVPendingEditColumn = -1;
-	PopulateCSVTableColumns();
-	ScheduleCSVTableQuery();
-}
-
-void CEditWnd::ScheduleCSVTableParse()
-{
-	if (!m_bCSVTableMode || !GetDocument()) return;
-	::KillTimer(GetHwnd(), IDT_CSV_TABLE_SNAPSHOT);
-	++m_uCSVQueryGeneration;
-	if (m_pCSVTableQueryService) m_pCSVTableQueryService->Cancel();
-	if (m_pCSVTableParseService) m_pCSVTableParseService->Cancel();
-	m_csvTableModel.reset();
-	m_csvTableSnapshot.reset();
-	m_vCSVTableViewRows.clear();
-	m_bCSVTableViewOrderIdentity = true;
-	if (m_hwndCSVTable) ListView_SetItemCountEx(m_hwndCSVTable, 0, LVSICF_NOINVALIDATEALL | LVSICF_NOSCROLL);
-	const CEditDoc* document = GetDocument();
-	m_uCSVTableSnapshotVersion = document->m_uCurlSyntaxVersion;
-	m_pCSVTableSnapshotScanLine = document->m_cDocLineMgr.GetDocLineTop();
-	m_nCSVTableSnapshotLineOffset = 0;
-	m_strCSVTableSnapshotText.clear();
-	if (!m_pCSVTableSnapshotScanLine) {
-		SubmitCSVTableParseSnapshot();
-		return;
-	}
-	if (!::SetTimer(GetHwnd(), IDT_CSV_TABLE_SNAPSHOT, 1, nullptr)) {
-		m_pCSVTableSnapshotScanLine = nullptr;
-		SendStatusMessage(L"CSV ãƒ‡ãƒ¼ã‚¿ã®èª­ã¿è¾¼ã¿ã‚’é–‹å§‹ã§ãã¾ã›ã‚“ã§ã—ãŸã€‚");
-	}
-}
-
-void CEditWnd::ContinueCSVTableSnapshot()
-{
-	if (!m_bCSVTableMode || !GetDocument()) {
-		::KillTimer(GetHwnd(), IDT_CSV_TABLE_SNAPSHOT);
-		m_pCSVTableSnapshotScanLine = nullptr;
-		m_nCSVTableSnapshotLineOffset = 0;
-		m_strCSVTableSnapshotText.clear();
-		return;
-	}
-	if (GetDocument()->m_uCurlSyntaxVersion != m_uCSVTableSnapshotVersion) {
-		ScheduleCSVTableParse();
-		return;
-	}
-	const auto started = std::chrono::steady_clock::now();
-	std::size_t processedLines = 0;
-	try {
-		while (m_pCSVTableSnapshotScanLine && processedLines < 2048 &&
-			std::chrono::steady_clock::now() - started < std::chrono::milliseconds(4)) {
-			const CDocLine* line = m_pCSVTableSnapshotScanLine;
-			const int lineLength = static_cast<int>(line->GetLengthWithEOL());
-			if (lineLength < 0 || !csvtable::snapshot::AppendNextChunk(
-				m_strCSVTableSnapshotText,
-				line->GetPtr(),
-				static_cast<std::size_t>(lineLength),
-				m_nCSVTableSnapshotLineOffset,
-				32768,
-				static_cast<std::size_t>(std::numeric_limits<int>::max()))) {
-				::KillTimer(GetHwnd(), IDT_CSV_TABLE_SNAPSHOT);
-				m_pCSVTableSnapshotScanLine = nullptr;
-				m_nCSVTableSnapshotLineOffset = 0;
-				m_strCSVTableSnapshotText.clear();
-				if (m_pCSVTableParseService) m_pCSVTableParseService->Cancel();
-				SendStatusMessage(L"æ–‡æ›¸ãŒå¤§ãã™ãŽã‚‹ãŸã‚ CSV ãƒ†ãƒ¼ãƒ–ãƒ«è¡¨ç¤ºã«ã§ãã¾ã›ã‚“ã€‚");
-				return;
-			}
-			const std::size_t totalLineLength = static_cast<std::size_t>(lineLength);
-			if (m_nCSVTableSnapshotLineOffset >= totalLineLength) {
-				m_pCSVTableSnapshotScanLine = line->GetNextLine();
-				m_nCSVTableSnapshotLineOffset = 0;
-				++processedLines;
-			}
-		}
-	} catch (...) {
-		::KillTimer(GetHwnd(), IDT_CSV_TABLE_SNAPSHOT);
-		m_pCSVTableSnapshotScanLine = nullptr;
-		m_nCSVTableSnapshotLineOffset = 0;
-		m_strCSVTableSnapshotText.clear();
-		if (m_pCSVTableParseService) m_pCSVTableParseService->Cancel();
-		SendStatusMessage(L"CSV ãƒ†ãƒ¼ãƒ–ãƒ«ç”¨ã®ãƒ¡ãƒ¢ãƒªã‚’ç¢ºä¿ã§ãã¾ã›ã‚“ã§ã—ãŸã€‚");
-		return;
-	}
-	if (m_pCSVTableSnapshotScanLine) {
-		if (!::SetTimer(GetHwnd(), IDT_CSV_TABLE_SNAPSHOT, 1, nullptr)) {
-			m_pCSVTableSnapshotScanLine = nullptr;
-			m_nCSVTableSnapshotLineOffset = 0;
-			m_strCSVTableSnapshotText.clear();
-			if (m_pCSVTableParseService) m_pCSVTableParseService->Cancel();
-			SendStatusMessage(L"CSV ãƒ‡ãƒ¼ã‚¿ã®èª­ã¿è¾¼ã¿ã‚’ç¶™ç¶šã§ãã¾ã›ã‚“ã§ã—ãŸã€‚");
-		}
-		return;
-	}
-	::KillTimer(GetHwnd(), IDT_CSV_TABLE_SNAPSHOT);
-	m_nCSVTableSnapshotLineOffset = 0;
-	SubmitCSVTableParseSnapshot();
-}
-
-void CEditWnd::SubmitCSVTableParseSnapshot()
-{
-	if (!m_bCSVTableMode || !GetDocument()) return;
-	if (GetDocument()->m_uCurlSyntaxVersion != m_uCSVTableSnapshotVersion) {
-		ScheduleCSVTableParse();
-		return;
-	}
-	try {
-		if (!m_pCSVTableParseService) m_pCSVTableParseService = std::make_unique<csvtable::CSVTableParseService>();
-	} catch (...) {
-		m_strCSVTableSnapshotText.clear();
-		SendStatusMessage(L"CSV ãƒ†ãƒ¼ãƒ–ãƒ«è§£æžã‚’é–‹å§‹ã§ãã¾ã›ã‚“ã§ã—ãŸã€‚");
-		return;
-	}
-	std::wstring text;
-	text.swap(m_strCSVTableSnapshotText);
-	csvtable::ParseOptions options;
-	options.delimiter = m_chCSVDelimiter;
-	options.autoDetectDelimiter = m_bCSVAutoDetectDelimiter;
-	const std::uint64_t documentId = static_cast<std::uint64_t>(reinterpret_cast<std::uintptr_t>(GetDocument()));
-	const std::uint64_t version = m_uCSVTableSnapshotVersion;
-	const HWND resultWindow = GetHwnd();
-	try {
-		m_pCSVTableParseService->Schedule(documentId, version, std::move(text), options,
-			[this, resultWindow](csvtable::TableParseResult result) {
-				{
-					std::lock_guard<std::mutex> lock(m_csvTableMailboxMutex);
-					m_csvTableMailbox = std::move(result);
-				}
-				if (!::PostMessage(resultWindow, MYWM_CSV_TABLE_PARSE_RESULT, 0, 0)) {
-					std::lock_guard<std::mutex> lock(m_csvTableMailboxMutex);
-					m_csvTableMailbox.reset();
-				}
-			}, true);
-	} catch (...) {
-		SendStatusMessage(L"CSV ãƒ†ãƒ¼ãƒ–ãƒ«è§£æžè¦æ±‚ã‚’ä½œæˆã§ãã¾ã›ã‚“ã§ã—ãŸã€‚");
-	}
-}
-
-void CEditWnd::AcceptCSVTableParseResult()
-{
-	std::optional<csvtable::TableParseResult> result;
-	{
-		std::lock_guard<std::mutex> lock(m_csvTableMailboxMutex);
-		result.swap(m_csvTableMailbox);
-	}
-	if (!m_bCSVTableMode || !result) return;
-	const CEditDoc* document = GetDocument();
-	const std::uint64_t documentId = static_cast<std::uint64_t>(reinterpret_cast<std::uintptr_t>(document));
-	if (!document || result->documentId != documentId || result->documentVersion != document->m_uCurlSyntaxVersion) {
-		ScheduleCSVTableParse();
-		return;
-	}
-	if (result->failed || !result->snapshot) {
-		m_csvTableModel.reset();
-		m_csvTableSnapshot.reset();
-		if (m_hwndCSVTable) ListView_SetItemCountEx(m_hwndCSVTable, 0, LVSICF_NOINVALIDATEALL | LVSICF_NOSCROLL);
-		SendStatusMessage(L"CSV ãƒ†ãƒ¼ãƒ–ãƒ«ã®è§£æžã«å¤±æ•—ã—ã¾ã—ãŸã€‚ãƒ†ã‚­ã‚¹ãƒˆè¡¨ç¤ºã¸æˆ»ã—ã¦ãã ã•ã„ã€‚");
-		return;
-	}
-	try {
-		m_csvTableSnapshot = std::move(result->snapshot);
-		m_csvTableModel = std::make_unique<csvtable::CSVTableModel>(m_csvTableSnapshot, m_bCSVHasHeader);
-		const auto previousFilterCount = m_vCSVFilters.size();
-		m_vCSVFilters.erase(std::remove_if(m_vCSVFilters.begin(), m_vCSVFilters.end(),
-			[this](const csvtable::Filter& filter) { return filter.column >= m_csvTableModel->ColumnCount(); }),
-			m_vCSVFilters.end());
-		if (previousFilterCount != m_vCSVFilters.size()) {
-			SendStatusMessage(L"åˆ—æ§‹æˆãŒå¤‰ã‚ã£ãŸãŸã‚ã€ä¸€éƒ¨ã® CSV ãƒ•ã‚£ãƒ«ã‚¿ãƒ¼ã‚’è§£é™¤ã—ã¾ã—ãŸã€‚");
-		}
-		m_vCSVSortKeys.erase(std::remove_if(m_vCSVSortKeys.begin(), m_vCSVSortKeys.end(),
-			[this](const csvtable::SortKey& key) { return key.column >= m_csvTableModel->ColumnCount(); }),
-			m_vCSVSortKeys.end());
-		PopulateCSVTableColumns();
-	} catch (...) {
-		m_csvTableModel.reset();
-		m_csvTableSnapshot.reset();
-		if (m_hwndCSVTable) ListView_SetItemCountEx(m_hwndCSVTable, 0, LVSICF_NOINVALIDATEALL | LVSICF_NOSCROLL);
-		SendStatusMessage(L"CSV ãƒ†ãƒ¼ãƒ–ãƒ«ã®è¡¨ç¤ºç”¨ãƒ¡ãƒ¢ãƒªã‚’ç¢ºä¿ã§ãã¾ã›ã‚“ã§ã—ãŸã€‚ãƒ†ã‚­ã‚¹ãƒˆè¡¨ç¤ºã¸æˆ»ã—ã¦ãã ã•ã„ã€‚");
-		return;
-	}
-	const auto errorCount = m_csvTableSnapshot->Parsed().errors.size();
-	if (errorCount != 0) {
-		const std::wstring message = L"CSV æ§‹æ–‡ã‚¨ãƒ©ãƒ¼ " + std::to_wstring(errorCount) + L" ä»¶ã€‚åŽŸæ–‡ã¯ä¿æŒã•ã‚Œã¦ã„ã¾ã™ã€‚";
-		SendStatusMessage(message.c_str());
-	}
-	if (!m_vCSVSortKeys.empty() || !m_vCSVFilters.empty()) {
-		ScheduleCSVTableQuery();
-	} else if (m_nCSVPendingEditRow >= 0 && m_nCSVPendingEditColumn > 0) {
-		const int row = m_nCSVPendingEditRow;
-		const int column = m_nCSVPendingEditColumn;
-		m_nCSVPendingEditRow = m_nCSVPendingEditColumn = -1;
-		BeginCSVCellEdit(row, column);
-	}
-}
-
-void CEditWnd::ScheduleCSVTableQuery()
-{
-	if (!m_bCSVTableMode || !m_csvTableModel || !m_csvTableSnapshot || !GetDocument()) return;
-	const std::uint64_t requestToken = ++m_uCSVQueryGeneration;
-	if (m_vCSVSortKeys.empty() && m_vCSVFilters.empty()) {
-		if (m_pCSVTableQueryService) m_pCSVTableQueryService->Cancel();
-		m_vCSVTableViewRows.clear();
-		m_bCSVTableViewOrderIdentity = true;
-		ListView_SetItemCountEx(m_hwndCSVTable, static_cast<int>(m_csvTableModel->RowCount()),
-			LVSICF_NOINVALIDATEALL | LVSICF_NOSCROLL);
-		UpdateCSVSortIndicator();
-		::InvalidateRect(m_hwndCSVTable, nullptr, TRUE);
-		SendStatusMessage((L"è¡¨ç¤ºä»¶æ•° " + std::to_wstring(m_csvTableModel->RowCount()) +
-			L" ä»¶ / å…¨ä»¶æ•° " + std::to_wstring(m_csvTableModel->RowCount()) + L" ä»¶").c_str());
-		if (m_nCSVSortPendingSourceRow >= 0) {
-			const int row = m_nCSVSortPendingSourceRow;
-			m_nCSVSortPendingSourceRow = -1;
-			ListView_SetItemState(m_hwndCSVTable, -1, 0, LVIS_FOCUSED | LVIS_SELECTED);
-			if (static_cast<std::size_t>(row) < m_csvTableModel->RowCount()) {
-				ListView_SetItemState(m_hwndCSVTable, row, LVIS_FOCUSED | LVIS_SELECTED,
-					LVIS_FOCUSED | LVIS_SELECTED);
-				ListView_EnsureVisible(m_hwndCSVTable, row, FALSE);
-			}
-		}
-		if (m_nCSVPendingEditRow >= 0 && m_nCSVPendingEditColumn > 0) {
-			const int row = m_nCSVPendingEditRow;
-			const int column = m_nCSVPendingEditColumn;
-			m_nCSVPendingEditRow = m_nCSVPendingEditColumn = -1;
-			BeginCSVCellEdit(row, column);
-		}
-		return;
-	}
-	try {
-		if (!m_pCSVTableQueryService) m_pCSVTableQueryService = std::make_unique<csvtable::CSVTableQueryService>();
-	} catch (...) {
-		SendStatusMessage(L"CSV ã®ä¸¦ã¹æ›¿ãˆï¼çµžã‚Šè¾¼ã¿ã‚’é–‹å§‹ã§ãã¾ã›ã‚“ã§ã—ãŸã€‚");
-		return;
-	}
-	const std::vector<csvtable::SortKey> sortKeys = m_vCSVSortKeys;
-	const CEditDoc* document = GetDocument();
-	const std::uint64_t documentId = static_cast<std::uint64_t>(reinterpret_cast<std::uintptr_t>(document));
-	const std::uint64_t version = m_csvTableModel->DocumentVersion();
-	const HWND resultWindow = GetHwnd();
-	try {
-		m_pCSVTableQueryService->Schedule(documentId, version, m_csvTableSnapshot, m_bCSVHasHeader,
-			m_vCSVFilters, m_csvFilterLogic, std::move(sortKeys),
-			[this, resultWindow, requestToken](csvtable::TableQueryResult result) {
-				result.requestToken = requestToken;
-				{
-					std::lock_guard<std::mutex> lock(m_csvTableQueryMailboxMutex);
-					m_csvTableQueryMailbox = std::move(result);
-				}
-				if (!::PostMessage(resultWindow, MYWM_CSV_TABLE_QUERY_RESULT, 0, 0)) {
-					std::lock_guard<std::mutex> lock(m_csvTableQueryMailboxMutex);
-					m_csvTableQueryMailbox.reset();
-				}
-			});
-	} catch (...) {
-		SendStatusMessage(L"CSV ã®ä¸¦ã¹æ›¿ãˆï¼çµžã‚Šè¾¼ã¿è¦æ±‚ã‚’ä½œæˆã§ãã¾ã›ã‚“ã§ã—ãŸã€‚");
-	}
-}
-
-void CEditWnd::AcceptCSVTableQueryResult()
-{
-	std::optional<csvtable::TableQueryResult> result;
-	{
-		std::lock_guard<std::mutex> lock(m_csvTableQueryMailboxMutex);
-		result.swap(m_csvTableQueryMailbox);
-	}
-	if (!m_bCSVTableMode || !result) return;
-	const CEditDoc* document = GetDocument();
-	const std::uint64_t documentId = static_cast<std::uint64_t>(reinterpret_cast<std::uintptr_t>(document));
-	if (!document || result->requestToken != m_uCSVQueryGeneration ||
-		result->documentId != documentId || !m_csvTableModel ||
-		result->documentVersion != document->m_uCurlSyntaxVersion ||
-		result->documentVersion != m_csvTableModel->DocumentVersion()) return;
-	if (result->failed) {
-		m_nCSVSortPendingSourceRow = -1;
-		m_nCSVPendingEditRow = m_nCSVPendingEditColumn = -1;
-		m_uCSVValidationPendingOffset = static_cast<std::size_t>(-1);
-		SendStatusMessage(L"CSV ã®ä¸¦ã¹æ›¿ãˆã«å¤±æ•—ã—ã¾ã—ãŸã€‚è¡¨ç¤ºé †ã¯å¤‰æ›´ã—ã¦ã„ã¾ã›ã‚“ã€‚");
-		return;
-	}
-	if (result->viewOrder.invalidFilter != static_cast<std::size_t>(-1)) {
-		m_nCSVSortPendingSourceRow = -1;
-		m_nCSVPendingEditRow = m_nCSVPendingEditColumn = -1;
-		m_uCSVValidationPendingOffset = static_cast<std::size_t>(-1);
-		SendStatusMessage(L"CSV ã®æ­£è¦è¡¨ç¾ã¾ãŸã¯æ•°å€¤ãƒ•ã‚£ãƒ«ã‚¿ãƒ¼æ¡ä»¶ã‚’ç¢ºèªã—ã¦ãã ã•ã„ã€‚");
-		return;
-	}
-	m_bCSVTableViewOrderIdentity = result->viewOrder.identity;
-	m_vCSVTableViewRows = std::move(result->viewOrder.rows);
-	bool invalidRows = !m_bCSVTableViewOrderIdentity &&
-		m_vCSVTableViewRows.size() > m_csvTableModel->RowCount();
-	if (!m_bCSVTableViewOrderIdentity && !invalidRows) {
-		invalidRows = std::any_of(m_vCSVTableViewRows.begin(), m_vCSVTableViewRows.end(),
-			[this](std::size_t row) { return row >= m_csvTableModel->RowCount(); });
-	}
-	if (invalidRows) {
-		m_vCSVTableViewRows.clear();
-		m_bCSVTableViewOrderIdentity = true;
-		SendStatusMessage(L"CSV ã®è¡¨ç¤ºé †ã‚’é©ç”¨ã§ãã¾ã›ã‚“ã§ã—ãŸã€‚å…ƒã®é †åºã‚’è¡¨ç¤ºã—ã¾ã™ã€‚");
-	}
-	const std::size_t displayCount = m_bCSVTableViewOrderIdentity
-		? m_csvTableModel->RowCount() : m_vCSVTableViewRows.size();
-	ListView_SetItemCountEx(m_hwndCSVTable, static_cast<int>(displayCount),
-		LVSICF_NOINVALIDATEALL | LVSICF_NOSCROLL);
-	UpdateCSVSortIndicator();
-	::InvalidateRect(m_hwndCSVTable, nullptr, TRUE);
-	SendStatusMessage((L"è¡¨ç¤ºä»¶æ•° " + std::to_wstring(displayCount) + L" ä»¶ / å…¨ä»¶æ•° " +
-		std::to_wstring(m_csvTableModel->RowCount()) + L" ä»¶").c_str());
-	if (m_nCSVSortPendingSourceRow >= 0) {
-		const std::size_t sourceRow = static_cast<std::size_t>(m_nCSVSortPendingSourceRow);
-		m_nCSVSortPendingSourceRow = -1;
-		int displayRow = -1;
-		if (m_bCSVTableViewOrderIdentity) {
-			displayRow = static_cast<int>(sourceRow);
-		} else {
-			const auto it = std::find(m_vCSVTableViewRows.begin(), m_vCSVTableViewRows.end(), sourceRow);
-			if (it != m_vCSVTableViewRows.end()) displayRow = static_cast<int>(it - m_vCSVTableViewRows.begin());
-		}
-		ListView_SetItemState(m_hwndCSVTable, -1, 0, LVIS_FOCUSED | LVIS_SELECTED);
-		if (displayRow >= 0) {
-			ListView_SetItemState(m_hwndCSVTable, displayRow, LVIS_FOCUSED | LVIS_SELECTED, LVIS_FOCUSED | LVIS_SELECTED);
-			ListView_EnsureVisible(m_hwndCSVTable, displayRow, FALSE);
-		}
-	}
-	if (m_nCSVPendingEditRow >= 0 && m_nCSVPendingEditColumn > 0) {
-		const std::size_t sourceRow = static_cast<std::size_t>(m_nCSVPendingEditRow);
-		int displayRow = -1;
-		if (m_bCSVTableViewOrderIdentity) {
-			displayRow = static_cast<int>(sourceRow);
-		} else {
-			const auto it = std::find(m_vCSVTableViewRows.begin(), m_vCSVTableViewRows.end(), sourceRow);
-			if (it != m_vCSVTableViewRows.end()) displayRow = static_cast<int>(it - m_vCSVTableViewRows.begin());
-		}
-		const int column = m_nCSVPendingEditColumn;
-		m_nCSVPendingEditRow = m_nCSVPendingEditColumn = -1;
-		if (displayRow >= 0) {
-			ListView_SetItemState(m_hwndCSVTable, displayRow, LVIS_FOCUSED | LVIS_SELECTED, LVIS_FOCUSED | LVIS_SELECTED);
-			ListView_EnsureVisible(m_hwndCSVTable, displayRow, FALSE);
-			BeginCSVCellEdit(displayRow, column);
-		}
-	}
-	if (m_uCSVValidationPendingOffset != static_cast<std::size_t>(-1)) {
-		const std::size_t textOffset = m_uCSVValidationPendingOffset;
-		m_uCSVValidationPendingOffset = static_cast<std::size_t>(-1);
-		GoToCSVValidationDiagnostic(textOffset);
-	}
-}
-
-void CEditWnd::ShowCSVFilterMenu(std::size_t column, POINT screenPoint)
-{
-	if (!m_bCSVTableMode || !m_csvTableModel || column >= m_csvTableModel->ColumnCount()) return;
-	enum : UINT {
-		FilterContains = 1, FilterNotContains, FilterEquals, FilterStarts, FilterEnds,
-		FilterRegex, FilterNumberGreater, FilterNumberLess, FilterNumberEqual,
-		FilterEmpty, FilterNonEmpty, FilterClearColumn, FilterClearAll, FilterToggleLogic,
-		SortString, SortNumeric, SortDate, SortNatural, SortRemoveColumn, SortClearAll
-	};
-	HMENU menu = ::CreatePopupMenu();
-	if (!menu) return;
-	const std::wstring title = m_csvTableModel->ColumnTitle(column);
-	const std::wstring titleLine = L"åˆ—ã€Œ" + title + L"ã€";
-	::AppendMenuW(menu, MF_STRING | MF_GRAYED, 0, titleLine.c_str());
-	::AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
-	::AppendMenuW(menu, MF_STRING, FilterContains, L"æ¬¡ã‚’å«ã‚€...");
-	::AppendMenuW(menu, MF_STRING, FilterNotContains, L"æ¬¡ã‚’å«ã¾ãªã„...");
-	::AppendMenuW(menu, MF_STRING, FilterEquals, L"å®Œå…¨ä¸€è‡´...");
-	::AppendMenuW(menu, MF_STRING, FilterStarts, L"æ¬¡ã§å§‹ã¾ã‚‹...");
-	::AppendMenuW(menu, MF_STRING, FilterEnds, L"æ¬¡ã§çµ‚ã‚ã‚‹...");
-	::AppendMenuW(menu, MF_STRING, FilterRegex, L"æ­£è¦è¡¨ç¾...");
-	::AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
-	::AppendMenuW(menu, MF_STRING, FilterNumberGreater, L"æ•°å€¤ãŒæ¬¡ã‚ˆã‚Šå¤§ãã„...");
-	::AppendMenuW(menu, MF_STRING, FilterNumberLess, L"æ•°å€¤ãŒæ¬¡ã‚ˆã‚Šå°ã•ã„...");
-	::AppendMenuW(menu, MF_STRING, FilterNumberEqual, L"æ•°å€¤ãŒæ¬¡ã¨ç­‰ã—ã„...");
-	::AppendMenuW(menu, MF_STRING, FilterEmpty, L"ç©ºæ¬„");
-	::AppendMenuW(menu, MF_STRING, FilterNonEmpty, L"ç©ºæ¬„ä»¥å¤–");
-	::AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
-	::AppendMenuW(menu, MF_STRING, FilterClearColumn, L"ã“ã®åˆ—ã®æ¡ä»¶ã‚’è§£é™¤");
-	::AppendMenuW(menu, MF_STRING, FilterClearAll, L"ã™ã¹ã¦ã®æ¡ä»¶ã‚’è§£é™¤");
-	::AppendMenuW(menu, MF_STRING, FilterToggleLogic,
-		m_csvFilterLogic == csvtable::FilterLogic::Or
-			? L"è¤‡æ•°æ¡ä»¶ã‚’ AND ã§çµåˆ" : L"è¤‡æ•°æ¡ä»¶ã‚’ OR ã§çµåˆ");
-	::AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
-	::AppendMenuW(menu, MF_STRING | MF_GRAYED, 0, L"ä¸¦ã¹æ›¿ãˆï¼ˆShift+ã‚¯ãƒªãƒƒã‚¯ã§è¤‡æ•°åˆ—ï¼‰");
-	::AppendMenuW(menu, MF_STRING, SortString, L"æ–‡å­—åˆ—ã®æ˜‡é †ã§ä¸¦ã¹æ›¿ãˆ");
-	::AppendMenuW(menu, MF_STRING, SortNumeric, L"æ•°å€¤ã®æ˜‡é †ã§ä¸¦ã¹æ›¿ãˆ");
-	::AppendMenuW(menu, MF_STRING, SortDate, L"æ—¥ä»˜ã®æ˜‡é †ã§ä¸¦ã¹æ›¿ãˆ");
-	::AppendMenuW(menu, MF_STRING, SortNatural, L"è‡ªç„¶é †ã®æ˜‡é †ã§ä¸¦ã¹æ›¿ãˆ");
-	::AppendMenuW(menu, MF_STRING, SortRemoveColumn, L"ã“ã®åˆ—ã‚’ä¸¦ã¹æ›¿ãˆæ¡ä»¶ã‹ã‚‰å¤–ã™");
-	::AppendMenuW(menu, MF_STRING, SortClearAll, L"ä¸¦ã¹æ›¿ãˆã‚’è§£é™¤");
-	const auto existing = std::find_if(m_vCSVFilters.begin(), m_vCSVFilters.end(),
-		[column](const csvtable::Filter& filter) { return filter.column == column; });
-	::EnableMenuItem(menu, FilterClearColumn, MF_BYCOMMAND |
-		(existing == m_vCSVFilters.end() ? MF_GRAYED : MF_ENABLED));
-	::EnableMenuItem(menu, FilterClearAll, MF_BYCOMMAND |
-		(m_vCSVFilters.empty() ? MF_GRAYED : MF_ENABLED));
-	::CheckMenuItem(menu, FilterToggleLogic, MF_BYCOMMAND |
-		(m_csvFilterLogic == csvtable::FilterLogic::Or ? MF_CHECKED : MF_UNCHECKED));
-	const UINT command = ::TrackPopupMenu(menu, TPM_RETURNCMD | TPM_NONOTIFY | TPM_RIGHTBUTTON,
-		screenPoint.x, screenPoint.y, 0, GetHwnd(), nullptr);
-	::DestroyMenu(menu);
-	if (command >= SortString && command <= SortClearAll) {
-		if (command == SortClearAll) {
-			m_vCSVSortKeys.clear();
-		} else if (command == SortRemoveColumn) {
-			m_vCSVSortKeys.erase(std::remove_if(m_vCSVSortKeys.begin(), m_vCSVSortKeys.end(),
-				[column](const csvtable::SortKey& key) { return key.column == column; }), m_vCSVSortKeys.end());
-		} else {
-			const csvtable::SortKind kind = command == SortNumeric ? csvtable::SortKind::Numeric
-				: command == SortDate ? csvtable::SortKind::Date
-				: command == SortNatural ? csvtable::SortKind::Natural : csvtable::SortKind::String;
-			auto key = std::find_if(m_vCSVSortKeys.begin(), m_vCSVSortKeys.end(),
-				[column](const csvtable::SortKey& item) { return item.column == column; });
-			if (key == m_vCSVSortKeys.end()) {
-				m_vCSVSortKeys.insert(m_vCSVSortKeys.begin(), { column, kind, false });
-			} else {
-				csvtable::SortKey updated = *key;
-				updated.kind = kind;
-				updated.descending = false;
-				m_vCSVSortKeys.erase(key);
-				m_vCSVSortKeys.insert(m_vCSVSortKeys.begin(), updated);
-			}
-		}
-		const int focusedRow = ListView_GetNextItem(m_hwndCSVTable, -1, LVNI_FOCUSED);
-		m_nCSVSortPendingSourceRow = focusedRow >= 0
-			? static_cast<int>(CSVSourceRow(static_cast<std::size_t>(focusedRow))) : -1;
-		m_nCSVPendingEditRow = m_nCSVPendingEditColumn = -1;
-		UpdateCSVSortIndicator();
-		ScheduleCSVTableQuery();
-		return;
-	}
-
-	csvtable::Filter filter;
-	filter.column = column;
-	bool needsValue = true;
-	switch (command) {
-	case FilterContains: filter.op = csvtable::FilterOperator::Contains; break;
-	case FilterNotContains: filter.op = csvtable::FilterOperator::NotContains; break;
-	case FilterEquals: filter.op = csvtable::FilterOperator::Equals; break;
-	case FilterStarts: filter.op = csvtable::FilterOperator::StartsWith; break;
-	case FilterEnds: filter.op = csvtable::FilterOperator::EndsWith; break;
-	case FilterRegex: filter.op = csvtable::FilterOperator::Regex; break;
-	case FilterNumberGreater: filter.op = csvtable::FilterOperator::NumberGreater; break;
-	case FilterNumberLess: filter.op = csvtable::FilterOperator::NumberLess; break;
-	case FilterNumberEqual: filter.op = csvtable::FilterOperator::NumberEqual; break;
-	case FilterEmpty: filter.op = csvtable::FilterOperator::Empty; needsValue = false; break;
-	case FilterNonEmpty: filter.op = csvtable::FilterOperator::NonEmpty; needsValue = false; break;
-	case FilterClearColumn:
-		m_vCSVFilters.erase(std::remove_if(m_vCSVFilters.begin(), m_vCSVFilters.end(),
-			[column](const csvtable::Filter& item) { return item.column == column; }), m_vCSVFilters.end());
-		break;
-	case FilterClearAll:
-		m_vCSVFilters.clear();
-		break;
-	case FilterToggleLogic:
-		m_csvFilterLogic = m_csvFilterLogic == csvtable::FilterLogic::And
-			? csvtable::FilterLogic::Or : csvtable::FilterLogic::And;
-		break;
-	default:
-		return;
-	}
-	if (needsValue && command != FilterClearColumn && command != FilterClearAll &&
-		command != FilterToggleLogic) {
-		WCHAR value[512]{};
-		if (existing != m_vCSVFilters.end()) {
-			wcsncpy_s(value, existing->value.c_str(), _TRUNCATE);
-		}
-		CDlgInput1 dialog;
-		if (!dialog.DoModal(CEditApp::getInstance()->GetAppInstance(), GetHwnd(),
-			L"CSVãƒ•ã‚£ãƒ«ã‚¿ãƒ¼", L"ãƒ•ã‚£ãƒ«ã‚¿ãƒ¼å€¤ã‚’å…¥åŠ›ã—ã¦ãã ã•ã„ã€‚",
-			_countof(value) - 1, value)) return;
-		filter.value = value;
-		m_vCSVFilters.erase(std::remove_if(m_vCSVFilters.begin(), m_vCSVFilters.end(),
-			[column](const csvtable::Filter& item) { return item.column == column; }), m_vCSVFilters.end());
-		m_vCSVFilters.push_back(std::move(filter));
-	} else if (!needsValue) {
-		m_vCSVFilters.erase(std::remove_if(m_vCSVFilters.begin(), m_vCSVFilters.end(),
-			[column](const csvtable::Filter& item) { return item.column == column; }), m_vCSVFilters.end());
-		m_vCSVFilters.push_back(std::move(filter));
-	}
-	const int focusedRow = ListView_GetNextItem(m_hwndCSVTable, -1, LVNI_FOCUSED);
-	m_nCSVSortPendingSourceRow = focusedRow >= 0
-		? static_cast<int>(CSVSourceRow(static_cast<std::size_t>(focusedRow))) : -1;
-	m_nCSVPendingEditRow = m_nCSVPendingEditColumn = -1;
-	ScheduleCSVTableQuery();
-	SendStatusMessage((L"CSV ãƒ•ã‚£ãƒ«ã‚¿ãƒ¼: " + std::to_wstring(m_vCSVFilters.size()) + L" åˆ—").c_str());
-}
-
-void CEditWnd::ShowCSVColumnMenuForCurrentColumn()
-{
-	if (!m_bCSVTableMode || !m_csvTableModel || m_csvTableModel->ColumnCount() == 0) {
-		SendStatusMessage(L"CSV ãƒ†ãƒ¼ãƒ–ãƒ«è¡¨ç¤ºã«åˆ‡ã‚Šæ›¿ãˆã¦ãã ã•ã„ã€‚");
-		return;
-	}
-	const int column = std::clamp(m_nCSVCurrentColumn, 1,
-		static_cast<int>(m_csvTableModel->ColumnCount())) - 1;
-	POINT screenPoint{};
-	::GetCursorPos(&screenPoint);
-	ShowCSVFilterMenu(static_cast<std::size_t>(column), screenPoint);
-}
-
-void CEditWnd::UpdateCSVSelectionStatistics()
-{
-	if (!m_bCSVTableMode || !m_hwndCSVTable || !m_csvTableModel || m_nCSVCurrentColumn <= 0) return;
-	const int selectedCount = ListView_GetSelectedCount(m_hwndCSVTable);
-	if (selectedCount <= 0) {
-		const std::size_t displayCount = m_bCSVTableViewOrderIdentity
-			? m_csvTableModel->RowCount() : m_vCSVTableViewRows.size();
-		SendStatusMessage((L"è¡¨ç¤ºä»¶æ•° " + std::to_wstring(displayCount) + L" ä»¶ / å…¨ä»¶æ•° " +
-			std::to_wstring(m_csvTableModel->RowCount()) + L" ä»¶").c_str());
-		return;
-	}
-	std::vector<csvtable::CellPosition> cells;
-	try {
-		cells.reserve(static_cast<std::size_t>(selectedCount));
-		for (int displayRow = ListView_GetNextItem(m_hwndCSVTable, -1, LVNI_SELECTED);
-			displayRow >= 0;
-			displayRow = ListView_GetNextItem(m_hwndCSVTable, displayRow, LVNI_SELECTED)) {
-			const std::size_t sourceRow = CSVSourceRow(static_cast<std::size_t>(displayRow));
-			if (sourceRow < m_csvTableModel->RowCount()) {
-				cells.push_back({ sourceRow, static_cast<std::size_t>(m_nCSVCurrentColumn - 1) });
-			}
-		}
-		const csvtable::StatisticsResult result = csvtable::CalculateStatistics(*m_csvTableModel, cells);
-		std::wstring message = L"é¸æŠž " + std::to_wstring(result.selectedCount) + L" ä»¶ / æ•°å€¤ " +
-			std::to_wstring(result.numericCount) + L" ä»¶";
-		if (result.sum) {
-			message += L" / åˆè¨ˆ " + std::to_wstring(*result.sum) + L" / å¹³å‡ " +
-				std::to_wstring(*result.average) + L" / æœ€å¤§ " + std::to_wstring(*result.maximum) +
-				L" / æœ€å° " + std::to_wstring(*result.minimum);
-		}
-		SendStatusMessage(message.c_str());
-	} catch (...) {
-		SendStatusMessage(L"é¸æŠžç¯„å›²ã® CSV çµ±è¨ˆã‚’è¨ˆç®—ã§ãã¾ã›ã‚“ã§ã—ãŸã€‚");
-	}
-}
-
-bool CEditWnd::ApplyCSVEditBatch(csvtable::TextEditBatch patches, int pendingEditRow, int pendingEditColumn)
-{
-	FinishCSVCellEdit(true);
-	CEditDoc* document = GetDocument();
-	if (!m_bCSVTableMode || !document || !m_csvTableModel || !m_csvTableSnapshot ||
-		m_csvTableModel->DocumentVersion() != document->m_uCurlSyntaxVersion) {
-		SendStatusMessage(L"CSV ãƒ†ãƒ¼ãƒ–ãƒ«ã®çŠ¶æ…‹ãŒæ›´æ–°ã•ã‚Œã¾ã—ãŸã€‚å†åº¦æ“ä½œã—ã¦ãã ã•ã„ã€‚");
-		return false;
-	}
-	if (patches.empty()) {
-		SendStatusMessage(L"ã“ã® CSV ã§ã¯æŒ‡å®šã—ãŸè¡Œã¾ãŸã¯åˆ—ã‚’å¤‰æ›´ã§ãã¾ã›ã‚“ã§ã—ãŸã€‚");
-		return false;
-	}
-	const std::wstring_view source = m_csvTableSnapshot->Text();
-	std::sort(patches.begin(), patches.end(), [](const auto& lhs, const auto& rhs) {
-		return lhs.begin < rhs.begin;
-	});
-	std::size_t previousEnd = 0;
-	for (const auto& patch : patches) {
-		if (!patch.valid || patch.documentVersion != m_csvTableModel->DocumentVersion() ||
-			patch.begin > source.size() || patch.deleteLength > source.size() - patch.begin ||
-			patch.begin < previousEnd || patch.replacement.size() > static_cast<std::size_t>(std::numeric_limits<int>::max())) {
-			SendStatusMessage(L"CSV ã®ç·¨é›†ç¯„å›²ã‚’å®‰å…¨ã«ç‰¹å®šã§ãã¾ã›ã‚“ã§ã—ãŸã€‚");
-			return false;
-		}
-		previousEnd = patch.begin + patch.deleteLength;
-	}
-	if (patches.size() > 1) {
-		if (source.size() > CSV_BATCH_EDIT_MAX_SOURCE_CHARS || patches.size() > CSV_BATCH_EDIT_MAX_RECORDS) {
-			SendStatusMessage(L"å¤§ããª CSV ã§ã¯è¤‡æ•°è¡Œä¸€æ‹¬ç·¨é›†ã‚’ä¸­æ­¢ã—ã¾ã—ãŸã€‚åŽŸæ–‡ã‚’ä¿è­·ã™ã‚‹ãŸã‚ãƒ†ã‚­ã‚¹ãƒˆè¡¨ç¤ºã§ç·¨é›†ã—ã¦ãã ã•ã„ã€‚");
-			return false;
-		}
-		try {
-			const std::size_t begin = patches.front().begin;
-			const std::size_t end = patches.back().begin + patches.back().deleteLength;
-			std::wstring replacement;
-			replacement.reserve(end - begin);
-			std::size_t cursor = begin;
-			for (const auto& patch : patches) {
-				replacement.append(source.substr(cursor, patch.begin - cursor));
-				replacement.append(patch.replacement);
-				cursor = patch.begin + patch.deleteLength;
-			}
-			replacement.append(source.substr(cursor, end - cursor));
-			csvtable::TextEditPatch merged;
-			merged.begin = begin;
-			merged.deleteLength = end - begin;
-			merged.replacement = std::move(replacement);
-			merged.valid = true;
-			merged.documentVersion = m_csvTableModel->DocumentVersion();
-			patches.assign(1, std::move(merged));
-		} catch (...) {
-			SendStatusMessage(L"CSV ã®ä¸€æ‹¬ç·¨é›†ç”¨ãƒ¡ãƒ¢ãƒªã‚’ç¢ºä¿ã§ãã¾ã›ã‚“ã§ã—ãŸã€‚");
-			return false;
-		}
-	}
-	const auto& patch = patches.front();
-	CLogicPoint logicFrom, logicTo;
-	if (!CSVOffsetToLogicPoint(patch.begin, &logicFrom) ||
-		!CSVOffsetToLogicPoint(patch.begin + patch.deleteLength, &logicTo)) {
-		SendStatusMessage(L"CSV ã®ç·¨é›†ä½ç½®ã‚’æ–‡æ›¸ä¸Šã§ç‰¹å®šã§ãã¾ã›ã‚“ã§ã—ãŸã€‚");
-		return false;
-	}
-	try {
-		CLayoutRange layoutRange;
-		document->m_cLayoutMgr.LogicToLayout(CLogicRange(logicFrom, logicTo), &layoutRange);
-		CEditView& view = GetActiveView();
-		view.GetCaret().MoveCursor(layoutRange.GetFrom(), false);
-		view.GetSelectionInfo().DisableSelectArea(false);
-		if (logicFrom != logicTo) view.GetSelectionInfo().SetSelectArea(layoutRange);
-		if (pendingEditRow >= 0 && pendingEditColumn > 0) {
-			m_nCSVPendingEditRow = pendingEditRow;
-			m_nCSVPendingEditColumn = pendingEditColumn;
-		}
-		view.GetCommander().HandleCommand(F_INSTEXT_W, true,
-			reinterpret_cast<LPARAM>(patch.replacement.c_str()),
-			static_cast<LPARAM>(patch.replacement.size()), TRUE, 0);
-		return true;
-	} catch (...) {
-		m_nCSVPendingEditRow = m_nCSVPendingEditColumn = -1;
-		SendStatusMessage(L"CSV ã®ç·¨é›†ã‚’é©ç”¨ã§ãã¾ã›ã‚“ã§ã—ãŸã€‚æ–‡æ›¸å†…å®¹ã‚’ç¢ºèªã—ã¦ãã ã•ã„ã€‚");
-		return false;
-	}
-}
-
-void CEditWnd::ShowCSVTableContextMenu(POINT screenPoint, int displayRow, int subItem)
-{
-	if (!m_bCSVTableMode || !m_csvTableModel) return;
-	enum : UINT { AddRow = 1, DeleteRow, AddColumn, DeleteColumn };
-	HMENU menu = ::CreatePopupMenu();
-	if (!menu) return;
-	const auto& parsed = m_csvTableSnapshot->Parsed();
-	const bool canEditColumns = !parsed.records.empty() && parsed.records.size() <= CSV_BATCH_EDIT_MAX_RECORDS &&
-		m_csvTableSnapshot->Text().size() <= CSV_BATCH_EDIT_MAX_SOURCE_CHARS &&
-		std::none_of(parsed.records.begin(), parsed.records.end(), [](const csvtable::Record& record) {
-			return record.malformed;
-		});
-	::AppendMenuW(menu, MF_STRING, AddRow, L"è¡Œã‚’è¿½åŠ ");
-	::AppendMenuW(menu, MF_STRING, DeleteRow, L"ã“ã®è¡Œã‚’å‰Šé™¤");
-	::AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
-	::AppendMenuW(menu, MF_STRING | (canEditColumns ? 0 : MF_GRAYED), AddColumn,
-		canEditColumns ? L"åˆ—ã‚’è¿½åŠ " : L"åˆ—ã‚’è¿½åŠ ï¼ˆå¤§ãã„ CSVï¼ä¸æ­£è¡Œã§ã¯ç„¡åŠ¹ï¼‰");
-	::AppendMenuW(menu, MF_STRING | (canEditColumns ? 0 : MF_GRAYED), DeleteColumn,
-		canEditColumns ? L"é¸æŠžåˆ—ã‚’å‰Šé™¤" : L"é¸æŠžåˆ—ã‚’å‰Šé™¤ï¼ˆå¤§ãã„ CSVï¼ä¸æ­£è¡Œã§ã¯ç„¡åŠ¹ï¼‰");
-	const std::size_t sourceRow = displayRow >= 0 ? CSVSourceRow(static_cast<std::size_t>(displayRow))
-		: static_cast<std::size_t>(-1);
-	::EnableMenuItem(menu, DeleteRow, MF_BYCOMMAND |
-		(sourceRow < m_csvTableModel->RowCount() ? MF_ENABLED : MF_GRAYED));
-	const int column = subItem > 0 ? subItem - 1 : m_nCSVCurrentColumn - 1;
-	::EnableMenuItem(menu, DeleteColumn, MF_BYCOMMAND |
-		(column >= 0 && static_cast<std::size_t>(column) < m_csvTableModel->ColumnCount() ? MF_ENABLED : MF_GRAYED));
-	const UINT command = ::TrackPopupMenu(menu, TPM_RETURNCMD | TPM_NONOTIFY | TPM_RIGHTBUTTON,
-		screenPoint.x, screenPoint.y, 0, GetHwnd(), nullptr);
-	::DestroyMenu(menu);
-	if (command == 0) return;
-	if (subItem > 0) m_nCSVCurrentColumn = subItem;
-	if (command == AddRow) {
-		const int newRow = static_cast<int>(m_csvTableModel->RowCount());
-		ApplyCSVEditBatch({ m_csvTableModel->PrepareAppendRow({}) }, newRow, 1);
-	} else if (command == DeleteRow && sourceRow < m_csvTableModel->RowCount()) {
-		ApplyCSVEditBatch({ m_csvTableModel->PrepareDeleteRow(sourceRow) });
-	} else if (command == AddColumn && canEditColumns) {
-		ApplyCSVEditBatch(m_csvTableModel->PrepareAppendColumn());
-	} else if (command == DeleteColumn && canEditColumns && column >= 0 &&
-		static_cast<std::size_t>(column) < m_csvTableModel->ColumnCount()) {
-		ApplyCSVEditBatch(m_csvTableModel->PrepareDeleteColumn(static_cast<std::size_t>(column)));
-	}
-}
-
-void CEditWnd::ShowCSVTableEditMenu()
-{
-	if (!m_bCSVTableMode || !m_hwndCSVTable) {
-		SendStatusMessage(L"CSV ãƒ†ãƒ¼ãƒ–ãƒ«è¡¨ç¤ºã«åˆ‡ã‚Šæ›¿ãˆã¦ãã ã•ã„ã€‚");
-		return;
-	}
-	int displayRow = ListView_GetNextItem(m_hwndCSVTable, -1, LVNI_FOCUSED);
-	if (displayRow < 0) displayRow = ListView_GetNextItem(m_hwndCSVTable, -1, LVNI_SELECTED);
-	POINT screenPoint{};
-	::GetCursorPos(&screenPoint);
-	ShowCSVTableContextMenu(screenPoint, displayRow, m_nCSVCurrentColumn);
-}
-
-std::size_t CEditWnd::CSVSourceRow(std::size_t displayRow) const noexcept
-{
-	if (m_bCSVTableViewOrderIdentity) return displayRow;
-	return displayRow < m_vCSVTableViewRows.size()
-		? m_vCSVTableViewRows[displayRow]
-		: static_cast<std::size_t>(-1);
-}
-
-void CEditWnd::UpdateCSVSortIndicator()
-{
-	if (!m_hwndCSVTable) return;
-	HWND header = ListView_GetHeader(m_hwndCSVTable);
-	if (!header) return;
-	const int count = Header_GetItemCount(header);
-	for (int index = 0; index < count; ++index) {
-		HDITEMW item{};
-		item.mask = HDI_FORMAT;
-		if (!::SendMessageW(header, HDM_GETITEMW, index, reinterpret_cast<LPARAM>(&item))) continue;
-		item.fmt &= ~(HDF_SORTUP | HDF_SORTDOWN);
-		const auto sort = std::find_if(m_vCSVSortKeys.begin(), m_vCSVSortKeys.end(),
-			[index](const csvtable::SortKey& key) { return key.column + 1 == static_cast<std::size_t>(index); });
-		if (sort != m_vCSVSortKeys.end()) item.fmt |= sort->descending ? HDF_SORTDOWN : HDF_SORTUP;
-		::SendMessageW(header, HDM_SETITEMW, index, reinterpret_cast<LPARAM>(&item));
-	}
-}
-
-void CEditWnd::PopulateCSVTableColumns()
-{
-	if (!m_hwndCSVTable || !m_csvTableModel) return;
-	const std::size_t columns = m_csvTableModel->ColumnCount();
-	const std::size_t rows = m_csvTableModel->RowCount();
-	if (columns >= static_cast<std::size_t>(std::numeric_limits<int>::max()) ||
-		rows > static_cast<std::size_t>(std::numeric_limits<int>::max())) {
-		SendStatusMessage(L"è¡Œæ•°ã¾ãŸã¯åˆ—æ•°ãŒå¤šã™ãŽã‚‹ãŸã‚ CSV ãƒ†ãƒ¼ãƒ–ãƒ«è¡¨ç¤ºã«ã§ãã¾ã›ã‚“ã€‚");
-		return;
-	}
-	ListView_SetItemCountEx(m_hwndCSVTable, 0, LVSICF_NOINVALIDATEALL | LVSICF_NOSCROLL);
-	HWND header = ListView_GetHeader(m_hwndCSVTable);
-	int count = header ? Header_GetItemCount(header) : 0;
-	while (count-- > 0) ListView_DeleteColumn(m_hwndCSVTable, count);
-	std::wstring title = L"#";
-	LVCOLUMNW column{};
-	column.mask = LVCF_TEXT | LVCF_WIDTH | LVCF_SUBITEM;
-	column.pszText = title.data();
-	column.cx = DpiScaleX(58);
-	column.iSubItem = 0;
-	ListView_InsertColumn(m_hwndCSVTable, 0, &column);
-	for (std::size_t index = 0; index < columns; ++index) {
-		title = m_csvTableModel->ColumnTitle(index);
-		column.pszText = title.data();
-		const auto& savedWidths = csvtable::GetUserSettings().columnWidths;
-		const int savedWidth = index < savedWidths.size() && savedWidths[index] >= 24
-			? savedWidths[index] : 140;
-		column.cx = DpiScaleX(savedWidth);
-		column.iSubItem = static_cast<int>(index + 1);
-		ListView_InsertColumn(m_hwndCSVTable, static_cast<int>(index + 1), &column);
-	}
-	ListView_SetItemCountEx(m_hwndCSVTable, static_cast<int>(rows), LVSICF_NOINVALIDATEALL | LVSICF_NOSCROLL);
-	m_vCSVTableViewRows.clear();
-	m_bCSVTableViewOrderIdentity = true;
-	UpdateCSVSortIndicator();
-	::InvalidateRect(m_hwndCSVTable, nullptr, TRUE);
-}
-
-void CEditWnd::AutoSizeCSVTableColumns()
-{
-	if (!m_bCSVTableMode || !m_hwndCSVTable || !m_csvTableModel || !m_csvTableSnapshot) {
-		SendStatusMessage(L"CSV ãƒ†ãƒ¼ãƒ–ãƒ«è¡¨ç¤ºã«åˆ‡ã‚Šæ›¿ãˆã¦ãã ã•ã„ã€‚");
-		return;
-	}
-	HDC dc = ::GetDC(m_hwndCSVTable);
-	if (!dc) {
-		SendStatusMessage(L"åˆ—å¹…ã‚’è‡ªå‹•èª¿æ•´ã§ãã¾ã›ã‚“ã§ã—ãŸã€‚");
-		return;
-	}
-	HFONT font = reinterpret_cast<HFONT>(::SendMessageW(m_hwndCSVTable, WM_GETFONT, 0, 0));
-	HGDIOBJ previousFont = font ? ::SelectObject(dc, font) : nullptr;
-	const auto measure = [dc](std::wstring_view value) {
-		SIZE size{};
-		const int length = static_cast<int>(std::min<std::size_t>(value.size(), 512));
-		return ::GetTextExtentPoint32W(dc, value.data(), length, &size) ? size.cx : 0;
-	};
-	auto& widths = csvtable::GetUserSettings().columnWidths;
-	const std::size_t columnCount = std::min<std::size_t>(m_csvTableModel->ColumnCount(), 512);
-	const std::size_t sampleRows = std::min<std::size_t>(m_csvTableModel->RowCount(), 200);
-	try {
-		if (widths.size() < columnCount) widths.resize(columnCount, 0);
-		for (std::size_t columnIndex = 0; columnIndex < columnCount; ++columnIndex) {
-			std::wstring title;
-			const auto& records = m_csvTableSnapshot->Parsed().records;
-			if (m_csvTableModel->HasHeader() && !records.empty()) {
-				if (const csvtable::Field* field = m_csvTableSnapshot->Parsed().FieldAt(records.front(), columnIndex)) {
-					if (field->rawLength <= 512) title = csvtable::DecodeField(m_csvTableSnapshot->Text(), *field);
-					else title.assign(m_csvTableSnapshot->Text().substr(field->rawBegin, 512));
-				}
-			} else {
-				title = m_csvTableModel->ColumnTitle(columnIndex);
-			}
-			std::replace(title.begin(), title.end(), L'\r', L' ');
-			std::replace(title.begin(), title.end(), L'\n', L' ');
-			int widthPixels = measure(title);
-			for (std::size_t row = 0; row < sampleRows; ++row) {
-				const csvtable::RawFieldRange range = m_csvTableModel->CellRawRange(row, columnIndex);
-				if (!range.valid) continue;
-				int cellWidth = 0;
-				if (range.length <= 512) {
-					std::wstring value = m_csvTableModel->CellText(row, columnIndex);
-					std::replace(value.begin(), value.end(), L'\r', L' ');
-					std::replace(value.begin(), value.end(), L'\n', L' ');
-					cellWidth = measure(value);
-				} else {
-					std::wstring raw(m_csvTableSnapshot->Text().substr(range.begin, 512));
-					std::replace(raw.begin(), raw.end(), L'\r', L' ');
-					std::replace(raw.begin(), raw.end(), L'\n', L' ');
-					cellWidth = measure(raw);
-				}
-				widthPixels = std::max(widthPixels, cellWidth);
-			}
-			const int width = static_cast<int>(std::clamp<LONG>(DpiUnscaleX(widthPixels + DpiScaleX(28)), 40L, 600L));
-			widths[columnIndex] = width;
-			ListView_SetColumnWidth(m_hwndCSVTable, static_cast<int>(columnIndex + 1), DpiScaleX(width));
-		}
-	} catch (...) {
-		if (previousFont && previousFont != HGDI_ERROR) ::SelectObject(dc, previousFont);
-		::ReleaseDC(m_hwndCSVTable, dc);
-		SendStatusMessage(L"åˆ—å¹…ã®è¨ˆç®—ä¸­ã«ãƒ¡ãƒ¢ãƒªã‚’ç¢ºä¿ã§ãã¾ã›ã‚“ã§ã—ãŸã€‚");
-		return;
-	}
-	if (previousFont && previousFont != HGDI_ERROR) ::SelectObject(dc, previousFont);
-	::ReleaseDC(m_hwndCSVTable, dc);
-	SendStatusMessage((L"å…ˆé ­ " + std::to_wstring(sampleRows) + L" ä»¶ã‹ã‚‰åˆ—å¹…ã‚’è‡ªå‹•èª¿æ•´ã—ã¾ã—ãŸã€‚").c_str());
-}
-
-bool CEditWnd::CSVOffsetToLogicPoint(std::size_t offset, CLogicPoint* point) const
-{
-	const CEditDoc* document = GetDocument();
-	if (!document || !point || offset > static_cast<std::size_t>(std::numeric_limits<int>::max())) return false;
-	std::size_t consumed = 0;
-	int lineNumber = 0;
-	const CDocLine* lastLine = nullptr;
-	for (const CDocLine* line = document->m_cDocLineMgr.GetDocLineTop(); line; line = line->GetNextLine()) {
-		lastLine = line;
-		const int length = static_cast<int>(line->GetLengthWithEOL());
-		if (length < 0) return false;
-		if (offset < consumed + static_cast<std::size_t>(length)) {
-			*point = CLogicPoint(static_cast<int>(offset - consumed), lineNumber);
-			return true;
-		}
-		consumed += static_cast<std::size_t>(length);
-		++lineNumber;
-	}
-	if (!lastLine || offset != consumed || lineNumber == 0) return false;
-	*point = CLogicPoint(static_cast<int>(lastLine->GetLengthWithEOL()), lineNumber - 1);
-	return true;
-}
-
-void CEditWnd::BeginCSVCellEdit(int row, int column)
-{
-	if (!m_bCSVTableMode || !m_hwndCSVTable || row < 0 || column < 1) return;
-	FinishCSVCellEdit(true);
-	if (!m_csvTableModel || !m_csvTableSnapshot) return;
-	if (!GetDocument() || m_csvTableModel->DocumentVersion() != GetDocument()->m_uCurlSyntaxVersion) return;
-	const std::size_t dataColumn = static_cast<std::size_t>(column - 1);
-	const std::size_t dataRow = CSVSourceRow(static_cast<std::size_t>(row));
-	if (dataRow >= m_csvTableModel->RowCount() || dataColumn >= m_csvTableModel->ColumnCount()) return;
-	const std::size_t recordIndex = m_csvTableModel->RecordIndexForRow(dataRow);
-	const auto& parsed = m_csvTableSnapshot->Parsed();
-	if (recordIndex >= parsed.records.size()) return;
-	const csvtable::Field* field = parsed.FieldAt(parsed.records[recordIndex], dataColumn);
-	if (!field || field->malformed) {
-		SendStatusMessage(L"ä¸æ­£ãª CSV ãƒ•ã‚£ãƒ¼ãƒ«ãƒ‰ã¯è¡¨å½¢å¼ã§ã¯ç·¨é›†ã§ãã¾ã›ã‚“ã€‚ãƒ†ã‚­ã‚¹ãƒˆè¡¨ç¤ºã§ä¿®æ­£ã—ã¦ãã ã•ã„ã€‚");
-		return;
-	}
-	RECT rect{};
-	if (!ListView_GetSubItemRect(m_hwndCSVTable, row, column, LVIR_BOUNDS, &rect)) return;
-	std::wstring value;
-	try {
-		value = m_csvTableModel->CellText(dataRow, dataColumn);
-	} catch (...) {
-		SendStatusMessage(L"ã‚»ãƒ«ç·¨é›†ç”¨ã®ãƒ¡ãƒ¢ãƒªã‚’ç¢ºä¿ã§ãã¾ã›ã‚“ã§ã—ãŸã€‚");
-		return;
-	}
-	const bool multiline = value.find_first_of(L"\r\n") != std::wstring::npos;
-	if (multiline) {
-		RECT client{};
-		::GetClientRect(m_hwndCSVTable, &client);
-		rect.bottom = std::min<LONG>(rect.bottom + DpiScaleY(80), client.bottom);
-	}
-	DWORD editStyle = WS_CHILD | WS_VISIBLE | WS_BORDER | ES_AUTOHSCROLL;
-	if (multiline) editStyle = WS_CHILD | WS_VISIBLE | WS_BORDER | ES_MULTILINE | ES_AUTOVSCROLL | ES_WANTRETURN | WS_VSCROLL;
-	HWND edit = ::CreateWindowExW(0, L"EDIT", value.c_str(), editStyle,
-		rect.left, rect.top, std::max<LONG>(1, rect.right - rect.left), std::max<LONG>(1, rect.bottom - rect.top),
-		m_hwndCSVTable, nullptr, CEditApp::getInstance()->GetAppInstance(), nullptr);
-	if (!edit) {
-		SendStatusMessage(L"ã‚»ãƒ«ç·¨é›†æ¬„ã‚’ä½œæˆã§ãã¾ã›ã‚“ã§ã—ãŸã€‚");
-		return;
-	}
-	m_hwndCSVCellEdit = edit;
-	m_nCSVEditingRow = row;
-	m_nCSVEditingColumn = column;
-	::SendMessageW(edit, EM_SETLIMITTEXT, static_cast<WPARAM>(std::numeric_limits<int>::max()), 0);
-	::SendMessageW(edit, WM_SETFONT, ::SendMessageW(m_hwndCSVTable, WM_GETFONT, 0, 0), FALSE);
-	::SetWindowSubclass(edit, &CEditWnd::CSVCellEditProc, 1, reinterpret_cast<DWORD_PTR>(this));
-	::SendMessageW(edit, EM_SETSEL, 0, -1);
-	::SetFocus(edit);
-}
-
-void CEditWnd::FinishCSVCellEdit(bool commit)
-{
-	if (!m_hwndCSVCellEdit || m_bCSVFinishingCellEdit) return;
-	m_bCSVFinishingCellEdit = true;
-	HWND edit = m_hwndCSVCellEdit;
-	const int row = m_nCSVEditingRow;
-	const int column = m_nCSVEditingColumn;
-	std::wstring value;
-	if (commit) {
-		try {
-			const int length = ::GetWindowTextLengthW(edit);
-			if (length >= 0) {
-				value.resize(static_cast<std::size_t>(length) + 1);
-				::GetWindowTextW(edit, value.data(), length + 1);
-				value.resize(static_cast<std::size_t>(length));
-			}
-		} catch (...) {
-			commit = false;
-			SendStatusMessage(L"ã‚»ãƒ«ç·¨é›†çµæžœã‚’ç¢ºä¿ã§ãã¾ã›ã‚“ã§ã—ãŸã€‚å¤‰æ›´ã‚’å–ã‚Šæ¶ˆã—ã¾ã—ãŸã€‚");
-		}
-	}
-	::RemoveWindowSubclass(edit, &CEditWnd::CSVCellEditProc, 1);
-	m_hwndCSVCellEdit = nullptr;
-	m_nCSVEditingRow = m_nCSVEditingColumn = -1;
-	::DestroyWindow(edit);
-	if (commit && m_csvTableModel && m_csvTableSnapshot && row >= 0 && column > 0 && GetDocument() &&
-		m_csvTableModel->DocumentVersion() == GetDocument()->m_uCurlSyntaxVersion) {
-		try {
-			const std::size_t dataColumn = static_cast<std::size_t>(column - 1);
-			const std::size_t dataRow = CSVSourceRow(static_cast<std::size_t>(row));
-			if (dataRow >= m_csvTableModel->RowCount()) {
-				SendStatusMessage(L"è¡¨ç¤ºä¸­ã®ã‚»ãƒ«ä½ç½®ãŒå¤ã„ãŸã‚ã€ç·¨é›†ã‚’é©ç”¨ã—ã¾ã›ã‚“ã§ã—ãŸã€‚");
-			} else {
-				const std::wstring oldValue = m_csvTableModel->CellText(dataRow, dataColumn);
-				if (value != oldValue) {
-					const auto patch = m_csvTableModel->PrepareCellEdit(dataRow, dataColumn, value);
-					CLogicPoint logicFrom, logicTo;
-					if (patch.valid && patch.replacement.size() <= static_cast<std::size_t>(std::numeric_limits<int>::max()) &&
-						CSVOffsetToLogicPoint(patch.begin, &logicFrom) &&
-						CSVOffsetToLogicPoint(patch.begin + patch.deleteLength, &logicTo)) {
-						CLayoutRange layoutRange;
-						GetDocument()->m_cLayoutMgr.LogicToLayout(CLogicRange(logicFrom, logicTo), &layoutRange);
-						CEditView& view = GetActiveView();
-						view.GetCaret().MoveCursor(layoutRange.GetFrom(), false);
-						view.GetSelectionInfo().DisableSelectArea(false);
-						if (logicFrom != logicTo) view.GetSelectionInfo().SetSelectArea(layoutRange);
-						view.GetCommander().HandleCommand(F_INSTEXT_W, true,
-							reinterpret_cast<LPARAM>(patch.replacement.c_str()),
-							static_cast<LPARAM>(patch.replacement.size()), TRUE, 0);
-					} else {
-						SendStatusMessage(L"ã‚»ãƒ«ã®åŽŸæ–‡ç¯„å›²ã‚’ç‰¹å®šã§ããªã„ãŸã‚ã€ç·¨é›†ã‚’é©ç”¨ã—ã¾ã›ã‚“ã§ã—ãŸã€‚");
-					}
-				}
-			}
-		} catch (...) {
-			SendStatusMessage(L"ã‚»ãƒ«ç·¨é›†ã‚’é©ç”¨ã§ãã¾ã›ã‚“ã§ã—ãŸã€‚ãƒ†ã‚­ã‚¹ãƒˆè¡¨ç¤ºã¸æˆ»ã—ã¦ç¢ºèªã—ã¦ãã ã•ã„ã€‚");
-		}
-	} else if (commit && row >= 0 && column > 0) {
-		SendStatusMessage(L"æ–‡æ›¸ãŒæ›´æ–°ã•ã‚Œã¦ã„ã‚‹ãŸã‚ã€å¤ã„ã‚»ãƒ«ç·¨é›†ã‚’ç ´æ£„ã—ã¾ã—ãŸã€‚");
-	}
-	m_bCSVFinishingCellEdit = false;
-}
-
-LRESULT CALLBACK CEditWnd::CSVCellEditProc(HWND hwnd, UINT message, WPARAM wParam, LPARAM lParam,
-	[[maybe_unused]] UINT_PTR subclassId, DWORD_PTR referenceData)
-{
-	auto* owner = reinterpret_cast<CEditWnd*>(referenceData);
-	if (message == WM_KEYDOWN && owner) {
-		if (wParam == VK_ESCAPE) {
-			owner->FinishCSVCellEdit(false);
-			if (owner->m_hwndCSVTable) ::SetFocus(owner->m_hwndCSVTable);
-			return 0;
-		}
-		if (wParam == VK_RETURN) {
-			const bool multiline = (::GetWindowLongPtrW(hwnd, GWL_STYLE) & ES_MULTILINE) != 0;
-			const bool ctrl = (::GetKeyState(VK_CONTROL) & 0x8000) != 0;
-			if (!multiline || ctrl) {
-				owner->FinishCSVCellEdit(true);
-				if (owner->m_hwndCSVTable) ::SetFocus(owner->m_hwndCSVTable);
-				return 0;
-			}
-		}
-		if (wParam == VK_TAB) {
-			const int row = owner->m_nCSVEditingRow;
-			const std::size_t sourceRow = owner->CSVSourceRow(static_cast<std::size_t>(std::max(0, row)));
-			const bool backwards = (::GetKeyState(VK_SHIFT) & 0x8000) != 0;
-			int column = owner->m_nCSVEditingColumn + (backwards ? -1 : 1);
-			if (column < 1) column = 1;
-			if (owner->m_csvTableModel && column > static_cast<int>(owner->m_csvTableModel->ColumnCount()))
-				column = static_cast<int>(owner->m_csvTableModel->ColumnCount());
-			const std::uint64_t versionBefore = owner->GetDocument() ? owner->GetDocument()->m_uCurlSyntaxVersion : 0;
-			owner->FinishCSVCellEdit(true);
-			if (owner->m_hwndCSVTable && column > 0) {
-				ListView_SetItemState(owner->m_hwndCSVTable, row, LVIS_FOCUSED | LVIS_SELECTED, LVIS_FOCUSED | LVIS_SELECTED);
-				ListView_EnsureVisible(owner->m_hwndCSVTable, row, FALSE);
-				owner->m_nCSVCurrentColumn = column;
-				if (owner->m_csvTableModel && owner->GetDocument() &&
-					owner->m_csvTableModel->DocumentVersion() == owner->GetDocument()->m_uCurlSyntaxVersion) {
-					owner->BeginCSVCellEdit(row, column);
-				} else if (owner->GetDocument() && owner->GetDocument()->m_uCurlSyntaxVersion != versionBefore) {
-					owner->m_nCSVPendingEditRow = static_cast<int>(sourceRow);
-					owner->m_nCSVPendingEditColumn = column;
-				}
-			}
-			return 0;
-		}
-	}
-	const LRESULT result = ::DefSubclassProc(hwnd, message, wParam, lParam);
-	if (message == WM_KILLFOCUS && owner && !owner->m_bCSVFinishingCellEdit) owner->FinishCSVCellEdit(true);
-	return result;
-}
-
-void CEditWnd::UpdateCSVTableLayout()
-{
-	if (!m_bCSVTableMode || !m_hwndCSVTable || !m_cSplitterWnd.GetHwnd()) return;
-	RECT rect{};
-	if (!::GetWindowRect(m_cSplitterWnd.GetHwnd(), &rect)) return;
-	::MapWindowPoints(nullptr, GetHwnd(), reinterpret_cast<POINT*>(&rect), 2);
-	::SetWindowPos(m_hwndCSVTable, HWND_TOP, rect.left, rect.top,
-		std::max<LONG>(0, rect.right - rect.left), std::max<LONG>(0, rect.bottom - rect.top),
-		SWP_NOACTIVATE | SWP_SHOWWINDOW);
-}
-
-void CEditWnd::NotifyCurlSyntaxDocumentLoaded()
-{
-	NotifyCurlSyntaxContentChanged(GetDocument());
-}
-
-void CEditWnd::OnCurlSyntaxDocumentTypeChanged()
-{
-	NotifyCurlSyntaxContentChanged(GetDocument());
-	if (!IsCurlSyntaxDocument()) {
-		m_bCurlSyntaxErrorListVisible = false;
-		if (m_hwndCurlSyntaxErrorSummary) ::ShowWindow(m_hwndCurlSyntaxErrorSummary, SW_HIDE);
-		if (m_hwndCurlSyntaxErrorList) ::ShowWindow(m_hwndCurlSyntaxErrorList, SW_HIDE);
-		RECT client{};
-		::GetClientRect(GetHwnd(), &client);
-		OnSize(SIZE_RESTORED, MAKELPARAM(client.right, client.bottom));
-	}
-	RefreshCurlSyntaxErrorList();
-	m_cToolbar.UpdateToolbar();
-}
-
-void CEditWnd::SetCurlSyntaxRealtime(bool enabled)
-{
-	curlsyntax::SetRealtimeEnabled(enabled);
-	m_bCurlSyntaxRuntimeEnabled = curlsyntax::IsRealtimeEnabled();
-	RefreshCurlSyntaxRealtime();
-}
-
-void CEditWnd::RefreshCurlSyntaxRealtime()
-{
-	if (!curlsyntax::IsRealtimeEnabled()) {
-		::KillTimer(GetHwnd(), IDT_CURL_SYNTAX);
-		if (m_pCurlSyntaxCheckService) m_pCurlSyntaxCheckService->Cancel();
-		if (auto* document = GetDocument()) {
-			++document->m_uCurlSyntaxVersion;
-			++document->m_uCurlSyntaxDiagnosticsGeneration;
-			document->m_bCurlSyntaxResultStale = true;
-			document->m_vCurlSyntaxDiagnostics.clear();
-		}
-		RefreshCurlSyntaxErrorList();
-		m_bCurlSyntaxErrorListVisible = false;
-		if (m_hwndCurlSyntaxErrorSummary) ::ShowWindow(m_hwndCurlSyntaxErrorSummary, SW_HIDE);
-		if (m_hwndCurlSyntaxErrorList) ::ShowWindow(m_hwndCurlSyntaxErrorList, SW_HIDE);
-		HideCurlSyntaxTooltip();
-		RECT client{};
-		::GetClientRect(GetHwnd(), &client);
-		OnSize(SIZE_RESTORED, MAKELPARAM(client.right, client.bottom));
-		Views_RedrawAll();
-		m_cToolbar.UpdateToolbar();
-		return;
-	}
-	if (IsCurlSyntaxDocument()) {
-		CEditDoc* document = GetDocument();
-		if (document && !document->m_bCurlSyntaxResultStale) {
-			if (GetHwnd()) ::SetTimer(GetHwnd(), IDT_CURL_SYNTAX, 500, nullptr);
-		} else {
-			NotifyCurlSyntaxDocumentLoaded();
-			::KillTimer(GetHwnd(), IDT_CURL_SYNTAX);
-			RunCurlSyntaxCheck(false);
-		}
-	}
-	m_cToolbar.UpdateToolbar();
-}
-
-void CEditWnd::RunCurlSyntaxCheck(bool manual)
-{
-	CEditDoc* document = GetDocument();
-	if (!enhancementtoolbar::IsEnabled(enhancementtoolbar::Group::CurlSyntax)
-		|| !document || (!manual && !curlsyntax::IsRealtimeEnabled()) || !IsCurlSyntaxDocument()) return;
-	std::wstring snapshot;
-	for (const CDocLine* line = document->m_cDocLineMgr.GetDocLineTop(); line; line = line->GetNextLine()) {
-		const CLogicInt length = line->GetLengthWithEOL();
-		if (length > CLogicInt(0)) snapshot.append(line->GetPtr(), static_cast<size_t>(static_cast<int>(length)));
-	}
-	if (!m_pCurlSyntaxCheckService) m_pCurlSyntaxCheckService = std::make_unique<curlsyntax::CheckService>();
-	const HWND resultWindow = GetHwnd();
-	m_pCurlSyntaxCheckService->Schedule(document->m_uCurlSyntaxDocumentId,
-		document->m_uCurlSyntaxVersion, std::move(snapshot),
-		[this, resultWindow](curlsyntax::CheckResult result) {
-			{
-				std::lock_guard<std::mutex> lock(m_curlSyntaxMailboxMutex);
-				m_curlSyntaxMailbox = std::move(result);
-			}
-			if (!::PostMessage(resultWindow, MYWM_CURL_SYNTAX_RESULT, 0, 0)) {
-				std::lock_guard<std::mutex> lock(m_curlSyntaxMailboxMutex);
-				m_curlSyntaxMailbox.reset();
-			}
-		}, true, manual);
-}
-
-void CEditWnd::RunCurlSyntaxCheckNow()
-{
-	RunCurlSyntaxCheck(true);
-}
-
-void CEditWnd::AcceptCurlSyntaxResult()
-{
-	std::optional<curlsyntax::CheckResult> result;
-	{
-		std::lock_guard<std::mutex> lock(m_curlSyntaxMailboxMutex);
-		result.swap(m_curlSyntaxMailbox);
-	}
-	CEditDoc* document = GetDocument();
-	if (!result || !document || (!curlsyntax::IsRealtimeEnabled() && !result->manual) || !IsCurlSyntaxDocument()) return;
-	if (result->documentId != document->m_uCurlSyntaxDocumentId
-		|| result->version != document->m_uCurlSyntaxVersion) return;
-	document->m_vCurlSyntaxDiagnostics = std::move(result->diagnostics);
-	++document->m_uCurlSyntaxDiagnosticsGeneration;
-	document->m_bCurlSyntaxResultStale = false;
-	RefreshCurlSyntaxErrorList();
-	if (!document->m_vCurlSyntaxDiagnostics.empty()) {
-		CreateCurlSyntaxErrorList();
-		m_bCurlSyntaxErrorListVisible = m_hwndCurlSyntaxErrorList != nullptr;
-		if (m_bCurlSyntaxErrorListVisible) {
-			if (m_hwndCurlSyntaxErrorSummary) ::ShowWindow(m_hwndCurlSyntaxErrorSummary, SW_SHOW);
-			::ShowWindow(m_hwndCurlSyntaxErrorList, SW_SHOW);
-			RECT client{};
-			::GetClientRect(GetHwnd(), &client);
-			OnSize(SIZE_RESTORED, MAKELPARAM(client.right, client.bottom));
-		}
-	} else {
-		SendStatusMessage(L"æ§‹æ–‡ãƒã‚§ãƒƒã‚¯å®Œäº†, ã‚¨ãƒ©ãƒ¼ã¯ã‚ã‚Šã¾ã›ã‚“ã€‚");
-	}
-	Views_RedrawAll();
-}
-
-void CEditWnd::CreateCurlSyntaxErrorList()
-{
-	if (m_hwndCurlSyntaxErrorList) return;
-	INITCOMMONCONTROLSEX controls{ sizeof(controls), ICC_LISTVIEW_CLASSES };
-	::InitCommonControlsEx(&controls);
-	m_hwndCurlSyntaxErrorSummary = ::CreateWindowExW(0, L"STATIC", L"",
-		WS_CHILD | SS_LEFT | SS_CENTERIMAGE,
-		0, 0, 0, 0, GetHwnd(), nullptr, CEditApp::getInstance()->GetAppInstance(), nullptr);
-	m_hwndCurlSyntaxErrorList = ::CreateWindowExW(WS_EX_CLIENTEDGE, WC_LISTVIEWW, L"",
-		WS_CHILD | LVS_REPORT | LVS_SINGLESEL | LVS_SHOWSELALWAYS,
-		0, 0, 0, 0, GetHwnd(), nullptr, CEditApp::getInstance()->GetAppInstance(), nullptr);
-	if (!m_hwndCurlSyntaxErrorList) {
-		if (m_hwndCurlSyntaxErrorSummary) {
-			::DestroyWindow(m_hwndCurlSyntaxErrorSummary);
-			m_hwndCurlSyntaxErrorSummary = nullptr;
-		}
-		return;
-	}
-	if (m_hwndCurlSyntaxErrorSummary) {
-		::SendMessageW(m_hwndCurlSyntaxErrorSummary, WM_SETFONT,
-			reinterpret_cast<WPARAM>(::GetStockObject(DEFAULT_GUI_FONT)), FALSE);
-	}
-	::SetWindowSubclass(m_hwndCurlSyntaxErrorList, &CEditWnd::CurlSyntaxErrorListProc, 1, reinterpret_cast<DWORD_PTR>(this));
-	ListView_SetExtendedListViewStyle(m_hwndCurlSyntaxErrorList, LVS_EX_FULLROWSELECT | LVS_EX_GRIDLINES | LVS_EX_DOUBLEBUFFER);
-	const wchar_t* titles[] = { L"ç¨®åˆ¥", L"ãƒ•ã‚¡ã‚¤ãƒ«å", L"è¡Œ", L"åˆ—", L"ã‚³ãƒ¼ãƒ‰", L"ãƒ¡ãƒƒã‚»ãƒ¼ã‚¸" };
-	const int widths[] = { 78, 180, 58, 58, 92, 360 };
-	for (int i = 0; i < 6; ++i) {
-		LVCOLUMNW column{};
-		column.mask = LVCF_TEXT | LVCF_WIDTH | LVCF_SUBITEM;
-		column.pszText = const_cast<LPWSTR>(titles[i]);
-		column.cx = DpiScaleX(widths[i]);
-		column.iSubItem = i;
-		ListView_InsertColumn(m_hwndCurlSyntaxErrorList, i, &column);
-	}
-	RefreshCurlSyntaxErrorList();
-}
-
-LRESULT CALLBACK CEditWnd::CurlSyntaxErrorListProc(HWND hwnd, UINT message, WPARAM wParam, LPARAM lParam,
-	UINT_PTR subclassId, DWORD_PTR refData)
-{
-	auto* owner = reinterpret_cast<CEditWnd*>(refData);
-	if (!owner) return ::DefSubclassProc(hwnd, message, wParam, lParam);
-	const int resizeGrip = DpiScaleY(6);
-	if (message == WM_LBUTTONDOWN && GET_Y_LPARAM(lParam) <= resizeGrip) {
-		owner->m_bCurlSyntaxErrorListDragging = true;
-		::SetCapture(hwnd);
-		::SetCursor(::LoadCursor(nullptr, IDC_SIZENS));
-		return 0;
-	}
-	if (message == WM_MOUSEMOVE && GET_Y_LPARAM(lParam) <= resizeGrip) {
-		::SetCursor(::LoadCursor(nullptr, IDC_SIZENS));
-	}
-	if (message == WM_MOUSEMOVE && owner->m_bCurlSyntaxErrorListDragging) {
-		POINT point{ GET_X_LPARAM(lParam), GET_Y_LPARAM(lParam) };
-		::MapWindowPoints(hwnd, owner->GetHwnd(), &point, 1);
-		RECT client{};
-		::GetClientRect(owner->GetHwnd(), &client);
-		int contentBottom = client.bottom;
-		if (HWND status = owner->m_cStatusBar.GetStatusHwnd()) {
-			RECT statusRect{};
-			::GetWindowRect(status, &statusRect);
-			::MapWindowPoints(nullptr, owner->GetHwnd(), reinterpret_cast<POINT*>(&statusRect), 2);
-			contentBottom = statusRect.top;
-		}
-		const int minHeight = DpiScaleY(80);
-		const int maxHeight = std::max<int>(minHeight, static_cast<int>((contentBottom - DpiScaleY(100)) / 2));
-		owner->m_nCurlSyntaxErrorListHeight = DpiUnscaleY(std::clamp<int>(contentBottom - point.y, minHeight, maxHeight));
-		owner->OnSize(SIZE_RESTORED, MAKELPARAM(client.right, client.bottom));
-		::SetCursor(::LoadCursor(nullptr, IDC_SIZENS));
-		return 0;
-	}
-	if (message == WM_LBUTTONUP && owner->m_bCurlSyntaxErrorListDragging) {
-		owner->m_bCurlSyntaxErrorListDragging = false;
-		if (::GetCapture() == hwnd) ::ReleaseCapture();
-		curlsyntax::SetErrorListHeight(owner->m_nCurlSyntaxErrorListHeight);
-		return 0;
-	}
-	if (message == WM_CAPTURECHANGED) owner->m_bCurlSyntaxErrorListDragging = false;
-	if (message == WM_NCDESTROY) ::RemoveWindowSubclass(hwnd, &CEditWnd::CurlSyntaxErrorListProc, subclassId);
-	return ::DefSubclassProc(hwnd, message, wParam, lParam);
-}
-
-void CEditWnd::RefreshCurlSyntaxErrorList()
-{
-	if (!m_hwndCurlSyntaxErrorList && !m_hwndCurlSyntaxErrorSummary) return;
-	const CEditDoc* document = GetDocument();
-	if (m_bCSVValidationListActive) {
-		std::size_t errors = 0;
-		std::size_t warnings = 0;
-		for (const auto& diagnostic : m_vCSVValidationDiagnostics) {
-			if (diagnostic.severity == csvtable::Severity::Error) ++errors;
-			else ++warnings;
-		}
-		if (m_hwndCurlSyntaxErrorSummary) {
-			std::wstring summary = m_bCSVValidationStale
-				? L"CSVãƒã‚§ãƒƒã‚¯ä¸­ / æ–‡æ›¸å¤‰æ›´å¾Œã¯å†ãƒã‚§ãƒƒã‚¯ãŒå¿…è¦ã§ã™"
-				: L"CSV ã‚¨ãƒ©ãƒ¼ " + std::to_wstring(errors) + L" ä»¶ / è­¦å‘Š " + std::to_wstring(warnings) + L" ä»¶";
-			::SetWindowTextW(m_hwndCurlSyntaxErrorSummary, summary.c_str());
-		}
-		if (!m_hwndCurlSyntaxErrorList) return;
-		ListView_DeleteAllItems(m_hwndCurlSyntaxErrorList);
-		if (m_bCSVValidationStale) {
-			LVITEMW item{};
-			item.mask = LVIF_TEXT;
-			item.iItem = 0;
-			item.pszText = const_cast<LPWSTR>(L"æ–‡æ›¸ãŒå¤‰æ›´ã•ã‚ŒãŸãŸã‚ã€CSVãƒã‚§ãƒƒã‚¯çµæžœã¯å¤ããªã£ã¦ã„ã¾ã™ã€‚å†ãƒã‚§ãƒƒã‚¯ã—ã¦ãã ã•ã„ã€‚");
-			ListView_InsertItem(m_hwndCurlSyntaxErrorList, &item);
-			return;
-		}
-		if (m_vCSVValidationDiagnostics.empty()) {
-			LVITEMW item{};
-			item.mask = LVIF_TEXT;
-			item.iItem = 0;
-			item.pszText = const_cast<LPWSTR>(L"CSV ã‚¨ãƒ©ãƒ¼ã¯ã‚ã‚Šã¾ã›ã‚“");
-			ListView_InsertItem(m_hwndCurlSyntaxErrorList, &item);
-			return;
-		}
-		const std::wstring fileName = document ? document->m_cDocFile.GetFileName() : L"";
-		for (std::size_t i = 0; i < m_vCSVValidationDiagnostics.size(); ++i) {
-			const auto& diagnostic = m_vCSVValidationDiagnostics[i];
-			const std::wstring severity = diagnostic.severity == csvtable::Severity::Error ? L"Error" : L"Warning";
-			const std::wstring location = L"R" + std::to_wstring(diagnostic.record) +
-				L" / L" + std::to_wstring(diagnostic.physicalLine);
-			const std::wstring column = std::to_wstring(diagnostic.column) +
-				(diagnostic.columnName.empty() ? L"" : L" (" + diagnostic.columnName + L")");
-			LVITEMW item{};
-			item.mask = LVIF_TEXT | LVIF_PARAM;
-			item.iItem = static_cast<int>(i);
-			item.lParam = static_cast<LPARAM>(diagnostic.textOffset);
-			item.pszText = const_cast<LPWSTR>(severity.c_str());
-			const int index = ListView_InsertItem(m_hwndCurlSyntaxErrorList, &item);
-			if (index < 0) continue;
-			ListView_SetItemText(m_hwndCurlSyntaxErrorList, index, 1, const_cast<LPWSTR>(fileName.c_str()));
-			ListView_SetItemText(m_hwndCurlSyntaxErrorList, index, 2, const_cast<LPWSTR>(location.c_str()));
-			ListView_SetItemText(m_hwndCurlSyntaxErrorList, index, 3, const_cast<LPWSTR>(column.c_str()));
-			ListView_SetItemText(m_hwndCurlSyntaxErrorList, index, 4, const_cast<LPWSTR>(diagnostic.code.c_str()));
-			ListView_SetItemText(m_hwndCurlSyntaxErrorList, index, 5, const_cast<LPWSTR>(diagnostic.message.c_str()));
-		}
-		return;
-	}
-	if (m_hwndCurlSyntaxErrorSummary) {
-		std::wstring summary;
-		if (document && document->m_bCurlSyntaxResultStale) {
-			summary = L"æ§‹æ–‡ãƒã‚§ãƒƒã‚¯ä¸­";
-		} else {
-			const auto errorCount = document ? std::count_if(document->m_vCurlSyntaxDiagnostics.begin(),
-				document->m_vCurlSyntaxDiagnostics.end(), [](const auto& diagnostic) {
-					return diagnostic.severity == curlsyntax::Severity::Error;
-				}) : 0;
-			summary = L"ã‚¨ãƒ©ãƒ¼åˆè¨ˆ: " + std::to_wstring(errorCount) + L" ä»¶";
-		}
-		::SetWindowTextW(m_hwndCurlSyntaxErrorSummary, summary.c_str());
-	}
-	if (!m_hwndCurlSyntaxErrorList) return;
-	ListView_DeleteAllItems(m_hwndCurlSyntaxErrorList);
-	if (!document || document->m_vCurlSyntaxDiagnostics.empty()) {
-		LVITEMW item{};
-		item.mask = LVIF_TEXT;
-		item.iItem = 0;
-		item.pszText = const_cast<LPWSTR>(L"æ§‹æ–‡ã‚¨ãƒ©ãƒ¼ã¯ã‚ã‚Šã¾ã›ã‚“");
-		ListView_InsertItem(m_hwndCurlSyntaxErrorList, &item);
-		return;
-	}
-	const std::wstring fileName = document->m_cDocFile.GetFileName();
-	for (size_t i = 0; i < document->m_vCurlSyntaxDiagnostics.size(); ++i) {
-		const auto& diagnostic = document->m_vCurlSyntaxDiagnostics[i];
-		const std::wstring severity = diagnostic.severity == curlsyntax::Severity::Error ? L"Error" : L"Warning";
-		const std::wstring row = std::to_wstring(diagnostic.line);
-		const std::wstring column = std::to_wstring(diagnostic.column);
-		const std::wstring code(diagnostic.code.begin(), diagnostic.code.end());
-		LVITEMW item{};
-		item.mask = LVIF_TEXT | LVIF_PARAM;
-		item.iItem = static_cast<int>(i);
-		item.lParam = static_cast<LPARAM>(i);
-		item.pszText = const_cast<LPWSTR>(severity.c_str());
-		const int index = ListView_InsertItem(m_hwndCurlSyntaxErrorList, &item);
-		ListView_SetItemText(m_hwndCurlSyntaxErrorList, index, 1, const_cast<LPWSTR>(fileName.c_str()));
-		ListView_SetItemText(m_hwndCurlSyntaxErrorList, index, 2, const_cast<LPWSTR>(row.c_str()));
-		ListView_SetItemText(m_hwndCurlSyntaxErrorList, index, 3, const_cast<LPWSTR>(column.c_str()));
-		ListView_SetItemText(m_hwndCurlSyntaxErrorList, index, 4, const_cast<LPWSTR>(code.c_str()));
-		ListView_SetItemText(m_hwndCurlSyntaxErrorList, index, 5, const_cast<LPWSTR>(diagnostic.message.c_str()));
-	}
-}
-
-void CEditWnd::ToggleCurlSyntaxErrorList()
-{
-	CreateCurlSyntaxErrorList();
-	if (!m_hwndCurlSyntaxErrorList) return;
-	m_bCurlSyntaxErrorListVisible = !m_bCurlSyntaxErrorListVisible;
-	if (m_hwndCurlSyntaxErrorSummary) ::ShowWindow(m_hwndCurlSyntaxErrorSummary, m_bCurlSyntaxErrorListVisible ? SW_SHOW : SW_HIDE);
-	::ShowWindow(m_hwndCurlSyntaxErrorList, m_bCurlSyntaxErrorListVisible ? SW_SHOW : SW_HIDE);
-	RECT client{};
-	::GetClientRect(GetHwnd(), &client);
-	OnSize(SIZE_RESTORED, MAKELPARAM(client.right, client.bottom));
-}
-
-void CEditWnd::GoToCurlSyntaxDiagnostic(size_t index)
-{
-	CEditDoc* document = GetDocument();
-	if (!document || document->m_bCurlSyntaxResultStale || index >= document->m_vCurlSyntaxDiagnostics.size()) return;
-	const auto& diagnostic = document->m_vCurlSyntaxDiagnostics[index];
-	CLayoutPoint layoutPosition;
-	document->m_cLayoutMgr.LogicToLayout(CLogicPoint(diagnostic.column - 1, diagnostic.line - 1), &layoutPosition);
-	GetActiveView().GetCaret().MoveCursor(layoutPosition, true);
-	GetActiveView().GetCaret().m_nCaretPosX_Prev = layoutPosition.x;
-	GetActiveView().Redraw();
-}
-
-void CEditWnd::GoToCSVValidationDiagnostic(std::size_t textOffset)
-{
-	CEditDoc* document = GetDocument();
-	if (!document || m_bCSVValidationStale || m_uCSVValidationVersion != document->m_uCurlSyntaxVersion) return;
-	if (m_bCSVTableMode && m_csvTableModel && m_hwndCSVTable) {
-		const std::size_t displayRows = m_bCSVTableViewOrderIdentity
-			? m_csvTableModel->RowCount() : m_vCSVTableViewRows.size();
-		for (std::size_t row = 0; row < displayRows; ++row) {
-			const std::size_t sourceRow = CSVSourceRow(row);
-			const std::size_t recordIndex = m_csvTableModel->RecordIndexForRow(sourceRow);
-			const auto& parsed = m_csvTableSnapshot->Parsed();
-			if (recordIndex >= parsed.records.size()) continue;
-			const auto& record = parsed.records[recordIndex];
-			if (textOffset >= record.rawBegin && textOffset <= record.rawBegin + record.rawLength) {
-				ListView_SetItemState(m_hwndCSVTable, -1, 0, LVIS_SELECTED | LVIS_FOCUSED);
-				ListView_SetItemState(m_hwndCSVTable, static_cast<int>(row), LVIS_SELECTED | LVIS_FOCUSED,
-					LVIS_SELECTED | LVIS_FOCUSED);
-				ListView_EnsureVisible(m_hwndCSVTable, static_cast<int>(row), FALSE);
-				if (!m_vCSVValidationDiagnostics.empty()) {
-					for (const auto& diagnostic : m_vCSVValidationDiagnostics) {
-						if (diagnostic.textOffset == textOffset) {
-							m_nCSVCurrentColumn = static_cast<int>(diagnostic.column);
-							break;
-						}
-					}
-				}
-				::SetFocus(m_hwndCSVTable);
-				return;
-			}
-		}
-		if (!m_vCSVFilters.empty()) {
-			m_uCSVValidationPendingOffset = textOffset;
-			m_nCSVSortPendingSourceRow = -1;
-			m_vCSVFilters.clear();
-			ScheduleCSVTableQuery();
-			if (m_vCSVSortKeys.empty()) {
-				m_uCSVValidationPendingOffset = static_cast<std::size_t>(-1);
-				GoToCSVValidationDiagnostic(textOffset);
-			}
-			return;
-		}
-	}
-	CLogicPoint logic;
-	if (!CSVOffsetToLogicPoint(textOffset, &logic)) return;
-	CLayoutPoint layoutPosition;
-	document->m_cLayoutMgr.LogicToLayout(logic, &layoutPosition);
-	GetActiveView().GetCaret().MoveCursor(layoutPosition, true);
-	GetActiveView().GetCaret().m_nCaretPosX_Prev = layoutPosition.x;
-	GetActiveView().Redraw();
-}
-
-void CEditWnd::NavigateAutomaticMarker(bool forward)
-{
-	CEditDoc* document = GetDocument();
-	const auto* marker = CWordMarker::Instance().AutomaticWord(document);
-	if (!document || !marker || marker->empty()) return;
-
-	const CLogicPoint caret = GetActiveView().GetCaret().GetCaretLogicPos();
-	const int currentLine = static_cast<int>(caret.y);
-	const int currentColumn = static_cast<int>(caret.x);
-	int targetLine = -1;
-	int targetColumn = -1;
-	int firstLine = -1;
-	int firstColumn = -1;
-	int lastLine = -1;
-	int lastColumn = -1;
-	int lineNumber = 0;
-	for (const CDocLine* line = document->m_cDocLineMgr.GetDocLineTop(); line; line = line->GetNextLine(), ++lineNumber) {
-		const int length = static_cast<int>(line->GetLengthWithoutEOL());
-		const std::wstring_view text = length > 0
-			? std::wstring_view(line->GetPtr(), static_cast<size_t>(length))
-			: std::wstring_view{};
-		size_t position = 0;
-		while ((position = text.find(std::wstring_view(*marker), position)) != std::wstring_view::npos) {
-			const int column = static_cast<int>(position);
-			if (firstLine < 0) { firstLine = lineNumber; firstColumn = column; }
-			lastLine = lineNumber; lastColumn = column;
-			const bool afterCaret = lineNumber > currentLine || (lineNumber == currentLine && column > currentColumn);
-			const bool beforeCaret = lineNumber < currentLine || (lineNumber == currentLine && column < currentColumn);
-			if (forward && afterCaret && targetLine < 0) { targetLine = lineNumber; targetColumn = column; }
-			if (!forward && beforeCaret) { targetLine = lineNumber; targetColumn = column; }
-			++position;
-		}
-	}
-	if (targetLine < 0) {
-		targetLine = forward ? firstLine : lastLine;
-		targetColumn = forward ? firstColumn : lastColumn;
-	}
-	if (targetLine < 0) return;
-	CLayoutPoint layoutPosition;
-	document->m_cLayoutMgr.LogicToLayout(CLogicPoint(targetColumn, targetLine), &layoutPosition);
-	CLayoutPoint layoutEnd;
-	document->m_cLayoutMgr.LogicToLayout(
-		CLogicPoint(targetColumn + static_cast<int>(marker->size()), targetLine), &layoutEnd);
-	auto& view = GetActiveView();
-	view.GetCaret().MoveCursor(layoutPosition, true);
-	view.GetCaret().m_nCaretPosX_Prev = layoutPosition.x;
-	view.GetSelectionInfo().SetSelectArea(CLayoutRange(layoutPosition, layoutEnd));
-	view.GetSelectionInfo().DrawSelectArea();
-	view.Redraw();
-}
-
-void CEditWnd::NavigateCurlSyntaxError(bool forward)
-{
-	const CEditDoc* document = GetDocument();
-	if (!document || document->m_bCurlSyntaxResultStale || document->m_vCurlSyntaxDiagnostics.empty()) return;
-	const CLogicPoint current = GetActiveView().GetCaret().GetCaretLogicPos();
-	size_t target = forward ? 0 : document->m_vCurlSyntaxDiagnostics.size() - 1;
-	if (forward) {
-		for (size_t i = 0; i < document->m_vCurlSyntaxDiagnostics.size(); ++i) {
-			const auto& d = document->m_vCurlSyntaxDiagnostics[i];
-			if (d.line - 1 > static_cast<int>(current.y) || (d.line - 1 == static_cast<int>(current.y) && d.column - 1 > static_cast<int>(current.x))) { target = i; break; }
-		}
-	} else {
-		for (size_t i = document->m_vCurlSyntaxDiagnostics.size(); i-- > 0;) {
-			const auto& d = document->m_vCurlSyntaxDiagnostics[i];
-			if (d.line - 1 < static_cast<int>(current.y) || (d.line - 1 == static_cast<int>(current.y) && d.column - 1 < static_cast<int>(current.x))) { target = i; break; }
-		}
-	}
-	GoToCurlSyntaxDiagnostic(target);
-}
-
-void CEditWnd::UpdateCurlSyntaxHover(const CLayoutPoint& layoutPosition, POINT screenPosition, bool foldGutterHover)
-{
-	const CEditDoc* document = GetDocument();
-	std::wstring tooltipText;
-	if (document && foldGutterHover && document->m_cLayoutMgr.IsCodeFoldSupported()) {
-		const CLayout* row = document->m_cLayoutMgr.SearchLineByLayoutY(layoutPosition.y);
-		if (row && row->GetLogicOffset() == CLogicInt(0)
-			&& document->m_cLayoutMgr.IsCodeFoldCollapsedAtLine(row->GetLogicLineNo())) {
-			if (const auto* region = document->m_cLayoutMgr.FindCodeFoldAtLine(row->GetLogicLineNo())) {
-				tooltipText = L"æŠ˜ã‚ŠãŸãŸã¿: " + region->kind + L"ï¼ˆ" +
-					std::to_wstring(document->m_cLayoutMgr.GetCodeFoldHiddenLineCount(row->GetLogicLineNo())) + L" è¡Œï¼‰";
-				const size_t previewEnd = region->firstLine + (std::min)(size_t(3), region->lastLine - region->firstLine);
-				for (size_t lineNo = region->firstLine + 1; lineNo <= previewEnd; ++lineNo) {
-					const CDocLine* line = document->m_cDocLineMgr.GetLine(CLogicInt(static_cast<Int>(lineNo)));
-					if (!line) continue;
-					const size_t previewLength = static_cast<size_t>((std::max)(0, static_cast<Int>(line->GetLengthWithoutEOL())));
-					std::wstring_view preview;
-					if (previewLength > 0) preview = std::wstring_view(line->GetPtr(), previewLength);
-					while (!preview.empty() && std::iswspace(preview.front())) preview.remove_prefix(1);
-					if (preview.size() > 96) preview = preview.substr(0, 96);
-					tooltipText += L"\n";
-					tooltipText.append(preview);
-				}
-			}
-		}
-	}
-	const curlsyntax::Diagnostic* found = nullptr;
-	if (tooltipText.empty() && document && !document->m_bCurlSyntaxResultStale && IsCurlSyntaxDocument()) {
-		CLogicPoint logicPosition;
-		document->m_cLayoutMgr.LayoutToLogic(layoutPosition, &logicPosition);
-		const int line = static_cast<int>(logicPosition.y) + 1;
-		const int column = static_cast<int>(logicPosition.x) + 1;
-		for (const auto& diagnostic : document->m_vCurlSyntaxDiagnostics) {
-			if (diagnostic.line == line && (diagnostic.column == column || static_cast<int>(layoutPosition.x) <= 0)) { found = &diagnostic; break; }
-		}
-	}
-	if (tooltipText.empty() && !found) {
-		HideCurlSyntaxTooltip();
-		return;
-	}
-	if (!m_hwndCurlSyntaxTooltip) {
-		m_hwndCurlSyntaxTooltip = ::CreateWindowExW(WS_EX_TOPMOST, TOOLTIPS_CLASSW, nullptr,
-			WS_POPUP | TTS_ALWAYSTIP | TTS_NOPREFIX, CW_USEDEFAULT, CW_USEDEFAULT, CW_USEDEFAULT, CW_USEDEFAULT,
-			GetHwnd(), nullptr, CEditApp::getInstance()->GetAppInstance(), nullptr);
-		if (!m_hwndCurlSyntaxTooltip) return;
-		TOOLINFOW tool{};
-		tool.cbSize = sizeof(tool);
-		tool.uFlags = TTF_TRACK | TTF_ABSOLUTE;
-		tool.hwnd = GetHwnd();
-		tool.uId = 1;
-		tool.lpszText = const_cast<LPWSTR>(L"");
-		::SendMessageW(m_hwndCurlSyntaxTooltip, TTM_ADDTOOLW, 0, reinterpret_cast<LPARAM>(&tool));
-	}
-	if (tooltipText.empty()) {
-		m_strCurlSyntaxTooltip = found->message + L"\nè¡Œï¼š" + std::to_wstring(found->line) +
-			L"\nåˆ—ï¼š" + std::to_wstring(found->column) + L"\nã‚¨ãƒ©ãƒ¼ã‚³ãƒ¼ãƒ‰ï¼š" +
-			std::wstring(found->code.begin(), found->code.end());
-	} else {
-		m_strCurlSyntaxTooltip = std::move(tooltipText);
-	}
-	TOOLINFOW tool{};
-	tool.cbSize = sizeof(tool);
-	tool.hwnd = GetHwnd();
-	tool.uId = 1;
-	tool.lpszText = m_strCurlSyntaxTooltip.data();
-	::SendMessageW(m_hwndCurlSyntaxTooltip, TTM_UPDATETIPTEXTW, 0, reinterpret_cast<LPARAM>(&tool));
-	::SendMessageW(m_hwndCurlSyntaxTooltip, TTM_TRACKPOSITION, 0,
-		MAKELONG(screenPosition.x + DpiScaleX(12), screenPosition.y + DpiScaleY(18)));
-	::SendMessageW(m_hwndCurlSyntaxTooltip, TTM_TRACKACTIVATE, TRUE, reinterpret_cast<LPARAM>(&tool));
-}
-
-void CEditWnd::HideCurlSyntaxTooltip()
-{
-	if (m_hwndCurlSyntaxTooltip) {
-		TOOLINFOW tool{};
-		tool.cbSize = sizeof(tool);
-		tool.hwnd = GetHwnd();
-		tool.uId = 1;
-		::SendMessageW(m_hwndCurlSyntaxTooltip, TTM_TRACKACTIVATE, FALSE, reinterpret_cast<LPARAM>(&tool));
-	}
-}
-
-//! ãƒ‰ã‚­ãƒ¥ãƒ¡ãƒ³ãƒˆãƒªã‚¹ãƒŠï¼šã‚»ãƒ¼ãƒ–å¾Œ
-// 2008.02.02 kobake
-void CEditWnd::OnAfterSave([[maybe_unused]] const SSaveInfo& sSaveInfo)
-{
-	//ãƒ“ãƒ¥ãƒ¼å†æç”»
-	this->Views_RedrawAll();
-
-	//ã‚­ãƒ£ãƒ—ã‚·ãƒ§ãƒ³ã®æ›´æ–°ã‚’è¡Œã†
-	UpdateCaption();
-
-	/* ã‚­ãƒ£ãƒ¬ãƒƒãƒˆã®è¡Œæ¡ä½ç½®ã‚’è¡¨ç¤ºã™ã‚‹ */
-	GetActiveView().GetCaret().ShowCaretPosInfo();
-}
-
-void CEditWnd::UpdateCaption()
-{
-	if( !GetActiveView().GetDrawSwitch() )return;
-
-	const  CommonSetting& Common = GetDllShareData().m_Common;
-
-	const auto pszWindowCaptionFormat = IsActiveApp()
-		? Common.m_sWindow.m_szWindowCaptionActive
-		: Common.m_sWindow.m_szWindowCaptionInactive;
-
-	const auto pszTabCaptionFormat = Common.m_sTabBar.m_szTabWndCaption;
-
-	wchar_t	pszCap[1024];
-
-	//ã‚­ãƒ£ãƒ—ã‚·ãƒ§ãƒ³æ›´æ–°
-	CSakuraEnvironment::ExpandParameter( pszWindowCaptionFormat, pszCap, int(std::size(pszCap)) );
-	::SetWindowText( GetHwnd(), pszCap );
-	EnsureTitleBarCopyMenu(GetHwnd(),
-		GetDocument() && GetDocument()->m_cDocFile.GetFilePathClass().IsValidPath());
-
-	//ã‚¿ãƒ–ã‚¦ã‚¤ãƒ³ãƒ‰ã‚¦ã®ãƒ•ã‚¡ã‚¤ãƒ«åã‚’é€šçŸ¥
-	CSakuraEnvironment::ExpandParameter( pszTabCaptionFormat, pszCap, int(std::size(pszCap)) );
-	ChangeFileNameNotify( pszCap,
-		GetListeningDoc()->m_cDocFile.GetFilePath(),
-		CEditApp::getInstance()->m_pcGrepAgent->m_bGrepMode ); // 2006.01.28 ryoji ãƒ•ã‚¡ã‚¤ãƒ«åã€Grepãƒ¢ãƒ¼ãƒ‰ãƒ‘ãƒ©ãƒ¡ãƒ¼ã‚¿ã‚’è¿½åŠ 
-}
-
-//!< ã‚¦ã‚£ãƒ³ãƒ‰ã‚¦ç”Ÿæˆç”¨ã®çŸ©å½¢ã‚’å–å¾—
-void CEditWnd::_GetWindowRectForInit(
-	CMyRect* rcResult,
-	int nGroup [[maybe_unused]],
-	const STabGroupInfo& sTabGroupInfo
-) const
-{
-	/* ã‚¦ã‚£ãƒ³ãƒ‰ã‚¦ã‚µã‚¤ã‚ºç¶™æ‰¿ */
-	int	nWinCX, nWinCY;
-	//	2004.05.13 Moca m_Common.m_eSaveWindowSizeã‚’BOOLã‹ã‚‰enumã«å¤‰ãˆãŸãŸã‚
-	if( WINSIZEMODE_DEF != m_pShareData->m_Common.m_sWindow.m_eSaveWindowSize ){
-		nWinCX = m_pShareData->m_Common.m_sWindow.m_nWinSizeCX;
-		nWinCY = m_pShareData->m_Common.m_sWindow.m_nWinSizeCY;
-	}else{
-		nWinCX = CW_USEDEFAULT;
-		nWinCY = 0;
-	}
-
-	/* ã‚¦ã‚£ãƒ³ãƒ‰ã‚¦ã‚µã‚¤ã‚ºæŒ‡å®š */
-	EditInfo fi;
-	CCommandLine::getInstance()->GetEditInfo(&fi);
-	if( fi.m_nWindowSizeX >= 0 ){
-		nWinCX = fi.m_nWindowSizeX;
-	}
-	if( fi.m_nWindowSizeY >= 0 ){
-		nWinCY = fi.m_nWindowSizeY;
-	}
-
-	/* ã‚¦ã‚£ãƒ³ãƒ‰ã‚¦ä½ç½®æŒ‡å®š */
-	int nWinOX, nWinOY;
-	nWinOX = CW_USEDEFAULT;
-	nWinOY = 0;
-	// ã‚¦ã‚£ãƒ³ãƒ‰ã‚¦ä½ç½®å›ºå®š
-	//	2004.05.13 Moca ä¿å­˜ã—ãŸã‚¦ã‚£ãƒ³ãƒ‰ã‚¦ä½ç½®ã‚’ä½¿ã†å ´åˆã¯å…±æœ‰ãƒ¡ãƒ¢ãƒªã‹ã‚‰ã‚»ãƒƒãƒˆ
-	if( WINSIZEMODE_DEF != m_pShareData->m_Common.m_sWindow.m_eSaveWindowPos ){
-		nWinOX =  m_pShareData->m_Common.m_sWindow.m_nWinPosX;
-		nWinOY =  m_pShareData->m_Common.m_sWindow.m_nWinPosY;
-	}
-
-	//	2004.05.13 Moca ãƒžãƒ«ãƒãƒ‡ã‚£ã‚¹ãƒ—ãƒ¬ã‚¤ã§ã¯è² ã®å€¤ã‚‚æœ‰åŠ¹ãªã®ã§ï¼Œ
-	//	æœªè¨­å®šã®åˆ¤å®šæ–¹æ³•ã‚’å¤‰æ›´ï¼Ž(è² ã®å€¤â†’CW_USEDEFAULT)
-	if( fi.m_nWindowOriginX != CW_USEDEFAULT ){
-		nWinOX = fi.m_nWindowOriginX;
-	}
-	if( fi.m_nWindowOriginY != CW_USEDEFAULT ){
-		nWinOY = fi.m_nWindowOriginY;
-	}
-
-	// å¿…è¦ãªã‚‰ã€ã‚¿ãƒ–ã‚°ãƒ«ãƒ¼ãƒ—ã«ãƒ•ã‚£ãƒƒãƒˆã™ã‚‹ã‚ˆã†ã€å¤‰æ›´
-	if(sTabGroupInfo.IsValid()){
-		RECT rcWork, rcMon;
-		GetMonitorWorkRect( sTabGroupInfo.hwndTop, &rcWork, &rcMon );
-
-		const WINDOWPLACEMENT& wpTop = sTabGroupInfo.wpTop;
-		nWinCX = wpTop.rcNormalPosition.right  - wpTop.rcNormalPosition.left;
-		nWinCY = wpTop.rcNormalPosition.bottom - wpTop.rcNormalPosition.top;
-		nWinOX = wpTop.rcNormalPosition.left   + (rcWork.left - rcMon.left);
-		nWinOY = wpTop.rcNormalPosition.top    + (rcWork.top - rcMon.top);
-	}
-
-	//çµæžœ
-	rcResult->SetXYWH(nWinOX,nWinOY,nWinCX,nWinCY);
-}
-
-HWND CEditWnd::_CreateMainWindow(int nGroup, const STabGroupInfo& sTabGroupInfo)
-{
-	// -- -- -- -- ã‚¦ã‚£ãƒ³ãƒ‰ã‚¦ã‚¯ãƒ©ã‚¹ç™»éŒ² -- -- -- -- //
-	WNDCLASSEX	wc;
-	//	Apr. 27, 2000 genta
-	//	ã‚µã‚¤ã‚ºå¤‰æ›´æ™‚ã®ã¡ã‚‰ã¤ãã‚’æŠ‘ãˆã‚‹ãŸã‚CS_HREDRAW | CS_VREDRAW ã‚’å¤–ã—ãŸ
-	wc.style			= CS_DBLCLKS | CS_BYTEALIGNCLIENT | CS_BYTEALIGNWINDOW;
-	wc.lpfnWndProc		= CEditWndProc;
-	wc.cbClsExtra		= 0;
-	wc.cbWndExtra		= sizeof(LONG_PTR) * 1;                                  //æ‹¡å¼µé ˜åŸŸã‚’1å€‹ç¢ºä¿ã€‚
-	wc.hInstance		= G_AppInstance();
-	//	Dec, 2, 2002 genta ã‚¢ã‚¤ã‚³ãƒ³èª­ã¿è¾¼ã¿æ–¹æ³•å¤‰æ›´
-	wc.hIcon			= GetAppIcon( G_AppInstance(), ICON_DEFAULT_APP, FN_APP_ICON, false );
-
-	wc.hCursor			= nullptr/*LoadCursor( NULL, IDC_ARROW )*/;
-	wc.hbrBackground	= (HBRUSH)nullptr/*(COLOR_3DSHADOW + 1)*/;
-	wc.lpszMenuName		= nullptr;	// MAKEINTRESOURCE( IDR_MENU1 );	2010/5/16 Uchi
-	wc.lpszClassName	= GSTR_EDITWINDOWNAME;
-
-	//	Dec. 6, 2002 genta
-	//	small iconæŒ‡å®šã®ãŸã‚ RegisterClassExã«å¤‰æ›´
-	wc.cbSize			= sizeof( wc );
-	wc.hIconSm			= GetAppIcon( G_AppInstance(), ICON_DEFAULT_APP, FN_APP_ICON, true );
-	ATOM	atom = RegisterClassEx( &wc );
-	if( 0 == atom ){
-		//	2004.05.13 Moca return NULLã‚’æœ‰åŠ¹ã«ã—ãŸ
-		return nullptr;
-	}
-
-	//çŸ©å½¢å–å¾—
-	CMyRect rc;
-	_GetWindowRectForInit(&rc, nGroup, sTabGroupInfo);
-
-	//ä½œæˆ
-	HWND hwndResult = ::CreateWindowEx(
-		0,				 	// extended window style
-		GSTR_EDITWINDOWNAME,		// pointer to registered class name
-		GSTR_EDITWINDOWNAME,		// pointer to window name
-		WS_OVERLAPPEDWINDOW | WS_CLIPCHILDREN,	// window style
-		rc.left,			// horizontal position of window
-		rc.top,				// vertical position of window
-		rc.Width(),			// window width
-		rc.Height(),		// window height
-		nullptr,				// handle to parent or owner window
-		nullptr,				// handle to menu or child-window identifier
-		G_AppInstance(),		// handle to application instance
-		nullptr				// pointer to window-creation data
-	);
-	return hwndResult;
-}
-
-void CEditWnd::_GetTabGroupInfo(
-	STabGroupInfo* pTabGroupInfo,
-	int& nGroup
-) const
-{
-	HWND hwndTop = nullptr;
-	WINDOWPLACEMENT	wpTop = {0};
-
-	//From Here @@@ 2003.05.31 MIK
-	//ã‚¿ãƒ–ã‚¦ã‚¤ãƒ³ãƒ‰ã‚¦ã®å ´åˆã¯ç¾çŠ¶å€¤ã‚’æŒ‡å®š
-	if( m_pShareData->m_Common.m_sTabBar.m_bDispTabWnd && !m_pShareData->m_Common.m_sTabBar.m_bDispTabWndMultiWin )
-	{
-		if( nGroup < 0 )	// ä¸æ­£ãªã‚°ãƒ«ãƒ¼ãƒ—ID
-			nGroup = 0;	// ã‚°ãƒ«ãƒ¼ãƒ—æŒ‡å®šç„¡ã—ï¼ˆæœ€è¿‘ã‚¢ã‚¯ãƒ†ã‚£ãƒ–ã®ã‚°ãƒ«ãƒ¼ãƒ—ã«å…¥ã‚Œã‚‹ï¼‰
-		EditNode*	pEditNode = CAppNodeGroupHandle(nGroup).GetEditNodeAt(0);	// ã‚°ãƒ«ãƒ¼ãƒ—ã®å…ˆé ­ã‚¦ã‚£ãƒ³ãƒ‰ã‚¦æƒ…å ±ã‚’å–å¾—	// 2007.06.20 ryoji
-		hwndTop = pEditNode? pEditNode->GetHwnd(): nullptr;
-
-		if( hwndTop )
-		{
-			//	Sep. 11, 2003 MIK æ–°è¦TABã‚¦ã‚£ãƒ³ãƒ‰ã‚¦ã®ä½ç½®ãŒä¸Šã«ãšã‚Œãªã„ã‚ˆã†ã«
-			// 2007.06.20 ryoji éžãƒ—ãƒ©ã‚¤ãƒžãƒªãƒ¢ãƒ‹ã‚¿ã¾ãŸã¯ã‚¿ã‚¹ã‚¯ãƒãƒ¼ã‚’å‹•ã‹ã—ãŸå¾Œã§ã‚‚ãšã‚Œãªã„ã‚ˆã†ã«
-
-			wpTop.length = sizeof(wpTop);
-			if( ::GetWindowPlacement( hwndTop, &wpTop ) ){	// ç¾åœ¨ã®å…ˆé ­ã‚¦ã‚£ãƒ³ãƒ‰ã‚¦ã‹ã‚‰ä½ç½®ã‚’å–å¾—
-				if( wpTop.showCmd == SW_SHOWMINIMIZED )
-					wpTop.showCmd = pEditNode->m_showCmdRestore;
-			}
-			else{
-				hwndTop = nullptr;
-			}
-		}
-	}
-	//To Here @@@ 2003.05.31 MIK
-
-	//çµæžœ
-	pTabGroupInfo->hwndTop = hwndTop;
-	pTabGroupInfo->wpTop = wpTop;
-}
-
-void CEditWnd::_AdjustInMonitor(const STabGroupInfo& sTabGroupInfo)
-{
-	RECT	rcOrg;
-	RECT	rcDesktop;
-//	int		nWork;
-
-	//	May 01, 2004 genta ãƒžãƒ«ãƒãƒ¢ãƒ‹ã‚¿å¯¾å¿œ
-	::GetMonitorWorkRect( GetHwnd(), &rcDesktop );
-	::GetWindowRect( GetHwnd(), &rcOrg );
-
-	// 2005.11.23 Moca ãƒžãƒ«ãƒãƒ¢ãƒ‹ã‚¿ç­‰ã§å•é¡ŒãŒã‚ã£ãŸãŸã‚è¨ˆç®—æ–¹æ³•å¤‰æ›´
-	/* ã‚¦ã‚£ãƒ³ãƒ‰ã‚¦ä½ç½®èª¿æ•´ */
-	if( rcOrg.bottom > rcDesktop.bottom ){
-		rcOrg.top -= rcOrg.bottom - rcDesktop.bottom;
-		rcOrg.bottom = rcDesktop.bottom;	//@@@ 2002.01.08
-	}
-	if( rcOrg.right > rcDesktop.right ){
-		rcOrg.left -= rcOrg.right - rcDesktop.right;
-		rcOrg.right = rcDesktop.right;	//@@@ 2002.01.08
-	}
-
-	if( rcOrg.top < rcDesktop.top ){
-		rcOrg.bottom += rcDesktop.top - rcOrg.top;
-		rcOrg.top = rcDesktop.top;
-	}
-	if( rcOrg.left < rcDesktop.left ){
-		rcOrg.right += rcDesktop.left - rcOrg.left;
-		rcOrg.left = rcDesktop.left;
-	}
-
-	/* ã‚¦ã‚£ãƒ³ãƒ‰ã‚¦ã‚µã‚¤ã‚ºèª¿æ•´ */
-	if( rcOrg.bottom > rcDesktop.bottom ){
-		//rcOrg.bottom = rcDesktop.bottom - 1;	//@@@ 2002.01.08
-		rcOrg.bottom = rcDesktop.bottom;	//@@@ 2002.01.08
-	}
-	if( rcOrg.right > rcDesktop.right ){
-		//rcOrg.right = rcDesktop.right - 1;	//@@@ 2002.01.08
-		rcOrg.right = rcDesktop.right;	//@@@ 2002.01.08
-	}
-
-	//From Here @@@ 2003.06.13 MIK
-	if( m_pShareData->m_Common.m_sTabBar.m_bDispTabWnd
-		&& !m_pShareData->m_Common.m_sTabBar.m_bDispTabWndMultiWin
-		&& sTabGroupInfo.hwndTop )
-	{
-		// ç¾åœ¨ã®å…ˆé ­ã‚¦ã‚£ãƒ³ãƒ‰ã‚¦ã‹ã‚‰ WS_EX_TOPMOST çŠ¶æ…‹ã‚’å¼•ãç¶™ã	// 2007.05.18 ryoji
-		DWORD dwExStyle = (DWORD)::GetWindowLongPtr( sTabGroupInfo.hwndTop, GWL_EXSTYLE );
-		::SetWindowPos( GetHwnd(), (dwExStyle & WS_EX_TOPMOST)? HWND_TOPMOST: HWND_NOTOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE );
-
-		//ã‚¿ãƒ–ã‚¦ã‚¤ãƒ³ãƒ‰ã‚¦æ™‚ã¯ç¾çŠ¶ã‚’ç¶­æŒ
-		{
-			// åˆå›žè¡¨ç¤ºã®ã‚¢ãƒ‹ãƒ¡ãƒ¼ã‚·ãƒ§ãƒ³åŠ¹æžœã‚’æŠ‘æ­¢ã™ã‚‹
-
-			// å…ˆé ­ã‚¦ã‚£ãƒ³ãƒ‰ã‚¦ã®èƒŒå¾Œã§ç”»é¢æç”»ã—ã¦ã‹ã‚‰æ‰‹å‰ã«å‡ºã™ï¼ˆãƒ„ãƒ¼ãƒ«ãƒãƒ¼ã‚„ãƒ“ãƒ¥ãƒ¼ã®ã¡ã‚‰ã¤ãã‚’æŠ‘ãˆã‚‹ï¼‰
-			// ã“ã“ã§ã¯ã€ã‚ã¨ã§æ­£å¼ã«é©ç”¨ã•ã‚Œã‚‹ã¯ãšã®ãƒ‰ã‚­ãƒ¥ãƒ¡ãƒ³ãƒˆã‚¿ã‚¤ãƒ—ã‚’ä»®è¨­å®šã—ã¦ä¸€æ™‚æç”»ã—ã¦ãŠãï¼ˆãƒ“ãƒ¥ãƒ¼ã®é…è‰²åˆ‡æ›¿ã«ã‚ˆã‚‹ã¡ã‚‰ã¤ãã‚’æŠ‘ãˆã‚‹ï¼‰
-			// ã•ã‚‰ã«ã€ã‚¿ã‚¤ãƒ—ã‚’æˆ»ã—ã¦ç”»é¢ã‚’ç„¡åŠ¹åŒ–ã ã‘ã—ã¦ãŠãï¼ˆä½•ã‚‰ã‹ã®åŽŸå› ã§é€”ä¸­åœæ­¢ã—ãŸå ´åˆã«ã¯ã‚‚ã¨ã®ã‚¿ã‚¤ãƒ—è‰²ã§å†æç”»ã•ã‚Œã‚‹ã‚ˆã†ã« â† ä¾‹ãˆã°ãƒ•ã‚¡ã‚¤ãƒ«ã‚µã‚¤ã‚ºãŒå¤§ãã™ãŽã‚‹è­¦å‘Šã‚’å‡ºã™ã¨ããªã©ï¼‰
-			// â€» æ­£æ”»æ³•ã¨ã¯ã„ãˆãªã„ã‹ã‚‚ã—ã‚Œãªã„ãŒã‚ã¡ã“ã¡æ‰‹ã‚’å…¥ã‚Œã‚‹ã“ã¨ãªãç°¡æ½”ã«æ¸ˆã¾ã›ã‚‰ã‚Œã‚‹ã®ã§ã“ã†ã—ã¦ãŠã
-			CTypeConfig cTypeOld, cTypeNew(-1);
-			cTypeOld = GetDocument()->m_cDocType.GetDocumentType();	// ç¾åœ¨ã®ã‚¿ã‚¤ãƒ—
-			{
-				EditInfo ei, mruei;
-				CCommandLine::getInstance()->GetEditInfo( &ei );
-				if( ei.m_szDocType[0] != '\0' ){
-					cTypeNew = CDocTypeManager().GetDocumentTypeOfExt( ei.m_szDocType );
-				}else{
-					if( CMRUFile().GetEditInfo( ei.m_szPath, &mruei ) && 0 < mruei.m_nTypeId ){
-						cTypeNew = CDocTypeManager().GetDocumentTypeOfId(mruei.m_nTypeId);
-					}
-					if( !cTypeNew.IsValidType() ){
-						if( ei.m_szPath[0] ){
-							cTypeNew = CDocTypeManager().GetDocumentTypeOfPath( ei.m_szPath );
-						}else{
-							cTypeNew = cTypeOld;
-						}
-					}
-				}
-			}
-			GetDocument()->m_cDocType.SetDocumentType( cTypeNew, true, true );	// ä»®è¨­å®š
-
-			// å¯èƒ½ãªé™ã‚Šç”»é¢æç”»ã®æ§˜å­ãŒè¦‹ãˆãªã„ã‚ˆã†ä¸€æ™‚çš„ã«å…ˆé ­ã‚¦ã‚£ãƒ³ãƒ‰ã‚¦ã®å¾Œã‚ã«é…ç½®
-			::SetWindowPos( GetHwnd(), sTabGroupInfo.hwndTop, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE );
-
-			// ã‚¢ãƒ‹ãƒ¡ãƒ¼ã‚·ãƒ§ãƒ³åŠ¹æžœã¯ä¸€æ™‚çš„ã« OFF ã«ã™ã‚‹
-			ANIMATIONINFO ai = {sizeof(ANIMATIONINFO)};
-			::SystemParametersInfo( SPI_GETANIMATION, sizeof(ANIMATIONINFO), &ai, 0 );
-			int iMinAnimateOld = ai.iMinAnimate;
-			ai.iMinAnimate = 0;
-			::SystemParametersInfo( SPI_SETANIMATION, sizeof(ANIMATIONINFO), &ai, 0 );
-
-			// å¯è¦–åŒ–ã™ã‚‹ï¼ˆæœ€å¤§åŒ–ã®ã¨ãã¯æ¬¡ã® ::ShowWindow() ã§æ‰‹å‰ã«å‡ºã¦ã—ã¾ã†ã®ã§ã€ã‚¢ãƒ‹ãƒ¡ãƒ¼ã‚·ãƒ§ãƒ³é™¤åŽ»åŠ¹æžœã¯ã‚ã‚‹ãŒã‚¯ãƒ©ã‚¤ã‚¢ãƒ³ãƒˆé ˜åŸŸã®ã¡ã‚‰ã¤ãã¯æŠ‘ãˆãã‚Œãªã„ï¼‰
-			int nCmdShow = ( sTabGroupInfo.wpTop.showCmd == SW_SHOWMAXIMIZED )? SW_SHOWMAXIMIZED: SW_SHOWNOACTIVATE;
-			::ShowWindow( GetHwnd(), nCmdShow );
-			::UpdateWindow( GetHwnd() );	// ç”»é¢æ›´æ–°
-			::BringWindowToTop( GetHwnd() );
-			::ShowWindowAsync(sTabGroupInfo.hwndTop, SW_HIDE );	// ä»¥å‰ã®å…ˆé ­ã‚¦ã‚£ãƒ³ãƒ‰ã‚¦ã¯ã“ã“ã§æ¶ˆã—ã¦ãŠã‹ãªã„ã¨æ¶ˆãˆã‚‹ã‚¢ãƒ‹ãƒ¡ãƒ¼ã‚·ãƒ§ãƒ³ãŒè¦‹ãˆã‚‹å ´åˆãŒã‚ã‚‹
-
-			// ã‚¢ãƒ‹ãƒ¡ãƒ¼ã‚·ãƒ§ãƒ³åŠ¹æžœã‚’æˆ»ã™
-			ai.iMinAnimate = iMinAnimateOld;
-			::SystemParametersInfo( SPI_SETANIMATION, sizeof(ANIMATIONINFO), &ai, 0 );
-
-			// ã‚¢ã‚¤ãƒ‰ãƒªãƒ³ã‚°é–‹å§‹æ™‚ã«ãã®æ™‚ç‚¹ã®ã‚¿ã‚¤ãƒ—åˆ¥è¨­å®šè‰²ã§å†æç”»ã•ã‚Œã‚‹ã‚ˆã†ã«ã—ã¦ãŠã
-			GetDocument()->m_cDocType.SetDocumentType( cTypeOld, true, true );	// ã‚¿ã‚¤ãƒ—æˆ»ã—
-			::InvalidateRect( GetHwnd(), nullptr, TRUE );	// ç”»é¢ç„¡åŠ¹åŒ–
-		}
-	}
-	else
-	{
-		::SetWindowPos(
-			GetHwnd(), nullptr,
-			rcOrg.left, rcOrg.top,
-			rcOrg.right - rcOrg.left, rcOrg.bottom - rcOrg.top,
-			SWP_NOOWNERZORDER | SWP_NOZORDER
-		);
-
-		/* ã‚¦ã‚£ãƒ³ãƒ‰ã‚¦ã‚µã‚¤ã‚ºç¶™æ‰¿ */
-		if( WINSIZEMODE_DEF != m_pShareData->m_Common.m_sWindow.m_eSaveWindowSize &&
-			m_pShareData->m_Common.m_sWindow.m_nWinSizeType == SIZE_MAXIMIZED ){
-			::ShowWindow( GetHwnd(), SW_SHOWMAXIMIZED );
-		}else
-		// 2004.05.14 Moca ã‚¦ã‚£ãƒ³ãƒ‰ã‚¦ã‚µã‚¤ã‚ºã‚’ç›´æŽ¥æŒ‡å®šã™ã‚‹å ´åˆã¯ã€æœ€å°åŒ–è¡¨ç¤ºã‚’å—ã‘å…¥ã‚Œã‚‹
-		if( WINSIZEMODE_SET == m_pShareData->m_Common.m_sWindow.m_eSaveWindowSize &&
-			m_pShareData->m_Common.m_sWindow.m_nWinSizeType == SIZE_MINIMIZED ){
-			::ShowWindow( GetHwnd(), SW_SHOWMINIMIZED );
-		}
-		else{
-			::ShowWindow( GetHwnd(), SW_SHOW );
-		}
-	}
-	//To Here @@@ 2003.06.13 MIK
-}
-
-/*!
-	ä½œæˆ
-
-	@date 2002.03.07 genta nDocumentTypeè¿½åŠ 
-	@date 2007.06.26 ryoji nGroupè¿½åŠ 
-	@date 2008.04.19 ryoji åˆå›žã‚¢ã‚¤ãƒ‰ãƒªãƒ³ã‚°æ¤œå‡ºç”¨ã‚¼ãƒ­ç§’ã‚¿ã‚¤ãƒžãƒ¼ã®ã‚»ãƒƒãƒˆå‡¦ç†ã‚’è¿½åŠ 
-*/
-HWND CEditWnd::Create(
-	[[maybe_unused]] const CEditDoc* pcEditDoc,
-	CImageListMgr*	pcIcons,	//!< [in] Image List
-	int				nGroup		//!< [in] ã‚°ãƒ«ãƒ¼ãƒ—ID
-)
-{
-	MY_RUNNINGTIMER( cRunningTimer, L"CEditWnd::Create" );
-
-	wmemset( m_pszMenubarMessage, L' ', MENUBAR_MESSAGE_MAX_LEN );	// nullçµ‚ç«¯ã¯ä¸è¦
-
-	//	Dec. 4, 2002 genta
-	InitMenubarMessageFont();
-
-	// 2009.01.17 nasukoji	ãƒ›ã‚¤ãƒ¼ãƒ«ã‚¹ã‚¯ãƒ­ãƒ¼ãƒ«æœ‰ç„¡çŠ¶æ…‹ã‚’ã‚¯ãƒªã‚¢
-	ClearMouseState();
-
-	// ã‚¦ã‚£ãƒ³ãƒ‰ã‚¦æ¯Žã«ã‚¢ã‚¯ã‚»ãƒ©ãƒ¬ãƒ¼ã‚¿ãƒ†ãƒ¼ãƒ–ãƒ«ã‚’ä½œæˆã™ã‚‹
-	CreateAccelTbl();
-
-	//ã‚¦ã‚£ãƒ³ãƒ‰ã‚¦æ•°åˆ¶é™
-	if( m_pShareData->m_sNodes.m_nEditArrNum >= MAX_EDITWINDOWS ){	//æœ€å¤§å€¤ä¿®æ­£	//@@@ 2003.05.31 MIK
-		OkMessage( nullptr, LS(STR_MAXWINDOW), MAX_EDITWINDOWS );
-		return nullptr;
-	}
-
-	//ã‚¿ãƒ–ã‚°ãƒ«ãƒ¼ãƒ—æƒ…å ±å–å¾—
-	STabGroupInfo sTabGroupInfo;
-	_GetTabGroupInfo(&sTabGroupInfo, nGroup);
-
-	// -- -- -- -- ã‚¦ã‚£ãƒ³ãƒ‰ã‚¦ä½œæˆ -- -- -- -- //
-	HWND hWnd = _CreateMainWindow(nGroup, sTabGroupInfo);
-	if(!hWnd)return nullptr;
-	m_hWnd = hWnd;
-	EnsureTitleBarCopyMenu(hWnd,
-		pcEditDoc && pcEditDoc->m_cDocFile.GetFilePathClass().IsValidPath());
-
-	DarkMode::setDarkTitleBarEx(hWnd, true);
-
-	// åˆå›žã‚¢ã‚¤ãƒ‰ãƒªãƒ³ã‚°æ¤œå‡ºç”¨ã®ã‚¼ãƒ­ç§’ã‚¿ã‚¤ãƒžãƒ¼ã‚’ã‚»ãƒƒãƒˆã™ã‚‹	// 2008.04.19 ryoji
-	// ã‚¼ãƒ­ç§’ã‚¿ã‚¤ãƒžãƒ¼ãŒç™ºå‹•ï¼ˆåˆå›žã‚¢ã‚¤ãƒ‰ãƒªãƒ³ã‚°æ¤œå‡ºï¼‰ã—ãŸã‚‰ MYWM_FIRST_IDLE ã‚’èµ·å‹•å…ƒãƒ—ãƒ­ã‚»ã‚¹ã«ãƒã‚¹ãƒˆã™ã‚‹ã€‚
-	// â€»èµ·å‹•å…ƒã§ã®èµ·å‹•å…ˆã‚¢ã‚¤ãƒ‰ãƒªãƒ³ã‚°æ¤œå‡ºã«ã¤ã„ã¦ã¯ CControlTray::OpenNewEditor ã‚’å‚ç…§
-	::SetTimer( GetHwnd(), IDT_FIRST_IDLE, 0, nullptr );
-
-	/* ç·¨é›†ã‚¦ã‚£ãƒ³ãƒ‰ã‚¦ãƒªã‚¹ãƒˆã¸ã®ç™»éŒ² */
-	// 2011.01.12 ryoji ã“ã®å‡¦ç†ã¯ä»¥å‰ã¯ã‚¦ã‚£ãƒ³ãƒ‰ã‚¦å¯è¦–åŒ–ã‚ˆã‚Šã‚‚å¾Œã®ä½ç½®ã«ã‚ã£ãŸ
-	// Vista/7 ã§ã®åˆå›žè¡¨ç¤ºã‚¢ãƒ‹ãƒ¡ãƒ¼ã‚·ãƒ§ãƒ³æŠ‘æ­¢ï¼ˆrev1868ï¼‰ã¨ã®ã‹ã‚‰ã¿ã§ã€ã‚¦ã‚£ãƒ³ãƒ‰ã‚¦ãŒå¯è¦–åŒ–ã•ã‚Œã‚‹æ™‚ç‚¹ã§ã‚¿ãƒ–ãƒãƒ¼ã«å…¨ã‚¿ãƒ–ãŒæƒã£ã¦ã„ãªã„ã¨è¦‹è‹¦ã—ã„ã®ã§ã“ã“ã«ç§»å‹•ã€‚
-	// AddEditWndList() ã§è‡ªã‚¦ã‚£ãƒ³ãƒ‰ã‚¦ã«ãƒã‚¹ãƒˆã•ã‚Œã‚‹ MYWM_TAB_WINDOW_NOTIFY(TWNT_ADD) ã¯ã‚¿ãƒ–ãƒãƒ¼ä½œæˆå¾Œã®åˆå›žã‚¢ã‚¤ãƒ‰ãƒªãƒ³ã‚°æ™‚ã«å‡¦ç†ã•ã‚Œã‚‹ã®ã§ç‰¹ã«å•é¡Œã¯ç„¡ã„ã¯ãšã€‚
-	if( !CAppNodeGroupHandle(nGroup).AddEditWndList( GetHwnd() ) ){	// 2007.06.26 ryoji nGroupå¼•æ•°è¿½åŠ 
-		OkMessage( GetHwnd(), LS(STR_MAXWINDOW), MAX_EDITWINDOWS );
-		::DestroyWindow( GetHwnd() );
-		m_hWnd = hWnd = nullptr;
-		return hWnd;
-	}
-
-	//ã‚³ãƒ¢ãƒ³ã‚³ãƒ³ãƒˆãƒ­ãƒ¼ãƒ«åˆæœŸåŒ–
-	MyInitCommonControls();
-
-	//ã‚¤ãƒ¡ãƒ¼ã‚¸ã€ãƒ˜ãƒ«ãƒ‘ãªã©ã®ä½œæˆ
-	m_cMenuDrawer.Create( G_AppInstance(), GetHwnd(), pcIcons );
-	m_cToolbar.Create( pcIcons );
-
-	// ãƒ—ãƒ©ã‚°ã‚¤ãƒ³ã‚³ãƒžãƒ³ãƒ‰ã‚’ç™»éŒ²ã™ã‚‹
-	RegisterPluginCommand();
-
-	SelectCharWidthCache( CWM_FONT_MINIMAP, CWM_CACHE_LOCAL ); // Init
-	InitCharWidthCache( m_pcViewFontMiniMap->GetLogfont(), CWM_FONT_MINIMAP );
-	SelectCharWidthCache( CWM_FONT_EDIT, GetLogfontCacheMode() );
-	InitCharWidthCache( GetLogfont() );
-
-	// -- -- -- -- å­ã‚¦ã‚£ãƒ³ãƒ‰ã‚¦ä½œæˆ -- -- -- -- //
-
-	/* åˆ†å‰²ãƒ•ãƒ¬ãƒ¼ãƒ ä½œæˆ */
-	m_cSplitterWnd.Create( GetHwnd() );
-
-	/* ãƒ“ãƒ¥ãƒ¼ */
-	GetView(0).Create( m_cSplitterWnd.GetHwnd(), GetDocument(), 0, TRUE, false  );
-	GetView(0).OnSetFocus();
-
-	/* å­ã‚¦ã‚£ãƒ³ãƒ‰ã‚¦ã®è¨­å®š */
-	HWND        hWndArr[2];
-	hWndArr[0] = GetView(0).GetHwnd();
-	hWndArr[1] = nullptr;
-	m_cSplitterWnd.SetChildWndArr( hWndArr );
-
-	MY_TRACETIME( cRunningTimer, L"View created" );
-
-	// -- -- -- -- å„ç¨®ãƒãƒ¼ä½œæˆ -- -- -- -- //
-
-	// ãƒ¡ã‚¤ãƒ³ãƒ¡ãƒ‹ãƒ¥ãƒ¼
-	LayoutMainMenu();
-
-	/* ãƒ„ãƒ¼ãƒ«ãƒãƒ¼ */
-	LayoutToolBar();
-
-	/* ã‚¹ãƒ†ãƒ¼ã‚¿ã‚¹ãƒãƒ¼ */
-	LayoutStatusBar();
-
-	/* ãƒ•ã‚¡ãƒ³ã‚¯ã‚·ãƒ§ãƒ³ã‚­ãƒ¼ ãƒãƒ¼ */
-	LayoutFuncKey();
-
-	/* ã‚¿ãƒ–ã‚¦ã‚¤ãƒ³ãƒ‰ã‚¦ */
-	LayoutTabBar();
-
-	// ãƒŸãƒ‹ãƒžãƒƒãƒ—
-	LayoutMiniMap();
-
-	/* ãƒãƒ¼ã®é…ç½®çµ‚äº† */
-	EndLayoutBars( FALSE );
-
-	DarkMode::setChildCtrlsTheme(hWnd);
-	DarkMode::setWindowMenuBarSubclass(hWnd);
-	DarkMode::setChildCtrlsSubclassAndTheme(hWnd);
-
-	// -- -- -- -- ãã®ä»–èª¿æ•´ãªã© -- -- -- -- //
-
-	// ç”»é¢è¡¨ç¤ºç›´å‰ã«DispatchEventã‚’æœ‰åŠ¹åŒ–ã™ã‚‹
-	::SetWindowLongPtr( GetHwnd(), GWLP_USERDATA, (LONG_PTR)this );
-
-	// ãƒ‡ã‚¹ã‚¯ãƒˆãƒƒãƒ—ã‹ã‚‰ã¯ã¿å‡ºã•ãªã„ã‚ˆã†ã«ã™ã‚‹
-	_AdjustInMonitor(sTabGroupInfo);
-
-	// ãƒ‰ãƒ­ãƒƒãƒ—ã•ã‚ŒãŸãƒ•ã‚¡ã‚¤ãƒ«ã‚’å—ã‘å…¥ã‚Œã‚‹
-	::DragAcceptFiles( GetHwnd(), TRUE );
-	m_pcDropTarget->Register_DropTarget( m_hWnd );	// å³ãƒœã‚¿ãƒ³ãƒ‰ãƒ­ãƒƒãƒ—ç”¨	// 2008.06.20 ryoji
-
-	//ã‚¢ã‚¯ãƒ†ã‚£ãƒ–æƒ…å ±
-	m_bIsActiveApp = ( ::GetActiveWindow() == GetHwnd() );	// 2007.03.08 ryoji
-
-	// PeekMessageã®çµæžœã‚’å—ã‘å–ã‚‹æ§‹é€ ä½“
-	MSG msg{};
-
-	// ãƒ¡ãƒƒã‚»ãƒ¼ã‚¸ã‚­ãƒ¥ãƒ¼ã‚’ä½œæˆã™ã‚‹
-	::PeekMessageW(&msg, hWnd, WM_USER, WM_USER, PM_NOREMOVE);
-
-	// ã‚¨ãƒ‡ã‚£ã‚¿ï¼ãƒˆãƒ¬ã‚¤é–“ã§ã®UIç‰¹æ¨©åˆ†é›¢ã®ç¢ºèªï¼ˆVista UIPIæ©Ÿèƒ½ï¼‰ 2007.06.07 ryoji
-	if (const auto hWndTray = m_pShareData->m_sHandles.m_hwndTray) {
-		// æˆ»ã‚Šå€¤å–å¾—ç”¨å¤‰æ•°ï¼ˆæˆåŠŸã™ã‚‹ã¨hWndãŒè¿”ã£ã¦æ¥ã‚‹ï¼‰
-		DWORD_PTR dwRes = 0;
-
-		// ã‚³ãƒ³ãƒˆãƒ­ãƒ¼ãƒ«ãƒ—ãƒ­ã‚»ã‚¹ã«MYWM_UIPI_CHECKã‚’é€ã‚‹
-		::SendMessageTimeoutW(hWndTray, MYWM_UIPI_CHECK, 0L, LPARAM(hWnd), SMTO_NORMAL, 10000, &dwRes);
-
-		// ãƒ¡ãƒƒã‚»ãƒ¼ã‚¸è¿”é€ã‚’å›žåŽã™ã‚‹ï¼ˆã¨ã‚Œãªã„å ´åˆã‚‚ã‚ã‚‹ãŒå•é¡Œã¯ãªã„ã€‚ï¼‰
-		::PeekMessageW(&msg, hWnd, MYWM_UIPI_CHECK, MYWM_UIPI_CHECK, PM_REMOVE | PM_QS_SENDMESSAGE);
-
-		if (!dwRes) {	// é€ä¿¡å¤±æ•—
-			TopErrorMessage( GetHwnd(),
-				LS(STR_ERR_DLGEDITWND02)
-			);
-			::DestroyWindow( GetHwnd() );
-			m_hWnd = hWnd = nullptr;
-			return hWnd;
-		}
-	}
-
-	CShareData::getInstance()->SetTraceOutSource( GetHwnd() );	// TraceOut()èµ·å‹•å…ƒã‚¦ã‚£ãƒ³ãƒ‰ã‚¦ã®è¨­å®š	// 2006.06.26 ryoji
-
-	//	Aug. 29, 2003 wmlhq
-	m_nTimerCount = 0;
-	/* ã‚¿ã‚¤ãƒžãƒ¼ã‚’èµ·å‹• */ // ã‚¿ã‚¤ãƒžãƒ¼ã®IDã¨é–“éš”ã‚’å¤‰æ›´ 20060128 aroka
-	if( 0 == ::SetTimer( GetHwnd(), IDT_EDIT, 500, nullptr ) ){
-		WarningMessage( GetHwnd(), LS(STR_ERR_DLGEDITWND03) );
-	}
-	// ãƒ„ãƒ¼ãƒ«ãƒãƒ¼ã®ã‚¿ã‚¤ãƒžãƒ¼ã‚’åˆ†é›¢ã—ãŸ 20060128 aroka
-	Timer_ONOFF( true );
-
-	//ãƒ‡ãƒ•ã‚©ãƒ«ãƒˆã®IMEãƒ¢ãƒ¼ãƒ‰è¨­å®š
-	GetDocument()->m_cDocEditor.SetImeMode( GetDocument()->m_cDocType.GetDocumentAttribute().m_nImeState );
-
-	return GetHwnd();
-}
-
-//! èµ·å‹•æ™‚ã®ãƒ•ã‚¡ã‚¤ãƒ«ã‚ªãƒ¼ãƒ—ãƒ³å‡¦ç†
-void CEditWnd::OpenDocumentWhenStart(
-	const SLoadInfo& _sLoadInfo		//!< [in]
-)
-{
-	if( _sLoadInfo.cFilePath.Length() ){
-		::ShowWindow( GetHwnd(), SW_SHOW );
-		//	Oct. 03, 2004 genta ã‚³ãƒ¼ãƒ‰ç¢ºèªã¯è¨­å®šã«ä¾å­˜
-		SLoadInfo	sLoadInfo = _sLoadInfo;
-		bool		bReadResult = GetDocument()->m_cDocFileOperation.FileLoadWithoutAutoMacro(&sLoadInfo);	// è‡ªå‹•å®Ÿè¡Œãƒžã‚¯ãƒ­ã¯å¾Œã§åˆ¥ã®å ´æ‰€ã§å®Ÿè¡Œã•ã‚Œã‚‹
-		if( !bReadResult ){
-			/* ãƒ•ã‚¡ã‚¤ãƒ«ãŒæ—¢ã«é–‹ã‹ã‚Œã¦ã„ã‚‹ */
-			if( sLoadInfo.bOpened ){
-				::PostMessageAny( GetHwnd(), WM_CLOSE, 0, 0 );
-				// 2004.07.12 Moca return NULLã ã¨ã€ãƒ¡ãƒƒã‚»ãƒ¼ã‚¸ãƒ«ãƒ¼ãƒ—ã‚’é€šã‚‰ãšã«ãã®ã¾ã¾ç ´æ£„ã•ã‚Œã¦ã—ã¾ã„ã€ã‚¿ãƒ–ã®çµ‚äº†å‡¦ç†ãŒæŠœã‘ã‚‹
-				//	ã“ã®å¾Œã¯æ­£å¸¸ãƒ«ãƒ¼ãƒˆã§ãƒ¡ãƒƒã‚»ãƒ¼ã‚¸ãƒ«ãƒ¼ãƒ—ã«å…¥ã£ãŸå¾ŒWM_CLOSEã‚’å—ä¿¡ã—ã¦ç›´ã¡ã«CLOSE & DESTROYã¨ãªã‚‹ï¼Ž
-				//	ãã®ä¸­ã§ç·¨é›†ã‚¦ã‚£ãƒ³ãƒ‰ã‚¦ã®å‰Šé™¤ãŒè¡Œã‚ã‚Œã‚‹ï¼Ž
-			}
-		}
-	}
-}
-
-void CEditWnd::SetDocumentTypeWhenCreate(
-	ECodeType		nCharCode,		//!< [in] æ¼¢å­—ã‚³ãƒ¼ãƒ‰
-	bool			bViewMode,		//!< [in] ãƒ“ãƒ¥ãƒ¼ãƒ¢ãƒ¼ãƒ‰ã§é–‹ãã‹ã©ã†ã‹
-	CTypeConfig		nDocumentType	//!< [in] æ–‡æ›¸ã‚¿ã‚¤ãƒ—ï¼Ž-1ã®ã¨ãå¼·åˆ¶æŒ‡å®šç„¡ã—ï¼Ž
-)
-{
-	//	Mar. 7, 2002 genta æ–‡æ›¸ã‚¿ã‚¤ãƒ—ã®å¼·åˆ¶æŒ‡å®š
-	//	Jun. 4 ,2004 genta ãƒ•ã‚¡ã‚¤ãƒ«åæŒ‡å®šãŒç„¡ãã¦ã‚‚ã‚¿ã‚¤ãƒ—å¼·åˆ¶æŒ‡å®šã‚’æœ‰åŠ¹ã«ã™ã‚‹
-	if( nDocumentType.IsValidType() ){
-		GetDocument()->m_cDocType.SetDocumentType( nDocumentType, true );
-		//	2002/05/07 YAZAKI ã‚¿ã‚¤ãƒ—åˆ¥è¨­å®šä¸€è¦§ã®ä¸€æ™‚é©ç”¨ã®ã‚³ãƒ¼ãƒ‰ã‚’æµç”¨
-		GetDocument()->m_cDocType.LockDocumentType();
-	}
-
-	// æ–‡å­—ã‚³ãƒ¼ãƒ‰ã®æŒ‡å®š	2008/6/14 Uchi
-	if( IsValidCodeType( nCharCode ) || nDocumentType.IsValidType() ){
-		const STypeConfig& types = GetDocument()->m_cDocType.GetDocumentAttribute();
-		ECodeType eDefaultCharCode = types.m_encoding.m_eDefaultCodetype;
-		if( !IsValidCodeType( nCharCode ) ){
-			nCharCode = eDefaultCharCode;	// ç›´æŽ¥ã‚³ãƒ¼ãƒ‰æŒ‡å®šãŒãªã‘ã‚Œã°ã‚¿ã‚¤ãƒ—æŒ‡å®šã®ãƒ‡ãƒ•ã‚©ãƒ«ãƒˆæ–‡å­—ã‚³ãƒ¼ãƒ‰ã‚’ä½¿ç”¨
-		}
-		if( nCharCode == eDefaultCharCode ){	// ãƒ‡ãƒ•ã‚©ãƒ«ãƒˆæ–‡å­—ã‚³ãƒ¼ãƒ‰ã¨åŒã˜æ–‡å­—ã‚³ãƒ¼ãƒ‰ãŒé¸æŠžã•ã‚ŒãŸã¨ã
-			GetDocument()->SetDocumentEncoding( nCharCode, types.m_encoding.m_bDefaultBom );
-			GetDocument()->m_cDocEditor.m_cNewLineCode = types.m_encoding.m_eDefaultEoltype;
-		}
-		else{
-			GetDocument()->SetDocumentEncoding( nCharCode, CCodeTypeName( nCharCode ).IsBomDefOn() );
-			GetDocument()->m_cDocEditor.m_cNewLineCode = EEolType::cr_and_lf;
-		}
-	}
-
-	//	Jun. 4 ,2004 genta ãƒ•ã‚¡ã‚¤ãƒ«åæŒ‡å®šãŒç„¡ãã¦ã‚‚ãƒ“ãƒ¥ãƒ¼ãƒ¢ãƒ¼ãƒ‰å¼·åˆ¶æŒ‡å®šã‚’æœ‰åŠ¹ã«ã™ã‚‹
-	CAppMode::getInstance()->SetViewMode(bViewMode);
-
-	if( nDocumentType.IsValidType() ){
-		/* è¨­å®šå¤‰æ›´ã‚’åæ˜ ã•ã›ã‚‹ */
-		GetDocument()->OnChangeSetting();	// <--- å†…éƒ¨ã« BlockingHook() å‘¼ã³å‡ºã—ãŒã‚ã‚‹ã®ã§æºœã¾ã£ãŸæç”»ãŒã“ã“ã§å®Ÿè¡Œã•ã‚Œã‚‹
-	}
-}
-
-/*! ãƒ¡ã‚¤ãƒ³ãƒ¡ãƒ‹ãƒ¥ãƒ¼ã®é…ç½®å‡¦ç†
-	@date 2010/05/16 Uchi
-	@date 2012/10/18 syat å„å›½èªžå¯¾å¿œ
-*/
-void CEditWnd::LayoutMainMenu()
-{
-	WCHAR		szLabel[300];
-	WCHAR		szKey[10];
-
-	const auto pcMenu = &m_pShareData->m_Common.m_sMainMenu;
-
-	HWND		hWnd = GetHwnd();
-	int 		j;
-	int 		nCount;
-	LPCWSTR		pszName;
-
-	const auto hMenu = ::CreateMenu();
-
-	for (int i = 0; i < MAX_MAINMENU_TOP && pcMenu->m_nMenuTopIdx[i] >= 0; i++) {
-		nCount = ( i >= MAX_MAINMENU_TOP || pcMenu->m_nMenuTopIdx[i+1] < 0 ? pcMenu->m_nMainMenuNum : pcMenu->m_nMenuTopIdx[i+1] )
-				- pcMenu->m_nMenuTopIdx[i];		// ãƒ¡ãƒ‹ãƒ¥ãƒ¼é …ç›®æ•°
-		const auto cMainMenu = &pcMenu->m_cMainMenuTbl[pcMenu->m_nMenuTopIdx[i]];
-		switch (cMainMenu->m_nType) {
-		case T_NODE:
-			// ãƒ©ãƒ™ãƒ«æœªè¨­å®šã‹ã¤Functionã‚³ãƒ¼ãƒ‰ãŒã‚ã‚Šãªã‚‰ã‚¹ãƒˆãƒªãƒ³ã‚°ãƒ†ãƒ¼ãƒ–ãƒ«ã‹ã‚‰å–å¾— 2012/10/18 syat å„å›½èªžå¯¾å¿œ
-			pszName = ( cMainMenu->m_sName[0] == L'\0' && cMainMenu->m_nFunc != F_NODE )
-								? LS( cMainMenu->m_nFunc ) : cMainMenu->m_sName;
-			::AppendMenu( hMenu, MF_POPUP | MF_STRING | (nCount<=1 ? MF_GRAYED : 0), (UINT_PTR)CreatePopupMenu(),
-				CKeyBind::MakeMenuLabel( pszName, cMainMenu->m_sKey ) );
-			break;
-		case T_LEAF:
-			/* ãƒ¡ãƒ‹ãƒ¥ãƒ¼ãƒ©ãƒ™ãƒ«ã®ä½œæˆ */
-			// 2014.05.04 Moca ãƒ—ãƒ©ã‚°ã‚¤ãƒ³/ãƒžã‚¯ãƒ­ç­‰ã‚’ç½®ã‘ã‚‹ã‚ˆã†ã«Funccode2Nameã‚’ä½¿ã†ã‚ˆã†ã«
-			GetDocument()->m_cFuncLookup.Funccode2Name( cMainMenu->m_nFunc, szLabel, int(std::size(szLabel)) );
-			wcscpy( szKey, cMainMenu->m_sKey );
-			if (CKeyBind::GetMenuLabel(
-				G_AppInstance(),
-				m_pShareData->m_Common.m_sKeyBind.m_nKeyNameArrNum,
-				m_pShareData->m_Common.m_sKeyBind.m_pKeyNameArr,
-				cMainMenu->m_nFunc,
-				szLabel,
-				cMainMenu->m_sKey,
-				FALSE,
-				int(std::size(szLabel))) == nullptr) {
-				wcscpy( szLabel, L"?" );
-			}
-			::AppendMenu( hMenu, MF_STRING, cMainMenu->m_nFunc, szLabel );
-			break;
-		case T_SEPARATOR:
-			::AppendMenu( hMenu, MF_SEPARATOR, 0, nullptr );
-			break;
-		case T_SPECIAL:
-			nCount = 0;
-			switch (cMainMenu->m_nFunc) {
-			case F_WINDOW_LIST:				// ã‚¦ã‚£ãƒ³ãƒ‰ã‚¦ãƒªã‚¹ãƒˆ
-				EditNode*	pEditNodeArr;
-				nCount = CAppNodeManager::getInstance()->GetOpenedWindowArr( &pEditNodeArr, TRUE );
-				delete [] pEditNodeArr;
-				break;
-			case F_FILE_USED_RECENTLY:		// æœ€è¿‘ä½¿ã£ãŸãƒ•ã‚¡ã‚¤ãƒ«
-				{
-					CRecentFile	cRecentFile;
-					nCount = cRecentFile.GetViewCount();
-				}
-				break;
-			case F_FOLDER_USED_RECENTLY:	// æœ€è¿‘ä½¿ã£ãŸãƒ•ã‚©ãƒ«ãƒ€ãƒ¼
-				{
-					CRecentFolder	cRecentFolder;
-					nCount = cRecentFolder.GetViewCount();
-				}
-				break;
-			case F_CUSTMENU_LIST:			// ã‚«ã‚¹ã‚¿ãƒ ãƒ¡ãƒ‹ãƒ¥ãƒ¼ãƒªã‚¹ãƒˆ
-				//	å³ã‚¯ãƒªãƒƒã‚¯ãƒ¡ãƒ‹ãƒ¥ãƒ¼
-				if (m_pShareData->m_Common.m_sCustomMenu.m_nCustMenuItemNumArr[0] > 0) {
-					nCount++;
-				}
-				//	ã‚«ã‚¹ã‚¿ãƒ ãƒ¡ãƒ‹ãƒ¥ãƒ¼
-				for (j = 1; j < MAX_CUSTOM_MENU; ++j) {
-					if (m_pShareData->m_Common.m_sCustomMenu.m_nCustMenuItemNumArr[j] > 0) {
-						nCount++;
-					}
-				}
-				break;
-			case F_USERMACRO_LIST:			// ç™»éŒ²æ¸ˆã¿ãƒžã‚¯ãƒ­ãƒªã‚¹ãƒˆ
-				for (j = 0; j < MAX_CUSTMACRO; ++j) {
-					MacroRec *mp = &m_pShareData->m_Common.m_sMacro.m_MacroTable[j];
-					if (mp->IsEnabled()) {
-						nCount++;
-					}
-				}
-				break;
-			case F_PLUGIN_LIST:				// ãƒ—ãƒ©ã‚°ã‚¤ãƒ³ã‚³ãƒžãƒ³ãƒ‰ãƒªã‚¹ãƒˆ
-				//ãƒ—ãƒ©ã‚°ã‚¤ãƒ³ã‚³ãƒžãƒ³ãƒ‰ã‚’æä¾›ã™ã‚‹ãƒ—ãƒ©ã‚°ã‚¤ãƒ³ã‚’åˆ—æŒ™ã™ã‚‹
-				{
-					const CJackManager* pcJackManager = CJackManager::getInstance();
-
-					CPlug::Array plugs = pcJackManager->GetPlugs( PP_COMMAND );
-					for( CPlug::ArrayIter it = plugs.cbegin(); it != plugs.cend(); it++ ){
-						nCount++;
-					}
-				}
-				break;
-			default:
-				break;
-			}
-			::AppendMenu( hMenu, MF_POPUP | MF_STRING | (nCount<=0 ? MF_GRAYED : 0), (UINT_PTR)CreatePopupMenu(),
-				CKeyBind::MakeMenuLabel( LS(cMainMenu->m_nFunc), cMainMenu->m_sKey ) );
-			break;
-		}
-	}
-	HMENU hMenuOld = ::GetMenu( hWnd );
-	SetMenu( hWnd, hMenu );
-	if( hMenuOld ){
-		DestroyMenu( hMenuOld );
-	}
-
-	DarkMode::setWindowMenuBarSubclass(hWnd);
-	DrawMenuBar( hWnd );
-}
-
-/*! ãƒ„ãƒ¼ãƒ«ãƒãƒ¼ã®é…ç½®å‡¦ç†
-	@date 2006.12.19 ryoji æ–°è¦ä½œæˆ
-*/
-void CEditWnd::LayoutToolBar( void )
-{
-	if( m_pShareData->m_Common.m_sWindow.m_bDispTOOLBAR ){	/* ãƒ„ãƒ¼ãƒ«ãƒãƒ¼ã‚’è¡¨ç¤ºã™ã‚‹ */
-		m_cToolbar.CreateToolBar();
-		m_cToolbar.UpdateToolbar();
-	}else{
-		m_cToolbar.DestroyToolBar();
-	}
-}
-
-/*! ã‚¹ãƒ†ãƒ¼ã‚¿ã‚¹ãƒãƒ¼ã®é…ç½®å‡¦ç†
-	@date 2006.12.19 ryoji æ–°è¦ä½œæˆ
-*/
-void CEditWnd::LayoutStatusBar( void )
-{
-	if( m_pShareData->m_Common.m_sWindow.m_bDispSTATUSBAR ){	/* ã‚¹ãƒ†ãƒ¼ã‚¿ã‚¹ãƒãƒ¼ã‚’è¡¨ç¤ºã™ã‚‹ */
-		/* ã‚¹ãƒ†ãƒ¼ã‚¿ã‚¹ãƒãƒ¼ä½œæˆ */
-		m_cStatusBar.CreateStatusBar();
-	}
-	else{
-		/* ã‚¹ãƒ†ãƒ¼ã‚¿ã‚¹ãƒãƒ¼ç ´æ£„ */
-		m_cStatusBar.DestroyStatusBar();
-	}
-}
-
-/*! ãƒ•ã‚¡ãƒ³ã‚¯ã‚·ãƒ§ãƒ³ã‚­ãƒ¼ã®é…ç½®å‡¦ç†
-	@date 2006.12.19 ryoji æ–°è¦ä½œæˆ
-*/
-void CEditWnd::LayoutFuncKey( void )
-{
-	if( m_pShareData->m_Common.m_sWindow.m_bDispFUNCKEYWND ){	/* ãƒ•ã‚¡ãƒ³ã‚¯ã‚·ãƒ§ãƒ³ã‚­ãƒ¼ã‚’è¡¨ç¤ºã™ã‚‹ */
-		if( nullptr == m_cFuncKeyWnd.GetHwnd() ){
-			bool	bSizeBox;
-			if( m_pShareData->m_Common.m_sWindow.m_nFUNCKEYWND_Place == 0 ){	/* ãƒ•ã‚¡ãƒ³ã‚¯ã‚·ãƒ§ãƒ³ã‚­ãƒ¼è¡¨ç¤ºä½ç½®ï¼0:ä¸Š 1:ä¸‹ */
-				bSizeBox = false;
-			}else{
-				bSizeBox = true;
-				/* ã‚¹ãƒ†ãƒ¼ã‚¿ã‚¹ãƒãƒ¼ãŒã‚ã‚‹ã¨ãã¯ã‚µã‚¤ã‚ºãƒœãƒƒã‚¯ã‚¹ã‚’è¡¨ç¤ºã—ãªã„ */
-				if( m_cStatusBar.GetStatusHwnd() ){
-					bSizeBox = false;
-				}
-			}
-			m_cFuncKeyWnd.Open( G_AppInstance(), GetHwnd(), GetDocument(), bSizeBox );
-		}
-	}else{
-		m_cFuncKeyWnd.Close();
-	}
-}
-
-/*! ã‚¿ãƒ–ãƒãƒ¼ã®é…ç½®å‡¦ç†
-	@date 2006.12.19 ryoji æ–°è¦ä½œæˆ
-*/
-void CEditWnd::LayoutTabBar( void )
-{
-	if( m_pShareData->m_Common.m_sTabBar.m_bDispTabWnd ){	/* ã‚¿ãƒ–ãƒãƒ¼ã‚’è¡¨ç¤ºã™ã‚‹ */
-		if( nullptr == m_cTabWnd.GetHwnd() ){
-			m_cTabWnd.Open( G_AppInstance(), GetHwnd() );
-			// ã‚¿ãƒ–ãƒãƒ¼ãŒå¾Œã‹ã‚‰ä½œæˆã•ã‚ŒãŸå ´åˆã€ãƒ€ãƒ¼ã‚¯ãƒ¢ãƒ¼ãƒ‰ã®ãƒ†ãƒ¼ãƒžã‚’é©ç”¨ã™ã‚‹
-			if( IsDarkModeActive() ){
-				DarkMode::setChildCtrlsSubclassAndTheme( m_cTabWnd.GetHwnd() );
-			}
-		}else{
-			m_cTabWnd.UpdateStyle();
-		}
-	}else{
-		m_cTabWnd.Close();
-		m_cTabWnd.SizeBox_ONOFF(false);
-	}
-}
-
-/*! ãƒŸãƒ‹ãƒžãƒƒãƒ—ã®é…ç½®å‡¦ç†
-	@date 2014.07.14 æ–°è¦ä½œæˆ
-*/
-void CEditWnd::LayoutMiniMap( void )
-{
-	if( m_pShareData->m_Common.m_sWindow.m_bDispMiniMap ){	/* ã‚¿ãƒ–ãƒãƒ¼ã‚’è¡¨ç¤ºã™ã‚‹ */
-		if( !m_cMiniMapView.GetHwnd() ){
-			m_cMiniMapView.Create( GetHwnd() );
-		}
-	}else{
-		if( m_cMiniMapView.GetHwnd() ){
-			m_cMiniMapView.Close();
-		}
-	}
-}
-
-/*! ãƒãƒ¼ã®é…ç½®çµ‚äº†å‡¦ç†
-	@date 2006.12.19 ryoji æ–°è¦ä½œæˆ
-	@date 2007.03.04 ryoji å°åˆ·ãƒ—ãƒ¬ãƒ“ãƒ¥ãƒ¼æ™‚ã¯ãƒãƒ¼ã‚’éš ã™
-	@date 2011.01.21 ryoji ã‚¢ã‚¦ãƒˆãƒ©ã‚¤ãƒ³ç”»é¢ã«ã‚´ãƒŸãŒæç”»ã•ã‚Œã‚‹ã®ã‚’æŠ‘æ­¢ã™ã‚‹
-*/
-void CEditWnd::EndLayoutBars( BOOL bAdjust/* = TRUE*/ )
-{
-	int nCmdShow = m_pPrintPreview? SW_HIDE: SW_SHOW;
-	if (const auto hwndToolBar = (nullptr != m_cToolbar.GetRebarHwnd()) ? m_cToolbar.GetRebarHwnd() : m_cToolbar.GetToolbarHwnd())
-		::ShowWindow( hwndToolBar, nCmdShow );
-	if( m_cStatusBar.GetStatusHwnd() )
-		::ShowWindow( m_cStatusBar.GetStatusHwnd(), nCmdShow );
-	if( nullptr != m_cFuncKeyWnd.GetHwnd() )
-		::ShowWindow( m_cFuncKeyWnd.GetHwnd(), nCmdShow );
-	if( nullptr != m_cTabWnd.GetHwnd() )
-		::ShowWindow( m_cTabWnd.GetHwnd(), nCmdShow );
-	if( nullptr != m_cDlgFuncList.GetHwnd() && m_cDlgFuncList.IsDocking() ){
-		::ShowWindow( m_cDlgFuncList.GetHwnd(), nCmdShow );
-		// ã‚¢ã‚¦ãƒˆãƒ©ã‚¤ãƒ³ã‚’æœ€èƒŒå¾Œã«ã—ã¦ãŠãï¼ˆã‚´ãƒŸæç”»ã®æŠ‘æ­¢ç­–ï¼‰
-		// ã“ã®å¯¾ç­–ä»¥å‰ã¯ã€ã‚¢ã‚¦ãƒˆãƒ©ã‚¤ãƒ³ã‚’ä¸‹ãƒ‰ãƒƒã‚­ãƒ³ã‚°ã—ã¦ã„ã‚‹çŠ¶æ…‹ã§ã€
-		// ãƒ¡ãƒ‹ãƒ¥ãƒ¼ã‹ã‚‰[ãƒ•ã‚¡ãƒ³ã‚¯ã‚·ãƒ§ãƒ³ã‚­ãƒ¼ã‚’è¡¨ç¤º]/[ã‚¹ãƒ†ãƒ¼ã‚¿ã‚¹ãƒãƒ¼ã‚’è¡¨ç¤º]ã‚’å®Ÿè¡Œã—ã¦éžè¡¨ç¤ºã®ãƒãƒ¼ã‚’ã‚¢ã‚¦ãƒˆãƒ©ã‚¤ãƒ³ç›´ä¸‹ã«è¡¨ç¤ºã—ãŸã‚Šã€
-		// ãã®å¾Œã€ã‚¦ã‚£ãƒ³ãƒ‰ã‚¦ã®ä¸‹éƒ¨å¢ƒç•Œã‚’ä¸Šä¸‹ãƒ‰ãƒ©ãƒƒã‚°ã—ã¦ã‚µã‚¤ã‚ºå¤‰æ›´ã™ã‚‹ã¨ã‚´ãƒŸãŒç¾ã‚Œã‚‹ã“ã¨ãŒã‚ã£ãŸã€‚
-		::SetWindowPos( m_cDlgFuncList.GetHwnd(), HWND_BOTTOM, 0, 0, 0, 0, SWP_NOSIZE | SWP_NOMOVE | SWP_NOACTIVATE );
-	}
-	if( m_cMiniMapView.GetHwnd() ){
-		::ShowWindow( m_cMiniMapView.GetHwnd(), nCmdShow );
-	}
-
-	if( bAdjust )
-	{
-		RECT		rc;
-		m_cSplitterWnd.DoSplit( -1, -1 );
-		::GetClientRect( GetHwnd(), &rc );
-		auto nWinSizeType = m_nWinSizeType;
-		::SendMessage( GetHwnd(), WM_SIZE, 0, 0 ); // ãƒ„ãƒ¼ãƒ«ãƒãƒ¼ã®è¡¨ç¤ºON/OFFã‚’è¡Œã†ã¨ã¡ã‚‰ã¤ããŒç™ºç”Ÿã™ã‚‹äº‹ã¸ã®å¯¾ç­–
-		::SendMessage( GetHwnd(), WM_SIZE, nWinSizeType, MAKELONG( rc.right - rc.left, rc.bottom - rc.top ) );
-		::RedrawWindow( GetHwnd(), nullptr, nullptr, RDW_FRAME | RDW_INVALIDATE | RDW_UPDATENOW );	// ã‚¹ãƒ†ãƒ¼ã‚¿ã‚¹ãƒãƒ¼ã«å¿…è¦ï¼Ÿ
-
-		GetActiveView().SetIMECompFormPos();
-	}
-}
-
-static inline BOOL MyIsDialogMessage(HWND hwnd, MSG* msg)
-{
-	if(hwnd==nullptr)return FALSE;
-	return ::IsDialogMessage(hwnd, msg);
-}
-
-//è¤‡æ•°ãƒ—ãƒ­ã‚»ã‚¹ç‰ˆ
-/* ãƒ¡ãƒƒã‚»ãƒ¼ã‚¸ãƒ«ãƒ¼ãƒ— */
-//2004.02.17 Moca GetMessageã®ã‚¨ãƒ©ãƒ¼ãƒã‚§ãƒƒã‚¯
-void CEditWnd::MessageLoop( void )
-{
-	MSG	msg;
-	int ret;
-
-	auto hWndDM = GetHwnd();
-	DarkMode::setDarkWndNotifySafeEx(hWndDM, false, true);
-
-	while(GetHwnd())
-	{
-		//ãƒ¡ãƒƒã‚»ãƒ¼ã‚¸å–å¾—
-		ret = GetMessage(&msg,nullptr,0,0);
-		if(ret== 0)break; //WM_QUIT
-		if(ret==-1)break; //GetMessageå¤±æ•—
-		// A filter edit is not a dialog. Resolve its configured save accelerator
-		// before IsDialogMessage or toolbar preprocessing can consume the key.
-		const HWND focusedWindow = ::GetFocus();
-		const bool realtimeFilterEditFocused = m_bRealtimeFilterMode &&
-			(focusedWindow == m_hwndRealtimeFilterInclude || focusedWindow == m_hwndRealtimeFilterExclude);
-		bool filterSaveHandled = false;
-		if (realtimeFilterEditFocused && msg.message == WM_KEYDOWN && m_hAccel &&
-			(::GetKeyState(VK_CONTROL) & 0x8000)) {
-			const int acceleratorCount = ::CopyAcceleratorTable(m_hAccel, nullptr, 0);
-			if (acceleratorCount > 0) {
-				std::vector<ACCEL> accelerators(static_cast<size_t>(acceleratorCount));
-				if (::CopyAcceleratorTable(m_hAccel, accelerators.data(), acceleratorCount) == acceleratorCount) {
-					BYTE modifiers = 0;
-					if (::GetKeyState(VK_SHIFT) & 0x8000) modifiers |= FSHIFT;
-					if (::GetKeyState(VK_CONTROL) & 0x8000) modifiers |= FCONTROL;
-					if (::GetKeyState(VK_MENU) & 0x8000) modifiers |= FALT;
-					for (const ACCEL& accelerator : accelerators) {
-						if (!(accelerator.fVirt & FVIRTKEY) || accelerator.key != msg.wParam ||
-							(accelerator.fVirt & (FSHIFT | FCONTROL | FALT)) != modifiers) continue;
-						const EFunctionCode function = CKeyBind::GetFuncCode(accelerator.cmd,
-							m_pShareData->m_Common.m_sKeyBind.m_nKeyNameArrNum,
-							(KEYDATA*)m_pShareData->m_Common.m_sKeyBind.m_pKeyNameArr);
-						if (function == F_FILESAVE) {
-							GetDocument()->HandleCommand(static_cast<EFunctionCode>(function | FA_FROMKEYBOARD));
-							filterSaveHandled = true;
-							break;
-						}
-					}
-				}
-			}
-		}
-		if (filterSaveHandled) continue;
-
-		//ãƒ€ã‚¤ã‚¢ãƒ­ã‚°ãƒ¡ãƒƒã‚»ãƒ¼ã‚¸
-		     if( MyIsDialogMessage( CPrintPreview::GetPrintPreviewBarHANDLE_Safe(m_pPrintPreview.get()),	&msg ) ){}	//!< å°åˆ·ãƒ—ãƒ¬ãƒ“ãƒ¥ãƒ¼ æ“ä½œãƒãƒ¼
-		else if( MyIsDialogMessage( m_cDlgFind.GetHwnd(),								&msg ) ){}	//!<ã€Œæ¤œç´¢ã€ãƒ€ã‚¤ã‚¢ãƒ­ã‚°
-		else if( MyIsDialogMessage( m_hwndRealtimeFilterBar,								&msg ) ){}	//!<ã€Œãƒ•ã‚£ãƒ«ã‚¿ãƒ¼ã€ãƒ€ã‚¤ã‚¢ãƒ­ã‚°
-		else if( MyIsDialogMessage( m_cDlgFuncList.GetHwnd(),							&msg ) ){}	//!<ã€Œã‚¢ã‚¦ãƒˆãƒ©ã‚¤ãƒ³ã€ãƒ€ã‚¤ã‚¢ãƒ­ã‚°
-		else if( MyIsDialogMessage( m_cDlgReplace.GetHwnd(),							&msg ) ){}	//!<ã€Œç½®æ›ã€ãƒ€ã‚¤ã‚¢ãƒ­ã‚°
-		else if( MyIsDialogMessage( m_cDlgGrep.GetHwnd(),								&msg ) ){}	//!<ã€ŒGrepã€ãƒ€ã‚¤ã‚¢ãƒ­ã‚°
-		else if( MyIsDialogMessage( m_cHokanMgr.GetHwnd(),								&msg ) ){}	//!<ã€Œå…¥åŠ›è£œå®Œã€
-		else if( m_cToolbar.EatMessage(&msg ) ){ }													//!<ãƒ„ãƒ¼ãƒ«ãƒãƒ¼
-		//ã‚¢ã‚¯ã‚»ãƒ©ãƒ¬ãƒ¼ã‚¿
-		else{
-			// è£œå®Œã‚¦ã‚£ãƒ³ãƒ‰ã‚¦ãŒè¡¨ç¤ºã•ã‚Œã¦ã„ã‚‹ã¨ãã¯ã‚­ãƒ¼ãƒœãƒ¼ãƒ‰å…¥åŠ›ã‚’å…ˆã«å‡¦ç†ã•ã›ã‚‹ï¼ˆã‚«ãƒ¼ã‚½ãƒ«ç§»å‹•ï¼æ±ºå®šï¼ã‚­ãƒ£ãƒ³ã‚»ãƒ«ã®å‡¦ç†ï¼‰
-			if (WM_KEYDOWN == msg.message &&
-				GetActiveView().m_bHokan &&
-				-1 == m_cHokanMgr.KeyProc(msg.wParam, msg.lParam)) {
-						continue;	// è£œå®Œã‚¦ã‚£ãƒ³ãƒ‰ã‚¦ãŒå‡¦ç†ã‚’å®Ÿè¡Œã—ãŸ
-			}
-			HWND acceleratorTarget = msg.hwnd;
-			if (m_bRealtimeFilterMode &&
-				(msg.hwnd == m_hwndRealtimeFilterInclude || msg.hwnd == m_hwndRealtimeFilterExclude ||
-				::GetFocus() == m_hwndRealtimeFilterInclude || ::GetFocus() == m_hwndRealtimeFilterExclude)) {
-				acceleratorTarget = GetHwnd();
-			}
-			if( m_hAccel && TranslateAccelerator( acceleratorTarget, m_hAccel, &msg ) ){}
-			//é€šå¸¸ãƒ¡ãƒƒã‚»ãƒ¼ã‚¸
-			else{
-				TranslateMessage( &msg );
-				DispatchMessage( &msg );
-			}
-		}
-	}
-}
-
-LRESULT CEditWnd::DispatchEvent(
-	HWND	hwnd,	// handle of window
-	UINT	uMsg,	// message identifier
-	WPARAM	wParam,	// first message parameter
-	LPARAM	lParam 	// second message parameter
-)
-{
-	const auto hWnd = GetHwnd();
-
-	int					nRet;
-	LPNMHDR				pnmh;
-	int					nPane;
-	EditInfo*			pfi;
-
-	UINT				idCtl;	/* ã‚³ãƒ³ãƒˆãƒ­ãƒ¼ãƒ«ã®ID */
-	LPDRAWITEMSTRUCT	lpdis;	/* é …ç›®æç”»æƒ…å ± */
-	UINT				uItem;
-	LRESULT				lRes;
-	CTypeConfig			cTypeNew;
-
-	switch( uMsg ){
-	case MYWM_CURL_SYNTAX_RESULT:
-		AcceptCurlSyntaxResult();
-		return 0L;
-	case MYWM_CSV_TABLE_PARSE_RESULT:
-		AcceptCSVTableParseResult();
-		return 0L;
-	case MYWM_CSV_TABLE_QUERY_RESULT:
-		AcceptCSVTableQueryResult();
-		return 0L;
-	case MYWM_CSV_VALIDATION_RESULT:
-		AcceptCSVValidationResult();
-		return 0L;
-	case MYWM_REALTIME_FILTER_RESULT:
-		AcceptRealtimeFilterResult();
-		return 0L;
-	case WM_PAINTICON:
-		return 0;
-	case WM_ICONERASEBKGND:
-		return 0;
-	case WM_LBUTTONDOWN:
-		return OnLButtonDown( wParam, lParam );
-	case WM_MOUSEMOVE:
-		return OnMouseMove( wParam, lParam );
-	case WM_LBUTTONUP:
-		return OnLButtonUp( wParam, lParam );
-	case WM_MOUSEWHEEL:
-		return OnMouseWheel( wParam, lParam );
-	case WM_HSCROLL:
-		return OnHScroll( wParam, lParam );
-	case WM_VSCROLL:
-		return OnVScroll( wParam, lParam );
-
-	case WM_MENUCHAR:
-		/* ãƒ¡ãƒ‹ãƒ¥ãƒ¼ã‚¢ã‚¯ã‚»ã‚¹ã‚­ãƒ¼æŠ¼ä¸‹æ™‚ã®å‡¦ç†(WM_MENUCHARå‡¦ç†) */
-		return m_cMenuDrawer.OnMenuChar( hwnd, uMsg, wParam, lParam );
-	case WM_NCRBUTTONUP:
-		if (wParam == HTCAPTION) {
-			EnsureTitleBarCopyMenu(hwnd,
-				GetDocument() && GetDocument()->m_cDocFile.GetFilePathClass().IsValidPath());
-		}
-		return ::DefWindowProc(hwnd, uMsg, wParam, lParam);
-
-	// 2007.09.09 Moca äº’æ›BMPã«ã‚ˆã‚‹ç”»é¢ãƒãƒƒãƒ•ã‚¡
-	case WM_SHOWWINDOW:
-		if( !wParam ){
-			Views_DeleteCompatibleBitmap();
-		}
-		return ::DefWindowProc( hwnd, uMsg, wParam, lParam );
-
-	case WM_MENUSELECT:
-		if( nullptr == m_cStatusBar.GetStatusHwnd() ){
-			return 1;
-		}
-		uItem = (UINT) LOWORD(wParam);		// menu item or submenu index
-		{
-			/* ãƒ¡ãƒ‹ãƒ¥ãƒ¼æ©Ÿèƒ½ã®ãƒ†ã‚­ã‚¹ãƒˆã‚’ã‚»ãƒƒãƒˆ */
-			CNativeW	cmemWork;
-
-			/* æ©Ÿèƒ½ã«å¯¾å¿œã™ã‚‹ã‚­ãƒ¼åã®å–å¾—(è¤‡æ•°) */
-			CNativeW**	ppcAssignedKeyList;
-			int			nAssignedKeyNum;
-			int			j;
-			nAssignedKeyNum = CKeyBind::GetKeyStrList(
-				G_AppInstance(),
-				m_pShareData->m_Common.m_sKeyBind.m_nKeyNameArrNum,
-				(KEYDATA*)m_pShareData->m_Common.m_sKeyBind.m_pKeyNameArr,
-				&ppcAssignedKeyList,
-				uItem
-			);
-			if( 0 < nAssignedKeyNum ){
-				for( j = 0; j < nAssignedKeyNum; ++j ){
-					if( j > 0 ){
-						cmemWork.AppendString(L" , ");
-					}
-					cmemWork.AppendNativeData( *ppcAssignedKeyList[j] );
-					delete ppcAssignedKeyList[j];
-				}
-				delete [] ppcAssignedKeyList;
-			}
-
-			const WCHAR* pszItemStr = cmemWork.GetStringPtr();
-
-			m_cStatusBar.SetStatusText(0, SBT_NOBORDERS, pszItemStr);
-		}
-		return 0;
-
-	case WM_DRAWITEM:
-		idCtl = (UINT) wParam;				/* ã‚³ãƒ³ãƒˆãƒ­ãƒ¼ãƒ«ã®ID */
-		lpdis = (DRAWITEMSTRUCT*) lParam;	/* é …ç›®æç”»æƒ…å ± */
-		if( IDW_STATUSBAR == idCtl ){
-			if( 5 == lpdis->itemID ){ // 2003.08.26 Moca idãŒãšã‚Œã¦ä½œç”»ã•ã‚Œãªã‹ã£ãŸ
-				int	nColor;
-				if( m_pShareData->m_sFlags.m_bRecordingKeyMacro	/* ã‚­ãƒ¼ãƒœãƒ¼ãƒ‰ãƒžã‚¯ãƒ­ã®è¨˜éŒ²ä¸­ */
-				 && m_pShareData->m_sFlags.m_hwndRecordingKeyMacro == GetHwnd()	/* ã‚­ãƒ¼ãƒœãƒ¼ãƒ‰ãƒžã‚¯ãƒ­ã‚’è¨˜éŒ²ä¸­ã®ã‚¦ã‚£ãƒ³ãƒ‰ã‚¦ */
-				){
-					nColor = COLOR_BTNTEXT;
-				}else{
-					nColor = COLOR_3DSHADOW;
-				}
-				::SetTextColor( lpdis->hDC, ::GetSysColor( nColor ) );
-				::SetBkMode( lpdis->hDC, TRANSPARENT );
-
-				// 2003.08.26 Moca ä¸Šä¸‹ä¸­å¤®ä½ç½®ã«ä½œç”»
-				TEXTMETRIC tm;
-				::GetTextMetrics( lpdis->hDC, &tm );
-				int y = ( lpdis->rcItem.bottom - lpdis->rcItem.top - tm.tmHeight + 1 ) / 2 + lpdis->rcItem.top;
-				::TextOutW(lpdis->hDC, lpdis->rcItem.left, y, PSZ_ARGS(L"REC"));
-				if( COLOR_BTNTEXT == nColor ){
-					::TextOutW(lpdis->hDC, lpdis->rcItem.left + 1, y, PSZ_ARGS(L"REC"));
-				}
-			}
-			return 0;
-		}
-		return FALSE;
-	case WM_PAINT:
-		return OnPaint( hwnd, uMsg, wParam, lParam );
-
-	case WM_PASTE:
-		return GetActiveView().GetCommander().HandleCommand( F_PASTE, true, 0, 0, 0, 0 );
-
-	case WM_COPY:
-		return GetActiveView().GetCommander().HandleCommand( F_COPY, true, 0, 0, 0, 0 );
-
-	case WM_HELP:
-		if (const auto lphi = (LPHELPINFO) lParam; lphi && HELPINFO_MENUITEM == lphi->iContextType) {
-			MyWinHelp( hwnd, HELP_CONTEXT, FuncID_To_HelpContextID( (EFunctionCode)lphi->iCtrlId ) );
-		}
-		return TRUE;
-
-	case WM_ACTIVATEAPP:
-		m_bIsActiveApp = (wParam != 0);	// è‡ªã‚¢ãƒ—ãƒªãŒã‚¢ã‚¯ãƒ†ã‚£ãƒ–ã‹ã©ã†ã‹
-
-		// ã‚¢ã‚¯ãƒ†ã‚£ãƒ–åŒ–ãªã‚‰ç·¨é›†ã‚¦ã‚£ãƒ³ãƒ‰ã‚¦ãƒªã‚¹ãƒˆã®å…ˆé ­ã«ç§»å‹•ã™ã‚‹		// 2007.04.08 ryoji WM_SETFOCUS ã‹ã‚‰ç§»å‹•
-		if( m_bIsActiveApp ){
-			CAppNodeGroupHandle(0).AddEditWndList( GetHwnd() );	// ãƒªã‚¹ãƒˆç§»å‹•å‡¦ç†
-
-			// 2009.01.17 nasukoji	ãƒ›ã‚¤ãƒ¼ãƒ«ã‚¹ã‚¯ãƒ­ãƒ¼ãƒ«æœ‰ç„¡çŠ¶æ…‹ã‚’ã‚¯ãƒªã‚¢
-			ClearMouseState();
-		}
-
-		// ã‚­ãƒ£ãƒ—ã‚·ãƒ§ãƒ³è¨­å®šã€ã‚¿ã‚¤ãƒžãƒ¼ON/OFF		// 2007.03.08 ryoji WM_ACTIVATEã‹ã‚‰ç§»å‹•
-		UpdateCaption();
-		m_cFuncKeyWnd.Timer_ONOFF( m_bIsActiveApp ); // 20060126 aroka
-		this->Timer_ONOFF( m_bIsActiveApp ); // 20060128 aroka
-
-		return 0L;
-
-	case WM_ENABLE:
-		// å³ãƒ‰ãƒ­ãƒƒãƒ—ãƒ•ã‚¡ã‚¤ãƒ«ã®å—ã‘å…¥ã‚Œè¨­å®šï¼è§£é™¤	// 2009.01.09 ryoji
-		// Note: DragAcceptFilesã‚’é©ç”¨ã—ãŸå·¦ãƒ‰ãƒ­ãƒƒãƒ—ã«ã¤ã„ã¦ã¯ Enable/Disable ã§è‡ªå‹•çš„ã«å—ã‘å…¥ã‚Œè¨­å®šï¼è§£é™¤ãŒåˆ‡ã‚Šæ›¿ã‚ã‚‹
-		if( (BOOL)wParam ){
-			m_pcDropTarget->Register_DropTarget( m_hWnd );
-		}else{
-			m_pcDropTarget->Revoke_DropTarget();
-		}
-		return 0L;
-
-	case WM_WINDOWPOSCHANGED:
-		// ãƒãƒƒãƒ—ã‚¢ãƒƒãƒ—ã‚¦ã‚£ãƒ³ãƒ‰ã‚¦ã®è¡¨ç¤ºåˆ‡æ›¿æŒ‡ç¤ºã‚’ãƒã‚¹ãƒˆã™ã‚‹	// 2007.10.22 ryoji
-		// ãƒ»WM_SHOWWINDOWã¯ã™ã¹ã¦ã®è¡¨ç¤ºåˆ‡æ›¿ã§å‘¼ã°ã‚Œã‚‹ã‚ã‘ã§ã¯ãªã„ã®ã§WM_WINDOWPOSCHANGEDã§å‡¦ç†
-		//   ï¼ˆã‚¿ãƒ–ã‚°ãƒ«ãƒ¼ãƒ—è§£é™¤ãªã©ã®è¨­å®šå¤‰æ›´æ™‚ã¯WM_SHOWWINDOWã¯å‘¼ã°ã‚Œãªã„ï¼‰
-		// ãƒ»å³æ™‚åˆ‡æ›¿ã ã¨ã‚¿ãƒ–åˆ‡æ›¿ã«å¹²æ¸‰ã—ã¦å…ƒã®ã‚¿ãƒ–ã«æˆ»ã£ã¦ã—ã¾ã†ã“ã¨ãŒã‚ã‚‹ã®ã§å¾Œã§åˆ‡ã‚Šæ›¿ãˆã‚‹
-		if (const auto pwp = (WINDOWPOS*)lParam;
-			pwp->flags & SWP_SHOWWINDOW)
-			::PostMessage( hwnd, MYWM_SHOWOWNEDPOPUPS, TRUE, 0 );
-		else if( pwp->flags & SWP_HIDEWINDOW )
-			::PostMessage( hwnd, MYWM_SHOWOWNEDPOPUPS, FALSE, 0 );
-
-		return ::DefWindowProc( hwnd, uMsg, wParam, lParam );
-
-	case MYWM_SHOWOWNEDPOPUPS:
-		::ShowOwnedPopups( m_hWnd, (BOOL)wParam );	// 2007.10.22 ryoji
-		return 0L;
-
-	case WM_SIZE:
-//		MYTRACE( L"WM_SIZE\n" );
-		/* WM_SIZE å‡¦ç† */
-		if( SIZE_MINIMIZED == wParam ){
-			this->UpdateCaption();
-		}
-		return OnSize( wParam, lParam );
-
-	//From here 2003.05.31 MIK
-	case WM_MOVE:
-		// From Here 2004.05.13 Moca ã‚¦ã‚£ãƒ³ãƒ‰ã‚¦ä½ç½®ç¶™æ‰¿
-		//	æœ€å¾Œã®ä½ç½®ã‚’å¾©å…ƒã™ã‚‹ãŸã‚ï¼Œç§»å‹•ã•ã‚Œã‚‹ãŸã³ã«å…±æœ‰ãƒ¡ãƒ¢ãƒªã«ä½ç½®ã‚’ä¿å­˜ã™ã‚‹ï¼Ž
-		if (WINSIZEMODE_SAVE == m_pShareData->m_Common.m_sWindow.m_eSaveWindowPos &&
-			!::IsZoomed(hWnd) &&
-			!::IsIconic(hWnd)) {
-				// 2005.11.23 Moca ãƒ¯ãƒ¼ã‚¯ã‚¨ãƒªã‚¢åº§æ¨™ã ã¨ãšã‚Œã‚‹ã®ã§ã‚¹ã‚¯ãƒªãƒ¼ãƒ³åº§æ¨™ã«å¤‰æ›´
-				// Aero Snapã§ç¸¦æ–¹å‘æœ€å¤§åŒ–ã§çµ‚äº†ã—ã¦æ¬¡å›žèµ·å‹•ã™ã‚‹ã¨ãã¯å…ƒã®ã‚µã‚¤ã‚ºã«ã™ã‚‹å¿…è¦ãŒã‚ã‚‹ã®ã§ã€
-				// GetWindowRect()ã§ã¯ãªãGetWindowPlacement()ã§å¾—ãŸãƒ¯ãƒ¼ã‚¯ã‚¨ãƒªã‚¢åº§æ¨™ã‚’ã‚¹ã‚¯ãƒªãƒ¼ãƒ³åº§æ¨™ã«å¤‰æ›ã—ã¦è¨˜æ†¶ã™ã‚‹	// 2009.09.02 ryoji
-				RECT rcWin;
-				WINDOWPLACEMENT wp;
-				wp.length = sizeof(wp);
-				::GetWindowPlacement( GetHwnd(), &wp );	// ãƒ¯ãƒ¼ã‚¯ã‚¨ãƒªã‚¢åº§æ¨™
-				rcWin = wp.rcNormalPosition;
-				RECT rcWork, rcMon;
-				GetMonitorWorkRect( GetHwnd(), &rcWork, &rcMon );
-				::OffsetRect(&rcWin, rcWork.left - rcMon.left, rcWork.top - rcMon.top);	// ã‚¹ã‚¯ãƒªãƒ¼ãƒ³åº§æ¨™ã«å¤‰æ›
-				m_pShareData->m_Common.m_sWindow.m_nWinPosX = rcWin.left;
-				m_pShareData->m_Common.m_sWindow.m_nWinPosY = rcWin.top;
-		}
-		// To Here 2004.05.13 Moca ã‚¦ã‚£ãƒ³ãƒ‰ã‚¦ä½ç½®ç¶™æ‰¿
-		return DefWindowProc( hwnd, uMsg, wParam, lParam );
-	//To here 2003.05.31 MIK
-	case WM_SYSCOMMAND:
-		if ((wParam & 0xFFF0) == SC_COPY_DOCUMENT_FILENAME) {
-			return GetActiveView().GetCommander().HandleCommand(F_COPYFNAME, true, 0, 0, 0, 0);
-		}
-		if ((wParam & 0xFFF0) == SC_COPY_DOCUMENT_FULL_PATH) {
-			return GetActiveView().GetCommander().HandleCommand(F_COPYPATH, true, 0, 0, 0, 0);
-		}
-		// ã‚¿ãƒ–ã¾ã¨ã‚è¡¨ç¤ºã§ã¯é–‰ã˜ã‚‹å‹•ä½œã¯ã‚ªãƒ—ã‚·ãƒ§ãƒ³æŒ‡å®šã«å¾“ã†	// 2006.02.13 ryoji
-		//	Feb. 11, 2007 genta å‹•ä½œã‚’é¸ã¹ã‚‹ã‚ˆã†ã«(MDIé¢¨ã¨å¾“æ¥å‹•ä½œ)
-		// 2007.02.22 ryoji Alt+F4 ã®ãƒ‡ãƒ•ã‚©ãƒ«ãƒˆæ©Ÿèƒ½ã§ãƒ¢ãƒ¼ãƒ‰æ¯Žã®å‹•ä½œãŒå¾—ã‚‰ã‚Œã‚‹ã‚ˆã†ã«ãªã£ãŸ
-		if( wParam == SC_CLOSE ){
-			// å°åˆ·ãƒ—ãƒ¬ãƒ“ãƒ¥ãƒ¼ãƒ¢ãƒ¼ãƒ‰ã§ã‚¦ã‚£ãƒ³ãƒ‰ã‚¦ã‚’é–‰ã˜ã‚‹æ“ä½œã®ã¨ãã¯ãƒ—ãƒ¬ãƒ“ãƒ¥ãƒ¼ã‚’é–‰ã˜ã‚‹	// 2007.03.04 ryoji
-			if( m_pPrintPreview ){
-				PrintPreviewModeONOFF();	// å°åˆ·ãƒ—ãƒ¬ãƒ“ãƒ¥ãƒ¼ãƒ¢ãƒ¼ãƒ‰ã®ã‚ªãƒ³/ã‚ªãƒ•
-				return 0L;
-			}
-			OnCommand( 0, (WORD)CKeyBind::GetDefFuncCode( VK_F4, _ALT ), nullptr );
-			return 0L;
-		}
-		return DefWindowProc( hwnd, uMsg, wParam, lParam );
-#if 0
-	case WM_IME_COMPOSITION:
-		if ( lParam & GCS_RESULTSTR ) {
-			/* ãƒ¡ãƒƒã‚»ãƒ¼ã‚¸ã®é…é€ */
-			return Views_DispatchEvent( hwnd, uMsg, wParam, lParam );
-		}else{
-			return DefWindowProc( hwnd, uMsg, wParam, lParam );
-		}
-#endif
-	//case WM_KILLFOCUS:
-	case WM_CHAR:
-	case WM_IME_CHAR:
-	case WM_KEYUP:
-	case WM_SYSKEYUP:	// 2004.04.28 Moca ALT+ã‚­ãƒ¼ã®ã‚­ãƒ¼ãƒªãƒ”ãƒ¼ãƒˆå‡¦ç†ã®ãŸã‚è¿½åŠ 
-	case WM_ENTERMENULOOP:
-#if 0
-	case MYWM_IME_REQUEST:   /*  å†å¤‰æ›å¯¾å¿œ by minfu 2002.03.27  */ // 20020331 aroka
-#endif
-		if( GetActiveView().m_nAutoScrollMode ){
-			GetActiveView().AutoScrollExit();
-		}
-		/* ãƒ¡ãƒƒã‚»ãƒ¼ã‚¸ã®é…é€ */
-		return Views_DispatchEvent( hwnd, uMsg, wParam, lParam );
-
-	case WM_EXITMENULOOP:
-//		MYTRACE( L"WM_EXITMENULOOP\n" );
-		if( nullptr != m_cStatusBar.GetStatusHwnd() ){
-			m_cStatusBar.SetStatusText(0, SBT_NOBORDERS, L"");
-		}
-		/* ãƒ¡ãƒƒã‚»ãƒ¼ã‚¸ã®é…é€ */
-		return Views_DispatchEvent( hwnd, uMsg, wParam, lParam );
-
-	case WM_SETFOCUS:
-//		MYTRACE( L"WM_SETFOCUS\n" );
-
-		// Aug. 29, 2003 wmlhq & ryojiãƒ•ã‚¡ã‚¤ãƒ«ã®ã‚¿ã‚¤ãƒ ã‚¹ã‚¿ãƒ³ãƒ—ã®ãƒã‚§ãƒƒã‚¯å‡¦ç† OnTimer ã«ç§»è¡Œ
-		m_nTimerCount = 9;
-
-		// ãƒ“ãƒ¥ãƒ¼ã«ãƒ•ã‚©ãƒ¼ã‚«ã‚¹ã‚’ç§»å‹•ã™ã‚‹	// 2007.10.16 ryoji
-		if( !m_pPrintPreview ){
-			const bool focusFilterResults = m_bRealtimeFilterMode && m_hwndRealtimeFilterList &&
-				::IsWindowVisible(m_hwndRealtimeFilterList);
-			const bool focusCSVTable = m_bCSVTableMode && m_hwndCSVTable && ::IsWindowVisible(m_hwndCSVTable);
-			::SetFocus(focusFilterResults ? m_hwndRealtimeFilterList :
-				focusCSVTable ? m_hwndCSVTable : GetActiveView().GetHwnd());
-		}
-		lRes = 0;
-
-//@@@ 2002.01.14 YAZAKI å°åˆ·ãƒ—ãƒ¬ãƒ“ãƒ¥ãƒ¼ã‚’CPrintPreviewã«ç‹¬ç«‹ã•ã›ãŸã“ã¨ã«ã‚ˆã‚‹å¤‰æ›´
-		/* å°åˆ·ãƒ—ãƒ¬ãƒ“ãƒ¥ãƒ¼ãƒ¢ãƒ¼ãƒ‰ã®ã¨ãã¯ã€ã‚­ãƒ¼æ“ä½œã¯å…¨éƒ¨PrintPreviewBarã¸è»¢é€ */
-		if( m_pPrintPreview ){
-			m_pPrintPreview->SetFocusToPrintPreviewBar();
-		}
-
-		return lRes;
-
-	case WM_NOTIFY:
-		pnmh = (LPNMHDR) lParam;
-		if (!pnmh) return 0L;
-		{
-			LRESULT toolbarNotifyResult = 0;
-			if (m_cToolbar.HandleEnhancementToolbarNotify(pnmh, &toolbarNotifyResult))
-				return toolbarNotifyResult;
-		}
-		if (m_bRealtimeFilterMode && m_hwndRealtimeFilterList &&
-			pnmh->hwndFrom == m_hwndRealtimeFilterList && pnmh->code == LVN_GETDISPINFOW) {
-			auto* display = reinterpret_cast<NMLVDISPINFOW*>(lParam);
-			if ((display->item.mask & LVIF_TEXT) != 0 && display->item.iItem >= 0 &&
-				GetDocument() && GetDocument()->m_uCurlSyntaxVersion == m_uRealtimeFilterDocumentVersion) {
-				const auto sourceLine = textfilter::SourceLineForVisibleIndex(
-					m_vRealtimeFilterVisibleRanges, static_cast<std::size_t>(display->item.iItem));
-				if (sourceLine && *sourceLine < m_vRealtimeFilterLineIndex.size()) {
-					const CDocLine* line = m_vRealtimeFilterLineIndex[*sourceLine];
-					if (line) {
-						try {
-							const std::size_t lineLength = static_cast<std::size_t>(line->GetLengthWithoutEOL());
-							m_strRealtimeFilterDisplayText = std::to_wstring(*sourceLine + 1) + L": ";
-							m_strRealtimeFilterDisplayText.append(line->GetPtr(), lineLength);
-							display->item.pszText = m_strRealtimeFilterDisplayText.data();
-						} catch (...) {
-							m_strRealtimeFilterDisplayText.clear();
-							display->item.pszText = m_strRealtimeFilterDisplayText.data();
-						}
-					}
-				}
-			}
-			return 0;
-		}
-		if (m_bRealtimeFilterMode && m_hwndRealtimeFilterList &&
-			pnmh->hwndFrom == m_hwndRealtimeFilterList &&
-			(pnmh->code == NM_DBLCLK || pnmh->code == LVN_KEYDOWN)) {
-			if (pnmh->code == LVN_KEYDOWN &&
-				reinterpret_cast<const NMLVKEYDOWN*>(lParam)->wVKey != VK_RETURN) return 0;
-			const int selected = pnmh->code == NM_DBLCLK
-				? reinterpret_cast<const NMITEMACTIVATE*>(lParam)->iItem
-				: ListView_GetNextItem(m_hwndRealtimeFilterList, -1, LVNI_SELECTED | LVNI_FOCUSED);
-			if (selected >= 0 && GetDocument() &&
-				GetDocument()->m_uCurlSyntaxVersion == m_uRealtimeFilterDocumentVersion) {
-				const auto sourceLine = textfilter::SourceLineForVisibleIndex(
-					m_vRealtimeFilterVisibleRanges, static_cast<std::size_t>(selected));
-				if (sourceLine && *sourceLine < m_vRealtimeFilterLineIndex.size()) {
-					CloseRealtimeFilter();
-					CLayoutPoint position;
-					GetDocument()->m_cLayoutMgr.LogicToLayout(
-						CLogicPoint(CLogicInt(0), CLogicInt(*sourceLine)), &position);
-					CEditView& view = GetActiveView();
-					view.GetCaret().MoveCursor(position, true);
-					view.GetCaret().m_nCaretPosX_Prev = position.x;
-					::SetFocus(view.GetHwnd());
-					view.Redraw();
-				}
-			}
-			return 0;
-		}
-		if (m_hwndCSVTable && pnmh->hwndFrom == m_hwndCSVTable && pnmh->code == NM_RCLICK) {
-			const auto* activate = reinterpret_cast<const NMITEMACTIVATE*>(lParam);
-			if (activate->iSubItem > 0) m_nCSVCurrentColumn = activate->iSubItem;
-			POINT screenPoint{};
-			::GetCursorPos(&screenPoint);
-			ShowCSVTableContextMenu(screenPoint, activate->iItem, activate->iSubItem);
-			return 0;
-		}
-		if (m_hwndCSVTable && pnmh->hwndFrom == m_hwndCSVTable && pnmh->code == LVN_GETDISPINFOW && m_csvTableModel) {
-			auto* display = reinterpret_cast<NMLVDISPINFOW*>(lParam);
-			if ((display->item.mask & LVIF_TEXT) != 0 && display->item.iItem >= 0) {
-				try {
-					if (display->item.iSubItem == 0) {
-						m_csvTableDisplayText = std::to_wstring(static_cast<std::size_t>(display->item.iItem) + 1);
-					} else {
-						const std::size_t sourceRow = CSVSourceRow(static_cast<std::size_t>(display->item.iItem));
-						m_csvTableDisplayText = sourceRow < m_csvTableModel->RowCount()
-							? m_csvTableModel->CellText(sourceRow, static_cast<std::size_t>(display->item.iSubItem - 1))
-							: std::wstring{};
-						std::replace(m_csvTableDisplayText.begin(), m_csvTableDisplayText.end(), L'\r', L' ');
-						std::replace(m_csvTableDisplayText.begin(), m_csvTableDisplayText.end(), L'\n', L' ');
-					}
-				} catch (...) {
-					m_csvTableDisplayText.clear();
-				}
-				display->item.pszText = m_csvTableDisplayText.data();
-			}
-			return 0;
-		}
-		if (m_hwndCSVTable && pnmh->hwndFrom == m_hwndCSVTable && pnmh->code == NM_CLICK) {
-			const auto* click = reinterpret_cast<const NMITEMACTIVATE*>(lParam);
-			if (click->iSubItem > 0) m_nCSVCurrentColumn = click->iSubItem;
-			::SetTimer(GetHwnd(), IDT_CSV_SELECTION_STATS, 150, nullptr);
-			return 0;
-		}
-		if (m_hwndCSVTable && pnmh->hwndFrom == m_hwndCSVTable && pnmh->code == LVN_ITEMCHANGED) {
-			const auto* change = reinterpret_cast<const NMLISTVIEW*>(lParam);
-			if ((change->uChanged & LVIF_STATE) != 0 &&
-				((change->uOldState ^ change->uNewState) & LVIS_SELECTED) != 0) {
-				::SetTimer(GetHwnd(), IDT_CSV_SELECTION_STATS, 150, nullptr);
-			}
-			return 0;
-		}
-		if (m_hwndCSVTable && pnmh->hwndFrom == m_hwndCSVTable && pnmh->code == NM_DBLCLK) {
-			const auto* activate = reinterpret_cast<const NMITEMACTIVATE*>(lParam);
-			if (activate->iItem >= 0 && activate->iSubItem > 0) {
-				m_nCSVCurrentColumn = activate->iSubItem;
-				BeginCSVCellEdit(activate->iItem, activate->iSubItem);
-			}
-			return 0;
-		}
-		if (m_hwndCSVTable && pnmh->hwndFrom == m_hwndCSVTable && pnmh->code == LVN_KEYDOWN) {
-			const auto* key = reinterpret_cast<const NMLVKEYDOWN*>(lParam);
-			if (key->wVKey == VK_F2) {
-				const int row = ListView_GetNextItem(m_hwndCSVTable, -1, LVNI_FOCUSED);
-				if (row >= 0) BeginCSVCellEdit(row, m_nCSVCurrentColumn);
-				return 0;
-			}
-		}
-		if (m_hwndCSVTable && pnmh->hwndFrom == ListView_GetHeader(m_hwndCSVTable) &&
-			pnmh->code == NM_RCLICK) {
-			POINT point{};
-			::GetCursorPos(&point);
-			HWND header = ListView_GetHeader(m_hwndCSVTable);
-			POINT clientPoint = point;
-			::ScreenToClient(header, &clientPoint);
-			HDHITTESTINFO hit{};
-			hit.pt = clientPoint;
-			::SendMessageW(header, HDM_HITTEST, 0, reinterpret_cast<LPARAM>(&hit));
-			if (hit.iItem > 0) {
-				ShowCSVFilterMenu(static_cast<std::size_t>(hit.iItem - 1), point);
-			}
-			return 0;
-		}
-		if (m_hwndCSVTable && pnmh->hwndFrom == ListView_GetHeader(m_hwndCSVTable) &&
-			pnmh->code == HDN_ENDTRACKW) {
-			const auto* headerResize = reinterpret_cast<const NMHEADERW*>(lParam);
-			if (headerResize->iItem > 0 && headerResize->iItem <= 512 && headerResize->pitem) {
-				auto& widths = csvtable::GetUserSettings().columnWidths;
-				const std::size_t column = static_cast<std::size_t>(headerResize->iItem - 1);
-				if (widths.size() <= column) widths.resize(column + 1, 0);
-				widths[column] = static_cast<int>(std::clamp<LONG>(DpiUnscaleX(headerResize->pitem->cxy), 24L, 4000L));
-			}
-			return 0;
-		}
-		if (m_hwndCSVTable && pnmh->hwndFrom == ListView_GetHeader(m_hwndCSVTable) &&
-			(pnmh->code == HDN_ITEMCLICKW || pnmh->code == HDN_ITEMCLICK)) {
-			const auto* headerClick = reinterpret_cast<const NMHEADERW*>(lParam);
-			if (headerClick->iItem > 0) {
-				const int focusedRow = ListView_GetNextItem(m_hwndCSVTable, -1, LVNI_FOCUSED);
-				m_nCSVSortPendingSourceRow = focusedRow >= 0
-					? static_cast<int>(CSVSourceRow(static_cast<std::size_t>(focusedRow)))
-					: -1;
-				const int column = headerClick->iItem - 1;
-				m_nCSVCurrentColumn = column + 1;
-				::SetTimer(GetHwnd(), IDT_CSV_SELECTION_STATS, 150, nullptr);
-				const bool addSortKey = (::GetKeyState(VK_SHIFT) & 0x8000) != 0;
-			auto key = std::find_if(m_vCSVSortKeys.begin(), m_vCSVSortKeys.end(),
-				[column](const csvtable::SortKey& item) { return item.column == static_cast<std::size_t>(column); });
-			if (!addSortKey) {
-				const bool toggleDescending = m_vCSVSortKeys.size() == 1 && key != m_vCSVSortKeys.end();
-				const csvtable::SortKind kind = key != m_vCSVSortKeys.end()
-					? key->kind : csvtable::SortKind::String;
-				const bool descending = toggleDescending && !key->descending;
-				m_vCSVSortKeys.assign(1, { static_cast<std::size_t>(column), kind, descending });
-			} else if (key == m_vCSVSortKeys.end()) {
-				m_vCSVSortKeys.push_back({ static_cast<std::size_t>(column), csvtable::SortKind::String, false });
-			} else {
-				key->descending = !key->descending;
-			}
-				m_nCSVPendingEditRow = m_nCSVPendingEditColumn = -1;
-				UpdateCSVSortIndicator();
-				ScheduleCSVTableQuery();
-			}
-			return 0;
-		}
-		if (m_hwndCurlSyntaxErrorList && pnmh->hwndFrom == m_hwndCurlSyntaxErrorList && pnmh->code == NM_DBLCLK) {
-			const int selected = ListView_GetNextItem(m_hwndCurlSyntaxErrorList, -1, LVNI_SELECTED);
-			if (selected >= 0) {
-				LVITEMW item{};
-				item.mask = LVIF_PARAM;
-				item.iItem = selected;
-				if (ListView_GetItem(m_hwndCurlSyntaxErrorList, &item)) {
-					if (m_bCSVValidationListActive) GoToCSVValidationDiagnostic(static_cast<std::size_t>(item.lParam));
-					else GoToCurlSyntaxDiagnostic(static_cast<size_t>(item.lParam));
-				}
-			}
-			return 0;
-		}
-		//	From Here Feb. 15, 2004 genta
-		//	ã‚¹ãƒ†ãƒ¼ã‚¿ã‚¹ãƒãƒ¼ã®ãƒ€ãƒ–ãƒ«ã‚¯ãƒªãƒƒã‚¯ã§ãƒ¢ãƒ¼ãƒ‰åˆ‡æ›¿ãŒã§ãã‚‹ã‚ˆã†ã«ã™ã‚‹
-		if( m_cStatusBar.GetStatusHwnd() && pnmh->hwndFrom == m_cStatusBar.GetStatusHwnd() ){
-			if( pnmh->code == NM_DBLCLK ){
-				LPNMMOUSE mp = (LPNMMOUSE) lParam;
-				if( mp->dwItemSpec == 6 ){	//	ä¸Šæ›¸ã/æŒ¿å…¥
-					GetDocument()->HandleCommand( F_CHGMOD_INS );
-				}
-				else if( mp->dwItemSpec == 5 ){	//	ãƒžã‚¯ãƒ­ã®è¨˜éŒ²é–‹å§‹ãƒ»çµ‚äº†
-					GetDocument()->HandleCommand( F_RECKEYMACRO );
-				}
-				else if( mp->dwItemSpec == 1 ){	//	æ¡ä½ç½®â†’è¡Œç•ªå·ã‚¸ãƒ£ãƒ³ãƒ—
-					GetDocument()->HandleCommand( F_JUMP_DIALOG );
-				}
-				else if( mp->dwItemSpec == 3 ){	//	æ–‡å­—ã‚³ãƒ¼ãƒ‰â†’å„ç¨®ã‚³ãƒ¼ãƒ‰
-					ShowCodeBox( GetHwnd(), GetDocument() );
-				}
-				else if( mp->dwItemSpec == 4 ){	//	æ–‡å­—ã‚³ãƒ¼ãƒ‰ã‚»ãƒƒãƒˆâ†’æ–‡å­—ã‚³ãƒ¼ãƒ‰ã‚»ãƒƒãƒˆæŒ‡å®š
-					GetDocument()->HandleCommand( F_CHG_CHARSET );
-				}
-			}
-			else if( pnmh->code == NM_RCLICK ){
-				LPNMMOUSE mp = (LPNMMOUSE) lParam;
-				if( mp->dwItemSpec == 2 ){	//	å…¥åŠ›æ”¹è¡Œãƒ¢ãƒ¼ãƒ‰
-					m_cMenuDrawer.ResetContents();
-					HMENU hMenuPopUp = ::CreatePopupMenu();
-					m_cMenuDrawer.MyAppendMenu( hMenuPopUp, MF_BYPOSITION | MF_STRING, F_CHGMOD_EOL_CRLF,
-						LS( F_CHGMOD_EOL_CRLF ), L"C" ); // å…¥åŠ›æ”¹è¡Œã‚³ãƒ¼ãƒ‰æŒ‡å®š(CRLF)
-					m_cMenuDrawer.MyAppendMenu( hMenuPopUp, MF_BYPOSITION | MF_STRING, F_CHGMOD_EOL_LF,
-						LS( F_CHGMOD_EOL_LF ), L"L" ); // å…¥åŠ›æ”¹è¡Œã‚³ãƒ¼ãƒ‰æŒ‡å®š(LF)
-					m_cMenuDrawer.MyAppendMenu( hMenuPopUp, MF_BYPOSITION | MF_STRING, F_CHGMOD_EOL_CR,
-						LS( F_CHGMOD_EOL_CR ), L"R" ); // å…¥åŠ›æ”¹è¡Œã‚³ãƒ¼ãƒ‰æŒ‡å®š(CR)
-					// æ‹¡å¼µEOLãŒæœ‰åŠ¹ã®æ™‚ã ã‘è¡¨ç¤º
-					if( GetDllShareData().m_Common.m_sEdit.m_bEnableExtEol ){
-						m_cMenuDrawer.MyAppendMenu( hMenuPopUp, MF_BYPOSITION | MF_STRING, F_CHGMOD_EOL_NEL,
-							LS(STR_EDITWND_MENU_NEL), L"", TRUE, -2 ); // å…¥åŠ›æ”¹è¡Œã‚³ãƒ¼ãƒ‰æŒ‡å®š(NEL)
-						m_cMenuDrawer.MyAppendMenu( hMenuPopUp, MF_BYPOSITION | MF_STRING, F_CHGMOD_EOL_LS,
-							LS(STR_EDITWND_MENU_LS), L"", TRUE, -2 ); // å…¥åŠ›æ”¹è¡Œã‚³ãƒ¼ãƒ‰æŒ‡å®š(LS)
-						m_cMenuDrawer.MyAppendMenu( hMenuPopUp, MF_BYPOSITION | MF_STRING, F_CHGMOD_EOL_PS,
-							LS(STR_EDITWND_MENU_PS), L"", TRUE, -2 ); // å…¥åŠ›æ”¹è¡Œã‚³ãƒ¼ãƒ‰æŒ‡å®š(PS)
-					}
-
-					//	mp->ptã¯ã‚¹ãƒ†ãƒ¼ã‚¿ã‚¹ãƒãƒ¼å†…éƒ¨ã®åº§æ¨™ãªã®ã§ï¼Œã‚¹ã‚¯ãƒªãƒ¼ãƒ³åº§æ¨™ã¸ã®å¤‰æ›ãŒå¿…è¦
-					POINT	po = mp->pt;
-					::ClientToScreen( m_cStatusBar.GetStatusHwnd(), &po );
-					EFunctionCode nId = (EFunctionCode)::TrackPopupMenu(
-						hMenuPopUp,
-						TPM_CENTERALIGN
-						| TPM_BOTTOMALIGN
-						| TPM_RETURNCMD
-						| TPM_LEFTBUTTON
-						,
-						po.x,
-						po.y,
-						0,
-						GetHwnd(),
-						nullptr
-					);
-					::DestroyMenu( hMenuPopUp );
-					EEolType nEOLCode;
-					switch(nId){
-					case F_CHGMOD_EOL_CRLF:	nEOLCode = EEolType::cr_and_lf; break;
-					case F_CHGMOD_EOL_CR:	nEOLCode = EEolType::carriage_return; break;
-					case F_CHGMOD_EOL_LF:	nEOLCode = EEolType::line_feed; break;
-					case F_CHGMOD_EOL_NEL:	nEOLCode = EEolType::next_line; break;
-					case F_CHGMOD_EOL_PS:	nEOLCode = EEolType::paragraph_separator; break;
-					case F_CHGMOD_EOL_LS:	nEOLCode = EEolType::line_separator; break;
-					default:
-						nEOLCode = EEolType::none;
-					}
-					if( !CEol::IsNone( nEOLCode ) ){
-						GetActiveView().GetCommander().HandleCommand( F_CHGMOD_EOL, true, static_cast<LPARAM>(nEOLCode), 0, 0, 0 );
-					}
-				}
-			}
-			return 0L;
-		}
-		//	To Here Feb. 15, 2004 genta
-
-		switch( pnmh->code ){
-		// 2007.09.08 kobake TTN_NEEDTEXTã®å‡¦ç†ã‚’Aç‰ˆã¨Wç‰ˆã«åˆ†ã‘ã¦æ˜Žç¤ºçš„ã«å‡¦ç†ã™ã‚‹ã‚ˆã†ã«ã—ã¾ã—ãŸã€‚
-		//                   â€»ãƒ†ã‚­ã‚¹ãƒˆãŒ80æ–‡å­—ã‚’è¶…ãˆãã†ãªã‚‰TOOLTIPTEXT::lpszTextã‚’åˆ©ç”¨ã—ã¦ãã ã•ã„ã€‚
-		// 2008.11.03 syat   çŸ©å½¢ç¯„å›²é¸æŠžé–‹å§‹ã®ãƒ„ãƒ¼ãƒ«ãƒãƒƒãƒ—ã§80æ–‡å­—è¶…ãˆã¦ã„ãŸã®ã§lpszTextã«å¤‰æ›´ã€‚
-		case TTN_NEEDTEXT:
-			{
-				static WCHAR szText[256];
-				memset(szText, 0, sizeof(szText));
-
-				//ãƒ„ãƒ¼ãƒ«ãƒãƒƒãƒ—ãƒ†ã‚­ã‚¹ãƒˆå–å¾—ã€è¨­å®š
-				LPTOOLTIPTEXT lptip = (LPTOOLTIPTEXT)pnmh;
-				if (!m_cToolbar.GetEnhancementTooltipText(lptip->hdr.hwndFrom, lptip->hdr.idFrom,
-					szText, std::size(szText))) {
-					GetTooltipText(szText, int(std::size(szText)), lptip->hdr.idFrom);
-				}
-				lptip->lpszText = szText;
-			}
-			break;
-
-		case TBN_DROPDOWN:
-			{
-				int	nId;
-				nId = CreateFileDropDownMenu( pnmh->hwndFrom );
-				if( nId != 0 ) OnCommand( (WORD)0 /*ãƒ¡ãƒ‹ãƒ¥ãƒ¼*/, (WORD)nId, nullptr );
-			}
-			return FALSE;
-		default:
-			break;
-		}
-		return 0L;
-	case WM_COMMAND:
-		// Toolbar visibility menu commands are consumed by CMainToolBar. Keep
-		// them out of the editor command dispatcher even if common-controls
-		// forwards a selection despite TPM_RETURNCMD | TPM_NONOTIFY.
-		if (HIWORD(wParam) == 0 && lParam == 0 &&
-			LOWORD(wParam) >= 0xE601 && LOWORD(wParam) <= 0xE606) return 0L;
-		OnCommand( HIWORD(wParam), LOWORD(wParam), (HWND) lParam );
-		return 0L;
-	case WM_INITMENU:
-		if ((HMENU)wParam == ::GetSystemMenu(hwnd, FALSE)) {
-			EnsureTitleBarCopyMenu(hwnd,
-				GetDocument() && GetDocument()->m_cDocFile.GetFilePathClass().IsValidPath());
-		}
-		return ::DefWindowProc(hwnd, uMsg, wParam, lParam);
-	case WM_INITMENUPOPUP:
-		if ((HMENU)wParam == ::GetSystemMenu(hwnd, FALSE)) {
-			EnsureTitleBarCopyMenu(hwnd,
-				GetDocument() && GetDocument()->m_cDocFile.GetFilePathClass().IsValidPath());
-		}
-		InitMenu( (HMENU)wParam, (UINT)LOWORD( lParam ), (BOOL)HIWORD( lParam ) );
-		return 0L;
-	case WM_DROPFILES:
-		/* ãƒ•ã‚¡ã‚¤ãƒ«ãŒãƒ‰ãƒ­ãƒƒãƒ—ã•ã‚ŒãŸ */
-		OnDropFiles( (HDROP) wParam );
-		return 0L;
-	case WM_QUERYENDSESSION:	//OSã®çµ‚äº†
-		if( OnClose( nullptr, false ) ){
-			::DestroyWindow( hwnd );
-			return TRUE;
-		}
-		else{
-			return FALSE;
-		}
-	case WM_CLOSE:
-		if( OnClose( nullptr, false ) ){
-			::DestroyWindow( hwnd );
-		}
-		return 0L;
-	case WM_DESTROY:
-		::KillTimer(GetHwnd(), IDT_CURL_SYNTAX);
-			::KillTimer(GetHwnd(), IDT_REALTIME_FILTER_SCAN);
-		if (m_pRealtimeFilterService) m_pRealtimeFilterService->Cancel();
-		if (m_pCurlSyntaxCheckService) m_pCurlSyntaxCheckService->Cancel();
-		if (m_pCSVTableParseService) m_pCSVTableParseService->Cancel();
-		if (m_pCSVTableQueryService) m_pCSVTableQueryService->Cancel();
-		if (m_pCSVValidationService) m_pCSVValidationService->Cancel();
-		if( m_pShareData->m_sFlags.m_bRecordingKeyMacro ){					/* ã‚­ãƒ¼ãƒœãƒ¼ãƒ‰ãƒžã‚¯ãƒ­ã®è¨˜éŒ²ä¸­ */
-			if( m_pShareData->m_sFlags.m_hwndRecordingKeyMacro == GetHwnd() ){	/* ã‚­ãƒ¼ãƒœãƒ¼ãƒ‰ãƒžã‚¯ãƒ­ã‚’è¨˜éŒ²ä¸­ã®ã‚¦ã‚£ãƒ³ãƒ‰ã‚¦ */
-				m_pShareData->m_sFlags.m_bRecordingKeyMacro = FALSE;			/* ã‚­ãƒ¼ãƒœãƒ¼ãƒ‰ãƒžã‚¯ãƒ­ã®è¨˜éŒ²ä¸­ */
-				m_pShareData->m_sFlags.m_hwndRecordingKeyMacro = nullptr;		/* ã‚­ãƒ¼ãƒœãƒ¼ãƒ‰ãƒžã‚¯ãƒ­ã‚’è¨˜éŒ²ä¸­ã®ã‚¦ã‚£ãƒ³ãƒ‰ã‚¦ */
-			}
-		}
-
-		/* ã‚¿ã‚¤ãƒžãƒ¼ã‚’å‰Šé™¤ */
-		::KillTimer( GetHwnd(), IDT_TOOLBAR );
-
-		/* ãƒ‰ãƒ­ãƒƒãƒ—ã•ã‚ŒãŸãƒ•ã‚¡ã‚¤ãƒ«ã‚’å—ã‘å…¥ã‚Œã‚‹ã®ã‚’è§£é™¤ */
-		::DragAcceptFiles( hwnd, FALSE );
-		m_pcDropTarget->Revoke_DropTarget();	// å³ãƒœã‚¿ãƒ³ãƒ‰ãƒ­ãƒƒãƒ—ç”¨	// 2008.06.20 ryoji
-
-		/* ç·¨é›†ã‚¦ã‚£ãƒ³ãƒ‰ã‚¦ãƒªã‚¹ãƒˆã‹ã‚‰ã®å‰Šé™¤ */
-		CAppNodeGroupHandle(GetHwnd()).DeleteEditWndList( GetHwnd() );
-
-		if( m_pShareData->m_sHandles.m_hwndDebug == GetHwnd() ){
-			m_pShareData->m_sHandles.m_hwndDebug = nullptr;
-		}
-		m_hWnd = nullptr;
-
-		/* ç·¨é›†ã‚¦ã‚£ãƒ³ãƒ‰ã‚¦ã‚ªãƒ–ã‚¸ã‚§ã‚¯ãƒˆã‹ã‚‰ã®ã‚ªãƒ–ã‚¸ã‚§ã‚¯ãƒˆå‰Šé™¤è¦æ±‚ */
-		::PostMessageAny( m_pShareData->m_sHandles.m_hwndTray, MYWM_DELETE_ME, 0, 0 );
-
-		/* Windows ã«ã‚¹ãƒ¬ãƒƒãƒ‰ã®çµ‚äº†ã‚’è¦æ±‚ã—ã¾ã™ */
-		::PostQuitMessage( 0 );
-
-		return 0L;
-
-	case WM_THEMECHANGED:
-		// 2006.06.17 ryoji
-		// ãƒ“ã‚¸ãƒ¥ã‚¢ãƒ«ã‚¹ã‚¿ã‚¤ãƒ«ï¼ã‚¯ãƒ©ã‚·ãƒƒã‚¯ã‚¹ã‚¿ã‚¤ãƒ«ãŒåˆ‡ã‚Šæ›¿ã‚ã£ãŸã‚‰ãƒ„ãƒ¼ãƒ«ãƒãƒ¼ã‚’å†ä½œæˆã™ã‚‹
-		// ï¼ˆãƒ“ã‚¸ãƒ¥ã‚¢ãƒ«ã‚¹ã‚¿ã‚¤ãƒ«: Rebar æœ‰ã‚Šã€ã‚¯ãƒ©ã‚·ãƒƒã‚¯ã‚¹ã‚¿ã‚¤ãƒ«: Rebar ç„¡ã—ï¼‰
-		if( m_cToolbar.GetToolbarHwnd() ){
-			if( IsVisualStyle() == (nullptr == m_cToolbar.GetRebarHwnd()) ){
-				m_cToolbar.DestroyToolBar();
-				LayoutToolBar();
-				EndLayoutBars();
-			}
-		}
-		return 0L;
-
-	case MYWM_UIPI_CHECK:
-		/* ã‚¨ãƒ‡ã‚£ã‚¿ï¼ãƒˆãƒ¬ã‚¤é–“ã§ã®UIç‰¹æ¨©åˆ†é›¢ã®ç¢ºèªãƒ¡ãƒƒã‚»ãƒ¼ã‚¸ */	// 2007.06.07 ryoji
-		return LRESULT(lParam);
-
-	case MYWM_CLOSE:
-		/* ã‚¨ãƒ‡ã‚£ã‚¿ã¸ã®çµ‚äº†è¦æ±‚ */
-		if( FALSE != ( nRet = OnClose( (HWND)lParam,
-				PM_CLOSE_GREPNOCONFIRM == (PM_CLOSE_GREPNOCONFIRM & wParam) )) ){	// Jan. 23, 2002 genta è­¦å‘ŠæŠ‘åˆ¶
-			//ãƒ—ãƒ©ã‚°ã‚¤ãƒ³ï¼šDocumentCloseã‚¤ãƒ™ãƒ³ãƒˆå®Ÿè¡Œ
-			CJackManager::getInstance()->InvokePlugins( PP_DOCUMENT_CLOSE, &GetActiveView() );
-
-			//ãƒ—ãƒ©ã‚°ã‚¤ãƒ³ï¼šEditorEndã‚¤ãƒ™ãƒ³ãƒˆå®Ÿè¡Œ
-			CJackManager::getInstance()->InvokePlugins( PP_EDITOR_END, &GetActiveView() );
-
-			// ã‚¿ãƒ–ã¾ã¨ã‚è¡¨ç¤ºã§ã¯é–‰ã˜ã‚‹å‹•ä½œã¯ã‚ªãƒ—ã‚·ãƒ§ãƒ³æŒ‡å®šã«å¾“ã†	// 2006.02.13 ryoji
-			if (PM_CLOSE_EXIT != (PM_CLOSE_EXIT & wParam) &&	// å…¨çµ‚äº†è¦æ±‚ã§ãªã„å ´åˆ
-				// ã‚¿ãƒ–ã¾ã¨ã‚è¡¨ç¤ºã§(ç„¡é¡Œ)ã‚’æ®‹ã™æŒ‡å®šã®å ´åˆã€æ®‹ã‚¦ã‚£ãƒ³ãƒ‰ã‚¦ãŒï¼‘å€‹ãªã‚‰æ–°è¦ã‚¨ãƒ‡ã‚£ã‚¿ã‚’èµ·å‹•ã—ã¦çµ‚äº†ã™ã‚‹
-				m_pShareData->m_Common.m_sTabBar.m_bDispTabWnd &&
-				!m_pShareData->m_Common.m_sTabBar.m_bDispTabWndMultiWin &&
-				m_pShareData->m_Common.m_sTabBar.m_bTab_RetainEmptyWin
-					){
-					// è‡ªã‚°ãƒ«ãƒ¼ãƒ—å†…ã®æ®‹ã‚¦ã‚£ãƒ³ãƒ‰ã‚¦æ•°ã‚’èª¿ã¹ã‚‹	// 2007.06.20 ryoji
-					int nGroup = CAppNodeManager::getInstance()->GetEditNode( GetHwnd() )->GetGroup();
-					if( 1 == CAppNodeGroupHandle(nGroup).GetEditorWindowsNum() ){
-						EditNode* pEditNode = CAppNodeManager::getInstance()->GetEditNode( GetHwnd() );
-						if( pEditNode )
-							pEditNode->m_bClosing = TRUE;	// è‡ªåˆ†ã¯ã‚¿ãƒ–è¡¨ç¤ºã—ã¦ã‚‚ã‚‰ã‚ãªãã¦ã„ã„
-						SLoadInfo sLoadInfo;
-						sLoadInfo.cFilePath = L"";
-						sLoadInfo.eCharCode = CODE_NONE;
-						sLoadInfo.bViewMode = false;
-						CControlTray::OpenNewEditor(
-							G_AppInstance(),
-							GetHwnd(),
-							sLoadInfo,
-							nullptr,
-							true
-						);
-					}
-			}
-			::DestroyWindow( hwnd );
-		}
-		return nRet;
-	case MYWM_ALLOWACTIVATE:
-		::AllowSetForegroundWindow((DWORD)wParam);
-		return 0L;
-
-	case MYWM_GETFILEINFO:
-		/* ãƒˆãƒ¬ã‚¤ã‹ã‚‰ã‚¨ãƒ‡ã‚£ã‚¿ã¸ã®ç·¨é›†ãƒ•ã‚¡ã‚¤ãƒ«åè¦æ±‚é€šçŸ¥ */
-		pfi = (EditInfo*)&m_pShareData->m_sWorkBuffer.m_EditInfo_MYWM_GETFILEINFO;
-
-		/* ç·¨é›†ãƒ•ã‚¡ã‚¤ãƒ«æƒ…å ±ã‚’æ ¼ç´ */
-		GetDocument()->GetEditInfo( pfi );
-		return 0L;
-	case MYWM_CHANGESETTING:
-		/* è¨­å®šå¤‰æ›´ã®é€šçŸ¥ */
-		switch( (e_PM_CHANGESETTING_SELECT)lParam ){
-		case PM_CHANGESETTING_ALL: {
-			/* ãƒ€ãƒ¼ã‚¯ãƒ¢ãƒ¼ãƒ‰è¨­å®šã‚’åæ˜ ã™ã‚‹ */
-			{
-				if( (m_pShareData->m_Common.m_sWindow.m_bDarkMode != FALSE) != IsDarkModeActive() ){
-					ApplyDarkModeSetting(m_pShareData->m_Common.m_sWindow.m_bDarkMode);
-					// ã‚¿ã‚¤ãƒˆãƒ«ãƒãƒ¼ã¨ãƒ¡ãƒ‹ãƒ¥ãƒ¼ãƒãƒ¼ã‚’æ›´æ–°ã™ã‚‹
-					DarkMode::setDarkTitleBarEx(GetHwnd(), true);
-					DarkMode::setWindowMenuBarSubclass(GetHwnd());
-
-					// å­ã‚³ãƒ³ãƒˆãƒ­ãƒ¼ãƒ«ã®ãƒ†ãƒ¼ãƒžã‚’æ›´æ–°ã™ã‚‹
-					DarkMode::setChildCtrlsTheme(GetHwnd());
-
-					// ã‚¿ãƒ–ãƒãƒ¼ã®ãƒ†ãƒ¼ãƒžã‚’æ›´æ–°ã™ã‚‹ï¼ˆãƒ„ãƒ¼ãƒ«ãƒãƒƒãƒ—ç­‰ï¼‰
-					if( m_cTabWnd.GetHwnd() ){
-						m_cTabWnd.UpdateTheme();
-					}
-
-					// ã‚¨ãƒ‡ã‚£ãƒƒãƒˆãƒ“ãƒ¥ãƒ¼ã®WS_EX_STATICEDGEã‚’åˆ‡ã‚Šæ›¿ãˆã‚‹
-					for( int v = 0; v < GetAllViewCount(); v++ ){
-						HWND hwndView = GetView(v).GetHwnd();
-						DarkMode::setWindowExStyle(hwndView, !IsDarkModeActive(), WS_EX_STATICEDGE);
-						::SetWindowPos(hwndView, nullptr, 0, 0, 0, 0,
-							SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_FRAMECHANGED);
-					}
-
-					// ã‚¹ãƒ†ãƒ¼ã‚¿ã‚¹ãƒãƒ¼ã‚’å†ä½œæˆã™ã‚‹ï¼ˆã‚µãƒ–ã‚¯ãƒ©ã‚¹ã‚’æ›´æ–°ã™ã‚‹ãŸã‚ï¼‰
-					m_cStatusBar.DestroyStatusBar();
-				}
-			}
-
-			/* è¨€èªžã‚’é¸æŠžã™ã‚‹ */
-			CSelectLang::ChangeLang( GetDllShareData().m_Common.m_sWindow.m_szLanguageDll );
-			CShareData::getInstance()->RefreshString();
-
-			// 2015.08.20 ãƒ—ãƒªãƒ³ãƒˆãƒ—ãƒ¬ãƒ“ãƒ¥ãƒ¼ã®ã¨ãè¨­å®šã‚’å»¶æœŸã™ã‚‹(æˆ»ã‚‹ã¨ãé©ç”¨)
-			if (!m_pPrintPreview) {
-				// ãƒ¡ã‚¤ãƒ³ãƒ¡ãƒ‹ãƒ¥ãƒ¼	2010/5/16 Uchi
-				LayoutMainMenu();
-			}
-
-			// Oct 10, 2000 ao
-			/* è¨­å®šå¤‰æ›´æ™‚ã€ãƒ„ãƒ¼ãƒ«ãƒãƒ¼ã‚’å†ä½œæˆã™ã‚‹ã‚ˆã†ã«ã™ã‚‹ï¼ˆãƒãƒ¼ã®å†…å®¹å¤‰æ›´ã‚‚åæ˜ ï¼‰ */
-			m_cToolbar.DestroyToolBar();
-			LayoutToolBar();
-			// Oct 10, 2000 ao ã“ã“ã¾ã§
-
-			// 2008.10.05 nasukoji	éžã‚¢ã‚¯ãƒ†ã‚£ãƒ–ãªã‚¦ã‚£ãƒ³ãƒ‰ã‚¦ã®ãƒ„ãƒ¼ãƒ«ãƒãƒ¼ã‚’æ›´æ–°ã™ã‚‹
-			// ã‚¢ã‚¯ãƒ†ã‚£ãƒ–ãªã‚¦ã‚£ãƒ³ãƒ‰ã‚¦ã¯ã‚¿ã‚¤ãƒžã«ã‚ˆã‚Šæ›´æ–°ã•ã‚Œã‚‹ãŒã€ãã‚Œä»¥å¤–ã®ã‚¦ã‚£ãƒ³ãƒ‰ã‚¦ã¯
-			// ã‚¿ã‚¤ãƒžã‚’åœæ­¢ã•ã›ã¦ãŠã‚Šè¨­å®šå¤‰æ›´ã™ã‚‹ã¨å…¨éƒ¨æœ‰åŠ¹ã¨ãªã£ã¦ã—ã¾ã†ãŸã‚ã€ã“ã“ã§
-			// ãƒ„ãƒ¼ãƒ«ãƒãƒ¼ã‚’æ›´æ–°ã™ã‚‹
-			if( !m_bIsActiveApp )
-				m_cToolbar.UpdateToolbar();
-
-			// ãƒ•ã‚¡ãƒ³ã‚¯ã‚·ãƒ§ãƒ³ã‚­ãƒ¼ã‚’å†ä½œæˆã™ã‚‹ï¼ˆãƒãƒ¼ã®å†…å®¹ã€ä½ç½®ã€ã‚°ãƒ«ãƒ¼ãƒ—ãƒœã‚¿ãƒ³æ•°ã®å¤‰æ›´ã‚‚åæ˜ ï¼‰	// 2006.12.19 ryoji
-			m_cFuncKeyWnd.Close();
-			LayoutFuncKey();
-
-			// ã‚¿ãƒ–ãƒãƒ¼ã®è¡¨ç¤ºï¼éžè¡¨ç¤ºåˆ‡ã‚Šæ›¿ãˆ	// 2006.12.19 ryoji
-			LayoutTabBar();
-
-			// ã‚¹ãƒ†ãƒ¼ã‚¿ã‚¹ãƒãƒ¼ã®è¡¨ç¤ºï¼éžè¡¨ç¤ºåˆ‡ã‚Šæ›¿ãˆ	// 2006.12.19 ryoji
-			LayoutStatusBar();
-
-			// æ°´å¹³ã‚¹ã‚¯ãƒ­ãƒ¼ãƒ«ãƒãƒ¼ã®è¡¨ç¤ºï¼éžè¡¨ç¤ºåˆ‡ã‚Šæ›¿ãˆ	// 2006.12.19 ryoji
-			{
-				int i;
-				bool b1;
-				bool b2;
-				b1 = (m_pShareData->m_Common.m_sWindow.m_bScrollBarHorz == FALSE);
-				for( i = 0; i < GetAllViewCount(); i++ )
-				{
-					b2 = (GetView(i).m_hwndHScrollBar == nullptr);
-					if( b1 != b2 )		/* æ°´å¹³ã‚¹ã‚¯ãƒ­ãƒ¼ãƒ«ãƒãƒ¼ã‚’ä½¿ã† */
-					{
-						GetView(i).DestroyScrollBar();
-						GetView(i).CreateScrollBar();
-					}
-				}
-			}
-
-			LayoutMiniMap();
-
-			// ãƒãƒ¼å¤‰æ›´ã§ç”»é¢ãŒä¹±ã‚Œãªã„ã‚ˆã†ã«	// 2006.12.19 ryoji
-			EndLayoutBars();
-
-			// ã‚¢ã‚¯ã‚»ãƒ©ãƒ¬ãƒ¼ã‚¿ãƒ†ãƒ¼ãƒ–ãƒ«ã‚’å†ä½œæˆã™ã‚‹
-			// ã‚¦ã‚£ãƒ³ãƒ‰ã‚¦æ¯Žã«ä½œæˆã—ãŸã‚¢ã‚¯ã‚»ãƒ©ãƒ¬ãƒ¼ã‚¿ãƒ†ãƒ¼ãƒ–ãƒ«ã‚’ç ´æ£„ã™ã‚‹
-			DeleteAccelTbl();
-			// ã‚¦ã‚£ãƒ³ãƒ‰ã‚¦æ¯Žã«ã‚¢ã‚¯ã‚»ãƒ©ãƒ¬ãƒ¼ã‚¿ãƒ†ãƒ¼ãƒ–ãƒ«ã‚’ä½œæˆã™ã‚‹
-			CreateAccelTbl();
-
-			if( m_pShareData->m_Common.m_sTabBar.m_bDispTabWnd )
-			{
-				// ã‚¿ãƒ–è¡¨ç¤ºã®ã¾ã¾ã‚°ãƒ«ãƒ¼ãƒ—åŒ–ã™ã‚‹ï¼ã—ãªã„ãŒå¤‰æ›´ã•ã‚Œã¦ã„ãŸã‚‰ã‚¿ãƒ–ã‚’æ›´æ–°ã™ã‚‹å¿…è¦ãŒã‚ã‚‹
-				m_cTabWnd.Refresh( FALSE );
-			}
-			if( m_pShareData->m_Common.m_sTabBar.m_bDispTabWnd && !m_pShareData->m_Common.m_sTabBar.m_bDispTabWndMultiWin )
-			{
-				if( CAppNodeManager::getInstance()->GetEditNode( GetHwnd() )->IsTopInGroup() )
-				{
-					if( !::IsWindowVisible( GetHwnd() ) )
-					{
-						// ::ShowWindow( GetHwnd(), SW_SHOWNA ) ã ã¨éžè¡¨ç¤ºã‹ã‚‰è¡¨ç¤ºã«åˆ‡ã‚Šæ›¿ã‚ã‚‹ã¨ãã« Z-order ãŒãŠã‹ã—ããªã‚‹ã“ã¨ãŒã‚ã‚‹ã®ã§ ::SetWindowPos ã‚’ä½¿ã†
-						::SetWindowPos( GetHwnd(), nullptr,0,0,0,0,
-										SWP_SHOWWINDOW | SWP_NOACTIVATE
-										| SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER );
-
-						// ã“ã®ã‚¦ã‚£ãƒ³ãƒ‰ã‚¦ã® WS_EX_TOPMOST çŠ¶æ…‹ã‚’å…¨ã‚¦ã‚£ãƒ³ãƒ‰ã‚¦ã«åæ˜ ã™ã‚‹	// 2007.05.18 ryoji
-						WindowTopMost( ((DWORD)::GetWindowLongPtr( GetHwnd(), GWL_EXSTYLE ) & WS_EX_TOPMOST)? 1: 2 );
-					}
-				}
-				else
-				{
-					if( ::IsWindowVisible( GetHwnd() ) )
-					{
-						::ShowWindow( GetHwnd(), SW_HIDE );
-					}
-				}
-			}
-			else
-			{
-				if( !::IsWindowVisible( GetHwnd() ) )
-				{
-					// ::ShowWindow( GetHwnd(), SW_SHOWNA ) ã ã¨éžè¡¨ç¤ºã‹ã‚‰è¡¨ç¤ºã«åˆ‡ã‚Šæ›¿ã‚ã‚‹ã¨ãã« Z-order ãŒãŠã‹ã—ããªã‚‹ã“ã¨ãŒã‚ã‚‹ã®ã§ ::SetWindowPos ã‚’ä½¿ã†
-					::SetWindowPos( GetHwnd(), nullptr,0,0,0,0,
-									SWP_SHOWWINDOW | SWP_NOACTIVATE
-									| SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER );
-				}
-			}
-
-			//	Aug, 21, 2000 genta
-			GetDocument()->m_cAutoSaveAgent.ReloadAutoSaveParam();
-			if (!enhancementtoolbar::IsEnabled(enhancementtoolbar::Group::RealtimeFilter) && m_bRealtimeFilterMode)
-				ToggleRealtimeFilter();
-			if (!enhancementtoolbar::IsEnabled(enhancementtoolbar::Group::CSVTable) && m_bCSVTableMode)
-				ToggleCSVTableMode();
-			// Disabling the folding feature hides fold markers and folded lines,
-			// but must not discard the document's collapsed regions. Re-enabling
-			// the toolbar feature should restore the same fold state.
-			const bool curlSyntaxRuntimeEnabled = curlsyntax::IsRealtimeEnabled();
-			if (curlSyntaxRuntimeEnabled != m_bCurlSyntaxRuntimeEnabled) {
-				m_bCurlSyntaxRuntimeEnabled = curlSyntaxRuntimeEnabled;
-				RefreshCurlSyntaxRealtime();
-			}
-			for (int viewIndex = 0; viewIndex < GetAllViewCount(); ++viewIndex) {
-				auto& view = GetView(viewIndex);
-				view.RefreshScrollBarMarkerFeature();
-				if (!enhancementtoolbar::IsEnabled(enhancementtoolbar::Group::MultiCursor))
-					view.ClearExtraCursors();
-			}
-			m_cToolbar.UpdateToolbar();
-
-			GetDocument()->OnChangeSetting();	// ãƒ“ãƒ¥ãƒ¼ã«è¨­å®šå¤‰æ›´ã‚’åæ˜ ã•ã›ã‚‹
-			GetDocument()->m_cDocType.SetDocumentIcon();	// Sep. 10, 2002 genta æ–‡æ›¸ã‚¢ã‚¤ã‚³ãƒ³ã®å†è¨­å®š
-
-			break;
-		}
-		case PM_CHANGESETTING_FONT:
-			GetDocument()->OnChangeSetting( true );	// ãƒ•ã‚©ãƒ³ãƒˆã§æ–‡å­—å¹…ãŒå¤‰ã‚ã‚‹ã®ã§ã€ãƒ¬ã‚¤ã‚¢ã‚¦ãƒˆå†æ§‹ç¯‰
-			delete [] m_posSaveAry;
-			m_posSaveAry = nullptr;
-			break;
-		case PM_CHANGESETTING_FONTSIZE:
-			if( (-1 == wParam && CWM_CACHE_SHARE == GetLogfontCacheMode())
-					|| GetDocument()->m_cDocType.GetDocumentType().GetIndex() == wParam ){
-				// æ–‡å­—å¹…ã§å¹…ã‚‚å¤‰ã‚ã‚‹ã®ã§å†æ§‹ç¯‰ã™ã‚‹
-				// å¤‰æ›´ä¸­ã«ã•ã‚‰ã«å¤‰æ›´ã•ã‚Œã‚‹ã¨å›°ã‚‹ã®ã§BlockingHookã¯ç„¡åŠ¹
-				GetDocument()->OnChangeSetting( true, false );
-			}
-			delete [] m_posSaveAry;
-			m_posSaveAry = nullptr;
-			break;
-		case PM_CHANGESETTING_TYPE:
-			cTypeNew = CDocTypeManager().GetDocumentTypeOfPath(GetDocument()->m_cDocFile.GetFilePath());
-			if (GetDocument()->m_cDocType.GetDocumentType().GetIndex() == wParam
-				|| cTypeNew.GetIndex() == wParam){
-				GetDocument()->OnChangeSetting();
-
-				// ã‚¢ã‚¦ãƒˆãƒ©ã‚¤ãƒ³è§£æžç”»é¢å‡¦ç†
-				bool bAnalyzed = FALSE;
-#if 0
-				if( /* å¿…è¦ãªã‚‰å¤‰æ›´æ¡ä»¶ã‚’ã“ã“ã«è¨˜è¿°ã™ã‚‹ï¼ˆå°†æ¥ç”¨ï¼‰ */ )
-				{
-					// ã‚¢ã‚¦ãƒˆãƒ©ã‚¤ãƒ³è§£æžç”»é¢ã®ä½ç½®ã‚’ç¾åœ¨ã®è¨­å®šã«åˆã‚ã›ã‚‹
-					bAnalyzed = m_cDlgFuncList.ChangeLayout( OUTLINE_LAYOUT_BACKGROUND );	// å¤–éƒ¨ã‹ã‚‰ã®å¤‰æ›´é€šçŸ¥ã¨åŒç­‰ã®æ‰±ã„
-				}
-#endif
-				if( m_cDlgFuncList.GetHwnd() && !bAnalyzed ){	// ã‚¢ã‚¦ãƒˆãƒ©ã‚¤ãƒ³ã‚’é–‹ã„ã¦ã„ã‚Œã°å†è§£æž
-					// SHOW_NORMAL: è§£æžæ–¹æ³•ãŒå¤‰åŒ–ã—ã¦ã„ã‚Œã°å†è§£æžã•ã‚Œã‚‹ã€‚ãã†ã§ãªã‘ã‚Œã°æç”»æ›´æ–°ï¼ˆå¤‰æ›´ã•ã‚ŒãŸã‚«ãƒ©ãƒ¼ã®é©ç”¨ï¼‰ã®ã¿ã€‚
-					EFunctionCode nFuncCode = m_cDlgFuncList.GetFuncCodeRedraw(m_cDlgFuncList.m_nOutlineType);
-					GetActiveView().GetCommander().HandleCommand( nFuncCode, true, SHOW_NORMAL, 0, 0, 0 );
-				}
-				if( MyGetAncestor( ::GetForegroundWindow(), GA_ROOTOWNER2 ) == GetHwnd() )
-					::SetFocus( GetActiveView().GetHwnd() );	// ãƒ•ã‚©ãƒ¼ã‚«ã‚¹ã‚’æˆ»ã™
-			}
-			break;
-		case PM_CHANGESETTING_TYPE2:
-			cTypeNew = CDocTypeManager().GetDocumentTypeOfPath(GetDocument()->m_cDocFile.GetFilePath());
-			if (GetDocument()->m_cDocType.GetDocumentType().GetIndex() == wParam
-				|| cTypeNew.GetIndex() == wParam){
-				// indexã®ã¿æ›´æ–°
-				GetDocument()->m_cDocType.SetDocumentTypeIdx();
-				// ã‚¿ã‚¤ãƒ—ãŒå¤‰æ›´ã«ãªã£ãŸå ´åˆã¯é©ç”¨ã™ã‚‹
-				if (GetDocument()->m_cDocType.GetDocumentType().GetIndex() != wParam) {
-					::SendMessage(m_hWnd, MYWM_CHANGESETTING, wParam, PM_CHANGESETTING_TYPE);
-				}
-			}
-			break;
-		case PM_PRINTSETTING:
-			{
-				if( m_pPrintPreview ){
-					m_pPrintPreview->OnChangeSetting();
-				}
-			}
-			break;
-		default:
-			break;
-		}
-		return 0L;
-	case MYWM_SAVEEDITSTATE:
-		{
-			if( m_pPrintPreview ){
-				// ä¸€æ™‚çš„ã«è¨­å®šã‚’æˆ»ã™
-				SelectCharWidthCache( CWM_FONT_EDIT, CWM_CACHE_NEUTRAL );
-			}
-			// ãƒ•ã‚©ãƒ³ãƒˆå¤‰æ›´å‰ã®åº§æ¨™ã®ä¿å­˜
-			m_posSaveAry = SavePhysPosOfAllView();
-			if( m_pPrintPreview ){
-				// è¨­å®šã‚’æˆ»ã™
-				SelectCharWidthCache( CWM_FONT_PRINT, CWM_CACHE_LOCAL );
-			}
-		}
-		return 0L;
-	case MYWM_SETACTIVEPANE:
-		if( -1 == (int)wParam ){
-			if( 0 == lParam ){
-				nPane = m_cSplitterWnd.GetFirstPane();
-			}else{
-				nPane = m_cSplitterWnd.GetLastPane();
-			}
-			this->SetActivePane( nPane );
-		}
-		return 0L;
-
-	case MYWM_SETCARETPOS:	/* ã‚«ãƒ¼ã‚½ãƒ«ä½ç½®å¤‰æ›´é€šçŸ¥ */
-		{
-			//	2006.07.09 genta LPARAMã«æ–°ãŸãªæ„å‘³ã‚’è¿½åŠ 
-			//	bit 0 (MASK 1): (bit 1==0ã®ã¨ã) 0/é¸æŠžã‚¯ãƒªã‚¢, 1/é¸æŠžé–‹å§‹ãƒ»å¤‰æ›´
-			//	bit 1 (MASK 2): 0: bit 0ã®è¨­å®šã«å¾“ã†ï¼Ž1:ç¾åœ¨ã®é¸æŠžãƒ­ãƒƒã‚¯sçŠ¶æ…‹ã‚’ç¶™ç¶š
-			//	æ—¢å­˜ã®å®Ÿè£…ã§ã¯ ã©ã¡ã‚‰ã‚‚0ãªã®ã§å¼·åˆ¶è§£é™¤ã¨è§£é‡ˆã•ã‚Œã‚‹ï¼Ž
-			//	å‘¼ã³å‡ºã—æ™‚ã¯e_PM_SETCARETPOS_SELECTSTATEã®å€¤ã‚’ä½¿ã†ã“ã¨ï¼Ž
-			bool bSelect = (0!= (lParam & 1));
-			if( lParam & 2 ){
-				// ç¾åœ¨ã®çŠ¶æ…‹ã‚’KEEP
-				bSelect = GetActiveView().GetSelectionInfo().m_bSelectingLock;
-			}
-
-			//	2006.07.09 genta å¼·åˆ¶è§£é™¤ã—ãªã„
-			/*
-			ã‚«ãƒ¼ã‚½ãƒ«ä½ç½®å¤‰æ›
-			 ç‰©ç†ä½ç½®(è¡Œé ­ã‹ã‚‰ã®ãƒã‚¤ãƒˆæ•°ã€æŠ˜ã‚Šè¿”ã—ç„¡ã—è¡Œä½ç½®)
-			â†’
-			 ãƒ¬ã‚¤ã‚¢ã‚¦ãƒˆä½ç½®(è¡Œé ­ã‹ã‚‰ã®è¡¨ç¤ºæ¡ä½ç½®ã€æŠ˜ã‚Šè¿”ã—ã‚ã‚Šè¡Œä½ç½®)
-			*/
-			CLogicPoint* ppoCaret = &(m_pShareData->m_sWorkBuffer.m_LogicPoint);
-			CLayoutPoint ptCaretPos;
-			GetDocument()->m_cLayoutMgr.LogicToLayout(
-				*ppoCaret,
-				&ptCaretPos
-			);
-			// æ”¹è¡Œã®çœŸã‚“ä¸­ã«ã‚«ãƒ¼ã‚½ãƒ«ãŒæ¥ãªã„ã‚ˆã†ã«	// 2007.08.22 ryoji
-			// Note. ã‚‚ã¨ãŒæ”¹è¡Œå˜ä½ã®æ¡ä½ç½®ãªã®ã§ãƒ¬ã‚¤ã‚¢ã‚¦ãƒˆæŠ˜ã‚Šè¿”ã—ã®æ¡ä½ç½®ã‚’è¶…ãˆã‚‹ã“ã¨ã¯ãªã„ã€‚
-			//       é¸æŠžæŒ‡å®š(bSelect==TRUE)ã®å ´åˆã«ã¯ã©ã†ã™ã‚‹ã®ãŒå¦¥å½“ã‹ã‚ˆãã‚ã‹ã‚‰ãªã„ãŒã€
-			//       2007.08.22ç¾åœ¨ã§ã¯ã‚¢ã‚¦ãƒˆãƒ©ã‚¤ãƒ³è§£æžãƒ€ã‚¤ã‚¢ãƒ­ã‚°ã‹ã‚‰æ¡ä½ç½®0ã§å‘¼ã³å‡ºã•ã‚Œã‚‹
-			//       ãƒ‘ã‚¿ãƒ¼ãƒ³ã—ã‹ãªã„ã®ã§å®Ÿç”¨ä¸Šç‰¹ã«å•é¡Œã¯ç„¡ã„ã€‚
-			if( !bSelect ){
-				const CDocLine *pTmpDocLine = GetDocument()->m_cDocLineMgr.GetLine( ppoCaret->GetY2() );
-				if( pTmpDocLine ){
-					if( pTmpDocLine->GetLengthWithoutEOL() < ppoCaret->x ) ptCaretPos.x--;
-				}
-			}
-			//	2006.07.09 genta é¸æŠžç¯„å›²ã‚’è€ƒæ…®ã—ã¦ç§»å‹•
-			//	MoveCursorã®ä½ç½®èª¿æ•´æ©Ÿèƒ½ãŒã‚ã‚‹ã®ã§ï¼Œæœ€çµ‚è¡Œä»¥é™ã¸ã®
-			//	ç§»å‹•æŒ‡ç¤ºã®èª¿æ•´ã‚‚MoveCursorã«ã¾ã‹ã›ã‚‹
-			GetActiveView().MoveCursorSelecting( ptCaretPos, bSelect, _CARETMARGINRATE / 3 );
-		}
-		return 0L;
-
-	case MYWM_GETCARETPOS:	/* ã‚«ãƒ¼ã‚½ãƒ«ä½ç½®å–å¾—è¦æ±‚ */
-		/*
-		ã‚«ãƒ¼ã‚½ãƒ«ä½ç½®å¤‰æ›
-		 ãƒ¬ã‚¤ã‚¢ã‚¦ãƒˆä½ç½®(è¡Œé ­ã‹ã‚‰ã®è¡¨ç¤ºæ¡ä½ç½®ã€æŠ˜ã‚Šè¿”ã—ã‚ã‚Šè¡Œä½ç½®)
-		â†’
-		ç‰©ç†ä½ç½®(è¡Œé ­ã‹ã‚‰ã®ãƒã‚¤ãƒˆæ•°ã€æŠ˜ã‚Šè¿”ã—ç„¡ã—è¡Œä½ç½®)
-		*/
-		{
-			CLogicPoint* ppoCaret = &(m_pShareData->m_sWorkBuffer.m_LogicPoint);
-			GetDocument()->m_cLayoutMgr.LayoutToLogic(
-				GetActiveView().GetCaret().GetCaretLayoutPos(),
-				ppoCaret
-			);
-		}
-		return 0L;
-
-	case MYWM_GETLINEDATA:	/* è¡Œ(æ”¹è¡Œå˜ä½)ãƒ‡ãƒ¼ã‚¿ã®è¦æ±‚ */
-	{
-		// å…±æœ‰ãƒ‡ãƒ¼ã‚¿ï¼šè‡ªåˆ†Writeâ†’ç›¸æ‰‹Read
-		// return 0ä»¥ä¸Šï¼šè¡Œãƒ‡ãƒ¼ã‚¿ã‚ã‚Šã€‚wParamã‚ªãƒ•ã‚»ãƒƒãƒˆã‚’é™¤ã„ãŸè¡Œãƒ‡ãƒ¼ã‚¿é•·ã€‚0ã¯EOFã‹OffsetãŒã¡ã‚‡ã†ã©ãƒãƒƒãƒ•ã‚¡é•·ã ã£ãŸ
-		//       -1ä»¥ä¸‹ï¼šã‚¨ãƒ©ãƒ¼
-		CLogicInt	nLineNum = CLogicInt(wParam);
-		CLogicInt	nLineOffset = CLogicInt(lParam);
-		if( nLineNum < 0 || GetDocument()->m_cDocLineMgr.GetLineCount() < nLineNum ){
-			return -2; // è¡Œç•ªå·ä¸æ­£ã€‚LineCount == nLineNum ã¯EOFè¡Œã¨ã—ã¦ä¸‹ã§å‡¦ç†
-		}
-		CLogicInt	nLineLen = CLogicInt(0);
-		const wchar_t*	pLine = GetDocument()->m_cDocLineMgr.GetLine(nLineNum)->GetDocLineStrWithEOL( &nLineLen );
-		if( nLineOffset < 0 || nLineLen < nLineOffset ){
-			return -3; // ã‚ªãƒ•ã‚»ãƒƒãƒˆä½ç½®ä¸æ­£
-		}
-		if( nLineNum == GetDocument()->m_cDocLineMgr.GetLineCount() ){
-			return 0; // EOFæ­£å¸¸çµ‚äº†
-		}
- 		if( nullptr == pLine ){
-			return -4; // ä¸æ˜Žãªã‚¨ãƒ©ãƒ¼
-		}
-		if( nLineLen == nLineOffset ){
- 			return 0;
- 		}
-		pLine = GetDocument()->m_cDocLineMgr.GetLine(CLogicInt(wParam))->GetDocLineStrWithEOL( &nLineLen );
-		pLine += nLineOffset;
-		nLineLen -= nLineOffset;
-		size_t nEnd = t_min<size_t>(nLineLen, m_pShareData->m_sWorkBuffer.GetWorkBufferCount<EDIT_CHAR>());
-		wmemcpy( m_pShareData->m_sWorkBuffer.GetWorkBuffer<EDIT_CHAR>(), pLine, nEnd );
-		return nLineLen;
-	}
-	case MYWM_GETLINECOUNT:
-	{
-		return GetDocument()->m_cDocLineMgr.GetLineCount();
-	}
-
-	// 2010.05.11 Moca MYWM_ADDSTRINGLEN_Wã‚’è¿½åŠ  NULã‚»ãƒ¼ãƒ•
-	case MYWM_ADDSTRINGLEN_W:
-		{
-			EDIT_CHAR* pWork = m_pShareData->m_sWorkBuffer.GetWorkBuffer<EDIT_CHAR>();
-			size_t addSize = t_min((size_t)wParam, m_pShareData->m_sWorkBuffer.GetWorkBufferCount<EDIT_CHAR>() );
-			GetActiveView().GetCommander().HandleCommand( F_ADDTAIL_W, true, (LPARAM)pWork, (LPARAM)addSize, 0, 0 );
-			GetActiveView().GetCommander().HandleCommand( F_GOFILEEND, true, 0, 0, 0, 0 );
-		}
-		return 0L;
-
-	//ã‚¿ãƒ–ã‚¦ã‚¤ãƒ³ãƒ‰ã‚¦	//@@@ 2003.05.31 MIK
-	case MYWM_TAB_WINDOW_NOTIFY:
-		m_cTabWnd.TabWindowNotify( wParam, lParam );
-		{
-			RECT		rc;
-			::GetClientRect( GetHwnd(), &rc );
-			OnSize2( m_nWinSizeType, MAKELONG( rc.right - rc.left, rc.bottom - rc.top ), false );
-			GetActiveView().SetIMECompFormPos();
-		}
-		return 0L;
-
-	//ã‚¢ã‚¦ãƒˆãƒ©ã‚¤ãƒ³	// 2010.06.06 ryoji
-	case MYWM_OUTLINE_NOTIFY:
-		m_cDlgFuncList.OnOutlineNotify( wParam, lParam );
-		return 0L;
-
-	//ãƒãƒ¼ã®è¡¨ç¤ºãƒ»éžè¡¨ç¤º	//@@@ 2003.06.10 MIK
-	case MYWM_BAR_CHANGE_NOTIFY:
-		if( GetHwnd() != (HWND)lParam )
-		{
-			switch( wParam )
-			{
-			case MYBCN_TOOLBAR:
-				LayoutToolBar();	// 2006.12.19 ryoji
-				break;
-			case MYBCN_FUNCKEY:
-				LayoutFuncKey();	// 2006.12.19 ryoji
-				break;
-			case MYBCN_TAB:
-				LayoutTabBar();		// 2006.12.19 ryoji
-				if( m_pShareData->m_Common.m_sTabBar.m_bDispTabWnd
-					&& !m_pShareData->m_Common.m_sTabBar.m_bDispTabWndMultiWin )
-				{
-					::ShowWindow(GetHwnd(), SW_HIDE);
-				}
-				else
-				{
-					// ::ShowWindow( hwnd, SW_SHOWNA ) ã ã¨éžè¡¨ç¤ºã‹ã‚‰è¡¨ç¤ºã«åˆ‡ã‚Šæ›¿ã‚ã‚‹ã¨ãã« Z-order ãŒãŠã‹ã—ããªã‚‹ã“ã¨ãŒã‚ã‚‹ã®ã§ ::SetWindowPos ã‚’ä½¿ã†
-					::SetWindowPos( hwnd, nullptr,0,0,0,0,
-									SWP_SHOWWINDOW | SWP_NOACTIVATE
-									| SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER );
-				}
-				break;
-			case MYBCN_STATUSBAR:
-				LayoutStatusBar();		// 2006.12.19 ryoji
-				break;
-			case MYBCN_MINIMAP:
-				LayoutMiniMap();
-				break;
-			default:
-				break;
-			}
-			EndLayoutBars();	// 2006.12.19 ryoji
-		}
-		DarkMode::setChildCtrlsSubclassAndTheme(hwnd);
-		return 0L;
-
-	//by é¬¼ (2) MYWM_CHECKSYSMENUDBLCLKã¯ä¸è¦ã«, WM_LBUTTONDBLCLKè¿½åŠ 
-	case WM_NCLBUTTONDOWN:
-		return OnNcLButtonDown(wParam, lParam);
-
-	case WM_NCLBUTTONUP:
-		return OnNcLButtonUp(wParam, lParam);
-
-	case WM_LBUTTONDBLCLK:
-		return OnLButtonDblClk(wParam, lParam);
-
-#if 0
-	case WM_IME_NOTIFY:	// Nov. 26, 2006 genta
-		if( wParam == IMN_SETCONVERSIONMODE || wParam == IMN_SETOPENSTATUS){
-			GetActiveView().GetCaret().ShowEditCaret();
-		}
-		return DefWindowProc( hwnd, uMsg, wParam, lParam );
-#endif
-
-	case WM_NCPAINT:
-		DefWindowProc( hwnd, uMsg, wParam, lParam );
-		if( nullptr == m_cStatusBar.GetStatusHwnd() ){
-			PrintMenubarMessage( nullptr );
-		}
-		return 0;
-
-	case WM_NCACTIVATE:
-		// ç·¨é›†ã‚¦ã‚£ãƒ³ãƒ‰ã‚¦åˆ‡æ›¿ä¸­ï¼ˆã‚¿ãƒ–ã¾ã¨ã‚æ™‚ï¼‰ã¯ã‚¿ã‚¤ãƒˆãƒ«ãƒãƒ¼ã®ã‚¢ã‚¯ãƒ†ã‚£ãƒ–ï¼éžã‚¢ã‚¯ãƒ†ã‚£ãƒ–çŠ¶æ…‹ã‚’ã§ãã‚‹ã ã‘å¤‰æ›´ã—ãªã„ã‚ˆã†ã«ï¼ˆï¼‘ï¼‰	// 2007.04.03 ryoji
-		// å‰é¢ã«ã„ã‚‹ã®ãŒç·¨é›†ã‚¦ã‚£ãƒ³ãƒ‰ã‚¦ãªã‚‰ã‚¢ã‚¯ãƒ†ã‚£ãƒ–çŠ¶æ…‹ã‚’ä¿æŒã™ã‚‹
-		if( m_pShareData->m_sFlags.m_bEditWndChanging && IsSakuraMainWindow(::GetForegroundWindow()) ){
-			wParam = TRUE;	// ã‚¢ã‚¯ãƒ†ã‚£ãƒ–
-		}
-		lRes = DefWindowProc( hwnd, uMsg, wParam, lParam );
-		if( nullptr == m_cStatusBar.GetStatusHwnd() ){
-			PrintMenubarMessage( nullptr );
-		}
-		return lRes;
-
-	case WM_SETTEXT:
-		// ç·¨é›†ã‚¦ã‚£ãƒ³ãƒ‰ã‚¦åˆ‡æ›¿ä¸­ï¼ˆã‚¿ãƒ–ã¾ã¨ã‚æ™‚ï¼‰ã¯ã‚¿ã‚¤ãƒˆãƒ«ãƒãƒ¼ã®ã‚¢ã‚¯ãƒ†ã‚£ãƒ–ï¼éžã‚¢ã‚¯ãƒ†ã‚£ãƒ–çŠ¶æ…‹ã‚’ã§ãã‚‹ã ã‘å¤‰æ›´ã—ãªã„ã‚ˆã†ã«ï¼ˆï¼’ï¼‰	// 2007.04.03 ryoji
-		// ã‚¿ã‚¤ãƒžãƒ¼ã‚’ä½¿ç”¨ã—ã¦ã‚¿ã‚¤ãƒˆãƒ«ã®å¤‰æ›´ã‚’é…å»¶ã™ã‚‹
-		if( m_pShareData->m_sFlags.m_bEditWndChanging ){
-			delete[] m_pszLastCaption;
-			m_pszLastCaption = new WCHAR[ ::wcslen((LPCWSTR)lParam) + 1 ];
-			::wcscpy( m_pszLastCaption, (LPCWSTR)lParam );	// å¤‰æ›´å¾Œã®ã‚¿ã‚¤ãƒˆãƒ«ã‚’è¨˜æ†¶ã—ã¦ãŠã
-			::SetTimer( GetHwnd(), IDT_CAPTION, 50, nullptr );
-			return 0L;
-		}
-		::KillTimer( GetHwnd(), IDT_CAPTION );	// ã‚¿ã‚¤ãƒžãƒ¼ãŒæ®‹ã£ã¦ã„ãŸã‚‰å‰Šé™¤ã™ã‚‹ï¼ˆé…å»¶ã‚¿ã‚¤ãƒˆãƒ«ã‚’ç ´æ£„ï¼‰
-		return DefWindowProc( hwnd, uMsg, wParam, lParam );
-
-	case WM_TIMER:
-		if( !OnTimer(wParam, lParam) )
-			return 0L;
-		return DefWindowProc( hwnd, uMsg, wParam, lParam );
-
-	default:
-#if 0
-// << 20020331 aroka å†å¤‰æ›å¯¾å¿œ for 95/NT
-		if( uMsg == m_uMSIMEReconvertMsg || uMsg == m_uATOKReconvertMsg){
-			return Views_DispatchEvent( hwnd, uMsg, wParam, lParam );
-		}
-// >> by aroka
-#endif
-		return DefWindowProc( hwnd, uMsg, wParam, lParam );
-	}
-}
-
-/*! çµ‚äº†æ™‚ã®å‡¦ç†
-
-	@param hWndFrom [in] çµ‚äº†è¦æ±‚ã® Wimdow Handle	//2013/4/9 Uchi
-
-	@retval TRUE: çµ‚äº†ã—ã¦è‰¯ã„ / FALSE: çµ‚äº†ã—ãªã„
-*/
-int	CEditWnd::OnClose(HWND hWndActive, bool bGrepNoConfirm )
-{
-	/* ãƒ•ã‚¡ã‚¤ãƒ«ã‚’é–‰ã˜ã‚‹ã¨ãã®MRUç™»éŒ² & ä¿å­˜ç¢ºèª & ä¿å­˜å®Ÿè¡Œ */
-	int nRet = GetDocument()->OnFileClose( bGrepNoConfirm );
-	if( !nRet ) return nRet;
-
-	// ãƒ‘ãƒ©ãƒ¡ãƒ¼ã‚¿ã§ãƒãƒ³ãƒ‰ãƒ«ã‚’è²°ã†æ§˜ã«ã—ãŸã®ã§æ¤œç´¢ã‚’å‰Šé™¤	2013/4/9 Uchi
-	if( hWndActive ){
-		// ã‚¢ã‚¯ãƒ†ã‚£ãƒ–åŒ–åˆ¶å¾¡ã‚¦ã‚£ãƒ³ãƒ‰ã‚¦ã‚’ã‚¢ã‚¯ãƒ†ã‚£ãƒ–åŒ–ã™ã‚‹
-		if( IsSakuraMainWindow(hWndActive) ){
-			ActivateFrameWindow(hWndActive);	// ã‚¨ãƒ‡ã‚£ã‚¿
-		}else{
-			::SetForegroundWindow(hWndActive);	// ã‚¿ã‚¹ã‚¯ãƒˆãƒ¬ã‚¤
-		}
-	}
-
-#if 0
-	// 2005.09.01 ryoji ã‚¿ãƒ–ã¾ã¨ã‚è¡¨ç¤ºã®å ´åˆã¯æ¬¡ã®ã‚¦ã‚£ãƒ³ãƒ‰ã‚¦ã‚’å‰é¢ã«ï¼ˆçµ‚äº†æ™‚ã®ã‚¦ã‚£ãƒ³ãƒ‰ã‚¦ã¡ã‚‰ã¤ãã‚’æŠ‘åˆ¶ï¼‰
-	if( m_pShareData->m_Common.m_sTabBar.m_bDispTabWnd
-		&& !m_pShareData->m_Common.m_sTabBar.m_bDispTabWndMultiWin )
-	{
-		int i, j;
-		EditNode*	p = NULL;
-		int nCount = CAppNodeManager::getInstance()->GetOpenedWindowArr( &p, FALSE );
-		if( nCount > 1 )
-		{
-			for( i = 0; i < nCount; i++ )
-			{
-				if( p[ i ].GetHwnd() == GetHwnd() )
-					break;
-			}
-			if( i < nCount )
-			{
-				for( j = i + 1; j < nCount; j++ )
-				{
-					if( p[ j ].m_nGroup == p[ i ].m_nGroup )
-						break;
-				}
-				if( j >= nCount )
-				{
-					for( j = 0; j < i; j++ )
-					{
-						if( p[ j ].m_nGroup == p[ i ].m_nGroup )
-							break;
-					}
-				}
-				if( j != i )
-				{
-					HWND hwnd = p[ j ].GetHwnd();
-					{
-						// 2006.01.28 ryoji
-						// ã‚¿ãƒ–ã¾ã¨ã‚è¡¨ç¤ºã§ã“ã®ç”»é¢ãŒéžè¡¨ç¤ºã‹ã‚‰è¡¨ç¤ºã«å¤‰ã‚ã£ã¦ã™ãé–‰ã˜ã‚‹å ´åˆ(ã‚¿ãƒ–ã®ä¸­ã‚¯ãƒªãƒƒã‚¯æ™‚ç­‰)ã€
-						// ä»¥å‰ã®ã‚¦ã‚£ãƒ³ãƒ‰ã‚¦ãŒæ¶ˆãˆã‚‹ã‚ˆã‚Šã‚‚å…ˆã«ä¸€æ°—ã«ã“ã“ã¾ã§å‡¦ç†ãŒé€²ã‚“ã§ã—ã¾ã†ã¨
-						// ã‚ã¨ã§ç”»é¢ãŒã¡ã‚‰ã¤ãã®ã§ã€ä»¥å‰ã®ã‚¦ã‚£ãƒ³ãƒ‰ã‚¦ãŒæ¶ˆãˆã‚‹ã®ã‚’ã¡ã‚‡ã£ã¨ã ã‘å¾…ã¤
-						int iWait = 0;
-						while( ::IsWindowVisible( hwnd ) && iWait++ < 20 )
-							::Sleep(1);
-					}
-					if( !::IsWindowVisible( hwnd ) )
-					{
-						ActivateFrameWindow( hwnd );
-					}
-				}
-			}
-		}
-		if( p ) delete []p;
-	}
-#endif	// 0
-
-	return nRet;
-}
-
-/*! WM_COMMANDå‡¦ç†
-	@date 2000.11.15 JEPRO //ã‚·ãƒ§ãƒ¼ãƒˆã‚«ãƒƒãƒˆã‚­ãƒ¼ãŒã†ã¾ãåƒã‹ãªã„ã®ã§æ®ºã—ã¦ã‚ã£ãŸä¸‹ã®2è¡Œ(F_HELP_CONTENTS,F_HELP_SEARCH)ã‚’ä¿®æ­£ãƒ»å¾©æ´»
-	@date 2013.05.09 novice é‡è¤‡ã™ã‚‹ãƒ¡ãƒƒã‚»ãƒ¼ã‚¸å‡¦ç†å‰Šé™¤
-*/
-void CEditWnd::OnCommand( WORD wNotifyCode, WORD wID , HWND hwndCtl )
-{
-	if (m_bRealtimeFilterMode && (wNotifyCode == 0 || wNotifyCode == 1) &&
-		(wID == F_COPY || wID == F_CUT || wID == F_PASTE || wID == F_UNDO || wID == F_REDO || wID == F_SELECTALL)) {
-		const HWND focus = ::GetFocus();
-		if (focus == m_hwndRealtimeFilterInclude || focus == m_hwndRealtimeFilterExclude) {
-			if (wID == F_REDO) return;
-			const UINT message = wID == F_COPY ? WM_COPY : wID == F_CUT ? WM_CUT :
-				wID == F_PASTE ? WM_PASTE : wID == F_UNDO ? WM_UNDO : EM_SETSEL;
-			if (wID == F_SELECTALL) ::SendMessageW(focus, EM_SETSEL, 0, -1);
-			else ::SendMessageW(focus, message, 0, 0);
-			return;
-		}
-	}
-	if (m_bRealtimeFilterMode && m_bRealtimeFilterScanComplete && wID == F_COPY &&
-		(wNotifyCode == 0 || wNotifyCode == 1 || wNotifyCode == CMD_FROM_MOUSE)) {
-		CEditView& view = GetActiveView();
-		if (view.GetSelectionInfo().IsTextSelected()) {
-			view.GetCommander().HandleCommand(F_COPY, true, 0, 0, 0, 0);
-		} else {
-			std::wstring filteredText;
-			for (const std::size_t lineIndex : m_vRealtimeFilterMatches) {
-				if (lineIndex >= m_vRealtimeFilterLineIndex.size()) continue;
-				const CDocLine* line = m_vRealtimeFilterLineIndex[lineIndex];
-				if (!line) continue;
-				if (!filteredText.empty()) filteredText.append(L"\r\n");
-				filteredText.append(line->GetPtr(), static_cast<std::size_t>(line->GetLengthWithoutEOL()));
-			}
-			if (!filteredText.empty()) view.MySetClipboardData(filteredText.data(), filteredText.size(), false);
-		}
-		return;
-	}
-	if (wID == IDC_REALTIME_FILTER_CLOSE && (wNotifyCode == BN_CLICKED || wNotifyCode == 0)) {
-		if (m_hwndRealtimeFilterBar) ::ShowWindow(m_hwndRealtimeFilterBar, SW_HIDE);
-		GetActiveView().SetFocus();
-		m_cToolbar.UpdateToolbar();
-		return;
-	}
-	if (hwndCtl && (wID == IDC_REALTIME_FILTER_INCLUDE || wID == IDC_REALTIME_FILTER_EXCLUDE)) {
-		if (wNotifyCode == EN_CHANGE) InvalidateRealtimeFilterResults();
-		return;
-	}
-	if (hwndCtl && (wID == IDC_REALTIME_FILTER_LOGIC || wID == IDC_REALTIME_FILTER_CONTEXT)) {
-		if (wNotifyCode == CBN_SELCHANGE || wNotifyCode == CBN_EDITCHANGE) InvalidateRealtimeFilterResults();
-		return;
-	}
-	if (hwndCtl && (wID == IDC_REALTIME_FILTER_CASE || wID == IDC_REALTIME_FILTER_REGEX) && wNotifyCode == BN_CLICKED) {
-		InvalidateRealtimeFilterResults();
-		return;
-	}
-	if (hwndCtl && wNotifyCode == BN_CLICKED) {
-		switch (wID) {
-		case IDC_REALTIME_FILTER_CLEAR:
-			ClearRealtimeFilterConditions();
-			return;
-		case IDC_REALTIME_FILTER_RUN:
-			StartRealtimeFilterScan();
-			return;
-		case IDC_REALTIME_FILTER_MARK: {
-			if (!m_bRealtimeFilterScanComplete || !GetDocument()) {
-				SendStatusMessage(L"å…ˆã«ï¼»æ¤œç´¢å®Ÿè¡Œï¼½ã‚’å®Œäº†ã—ã¦ãã ã•ã„ã€‚");
-				return;
-			}
-			bool hasMatchedLine = false;
-			bool allMatchedLinesBookmarked = true;
-			for (const std::size_t lineIndex : m_vRealtimeFilterMatches) {
-				if (lineIndex > static_cast<std::size_t>(std::numeric_limits<Int>::max())) continue;
-				if (const CDocLine* line = GetDocument()->m_cDocLineMgr.GetLine(
-					CLogicInt(static_cast<Int>(lineIndex)))) {
-					hasMatchedLine = true;
-					if (!CBookmarkGetter(line).IsBookmarked()) allMatchedLinesBookmarked = false;
-				}
-			}
-			if (!hasMatchedLine) {
-				SendStatusMessage(L"è©²å½“ã™ã‚‹è¡ŒãŒã‚ã‚Šã¾ã›ã‚“ã€‚");
-				return;
-			}
-			const bool setBookmarks = !allMatchedLinesBookmarked;
-			for (const std::size_t lineIndex : m_vRealtimeFilterMatches) {
-				if (lineIndex > static_cast<std::size_t>(std::numeric_limits<Int>::max())) continue;
-				if (CDocLine* line = GetDocument()->m_cDocLineMgr.GetLine(
-					CLogicInt(static_cast<Int>(lineIndex)))) {
-					CBookmarkSetter(line).SetBookmark(setBookmarks);
-				}
-			}
-			Views_Redraw();
-			SendStatusMessage((L"è©²å½“è¡Œ " + std::to_wstring(m_vRealtimeFilterMatches.size()) + L" è¡Œã®ãƒžãƒ¼ã‚¯ã‚’" +
-				(setBookmarks ? L"è¨­å®šã—ã¾ã—ãŸã€‚" : L"è§£é™¤ã—ã¾ã—ãŸã€‚")).c_str());
-			return;
-		}
-		case IDC_REALTIME_FILTER_CANCEL:
-			if (!m_bRealtimeFilterScanActive) return;
-			::KillTimer(GetHwnd(), IDT_REALTIME_FILTER_SCAN);
-			++m_uRealtimeFilterToken;
-			if (m_pRealtimeFilterService) m_pRealtimeFilterService->Cancel();
-			m_bRealtimeFilterScanActive = false;
-			if (m_hwndRealtimeFilterCancel) ::ShowWindow(m_hwndRealtimeFilterCancel, SW_HIDE);
-			if (m_hwndRealtimeFilterRun) ::ShowWindow(m_hwndRealtimeFilterRun, SW_SHOW);
-			m_bRealtimeFilterBatchInFlight = false;
-			m_bRealtimeFilterHasPendingBatch = false;
-			m_bRealtimeFilterScanComplete = false;
-			m_pRealtimeFilterScanLine = nullptr;
-			m_vRealtimeFilterPendingBatch.clear();
-			m_vRealtimeFilterAppendCacheFingerprints.clear();
-			m_vRealtimeFilterAppendCacheMatches.clear();
-			m_bRealtimeFilterAppendCachePending = false;
-			m_bRealtimeFilterAppendCacheActive = false;
-			if (GetDocument()) GetDocument()->m_cLayoutMgr.SetRealtimeFilterVisibleRanges({}, false);
-			GetActiveView().Redraw();
-			GetActiveView().AdjustScrollBars();
-			if (m_hwndRealtimeFilterStats) {
-				const std::wstring status = L"å‡¦ç†ã‚’ä¸­æ­¢ã—ã¾ã—ãŸã€‚åŽŸæ–‡å…¨è¡Œã‚’è¡¨ç¤ºã—ã¦ã„ã¾ã™ï¼ˆé€”ä¸­ä¸€è‡´ " +
-					std::to_wstring(m_vRealtimeFilterMatches.size()) + L" è¡Œï¼‰";
-				::SetWindowTextW(m_hwndRealtimeFilterStats, status.c_str());
-			}
-			return;
-		case IDC_REALTIME_FILTER_AUTOSCROLL:
-			m_bRealtimeFilterAutoScroll = ::SendMessageW(m_hwndRealtimeFilterAutoScroll, BM_GETCHECK, 0, 0) == BST_CHECKED;
-			return;
-		default: break;
-		}
-	}
-	if (m_bRealtimeFilterMode && (wNotifyCode == 0 || wNotifyCode == CMD_FROM_MOUSE)) {
-		if (wID == F_FILEOPEN || wID == F_FILEOPEN_DROPDOWN || wID == F_FILECLOSE_OPEN || wID == F_FILESAVECLOSE ||
-			wID == F_FILECLOSE || wID == F_WINCLOSE || wID == F_FILENEW ||
-			wID == F_EXITALL || wID == F_EXITALLEDITORS) {
-			CloseRealtimeFilter();
-		}
-	}
-	// æ¤œç´¢ãƒœãƒƒã‚¯ã‚¹ã‹ã‚‰ã® WM_COMMAND ã¯ã™ã¹ã¦ã‚³ãƒ³ãƒœãƒœãƒƒã‚¯ã‚¹é€šçŸ¥
-	// ##### æ¤œç´¢ãƒœãƒƒã‚¯ã‚¹å‡¦ç†ã¯ãƒ„ãƒ¼ãƒ«ãƒãƒ¼å´ã® WindowProc ã«é›†ç´„ã™ã‚‹ã»ã†ãŒã‚¹ãƒžãƒ¼ãƒˆã‹ã‚‚
-	if( m_cToolbar.GetSearchHwnd() && hwndCtl == m_cToolbar.GetSearchHwnd() ){
-		switch( wNotifyCode ){
-		case CBN_SETFOCUS:
-			m_nCurrentFocus = F_SEARCH_BOX;
-			break;
-		case CBN_KILLFOCUS:
-		{
-			m_nCurrentFocus = 0;
-			//ãƒ•ã‚©ãƒ¼ã‚«ã‚¹ãŒã¯ãšã‚ŒãŸã¨ãã«æ¤œç´¢ã‚­ãƒ¼ã«ã—ã¦ã—ã¾ã†ã€‚
-			//æ¤œç´¢ã‚­ãƒ¼ãƒ¯ãƒ¼ãƒ‰ã‚’å–å¾—
-			std::wstring	strText;
-			if( m_cToolbar.GetSearchKey(strText) )	//ã‚­ãƒ¼æ–‡å­—åˆ—ãŒã‚ã‚‹
-			{
-				//æ¤œç´¢ã‚­ãƒ¼ã‚’ç™»éŒ²
-				if( strText.length() < _MAX_PATH ){
-					CSearchKeywordManager().AddToSearchKeyArr( strText.c_str() );
-				}
-				GetActiveView().m_strCurSearchKey = std::move(strText);
-				GetActiveView().m_bCurSearchUpdate = true;
-				GetActiveView().ChangeCurRegexp();
-			}
-			break;
-		}
-		default:
-			break;
-		}
-		return;	// CBN_SELCHANGE(1) ãŒã‚¢ã‚¯ã‚»ãƒ©ãƒ¬ãƒ¼ã‚¿ã¨èª¤èªã•ã‚Œãªã„ã‚ˆã†ã«ã“ã“ã§æŠœã‘ã‚‹ï¼ˆrev1886 ã®å•é¡Œã®æŠœæœ¬å¯¾ç­–ï¼‰
-	}
-
-	switch( wNotifyCode ){
-	/* ãƒ¡ãƒ‹ãƒ¥ãƒ¼ã‹ã‚‰ã®ãƒ¡ãƒƒã‚»ãƒ¼ã‚¸ */
-	case 0:
-	case CMD_FROM_MOUSE: // 2006.05.19 genta ãƒžã‚¦ã‚¹ã‹ã‚‰å‘¼ã³ã ã•ã‚ŒãŸå ´åˆ
-		//ã‚¦ã‚£ãƒ³ãƒ‰ã‚¦åˆ‡ã‚Šæ›¿ãˆ
-		if( wID - IDM_SELWINDOW >= 0 && wID - IDM_SELWINDOW < m_pShareData->m_sNodes.m_nEditArrNum ){
-			ActivateFrameWindow( m_pShareData->m_sNodes.m_pEditArr[wID - IDM_SELWINDOW].GetHwnd() );
-		}
-		//æœ€è¿‘ä½¿ã£ãŸãƒ•ã‚¡ã‚¤ãƒ«
-		else if( wID - IDM_SELMRU >= 0 && wID - IDM_SELMRU < 999){
-			/* æŒ‡å®šãƒ•ã‚¡ã‚¤ãƒ«ãŒé–‹ã‹ã‚Œã¦ã„ã‚‹ã‹èª¿ã¹ã‚‹ */
-			const CMRUFile cMRU;
-			EditInfo checkEditInfo;
-			cMRU.GetEditInfo(wID - IDM_SELMRU, &checkEditInfo);
-			SLoadInfo sLoadInfo(checkEditInfo.m_szPath, checkEditInfo.m_nCharCode, false);
-			GetDocument()->m_cDocFileOperation.FileLoad( &sLoadInfo );	//	Oct.  9, 2004 genta å…±é€šé–¢æ•°åŒ–
-		}
-		//æœ€è¿‘ä½¿ã£ãŸãƒ•ã‚©ãƒ«ãƒ€ãƒ¼
-		else if( wID - IDM_SELOPENFOLDER >= 0 && wID - IDM_SELOPENFOLDER < 999){
-			//ãƒ•ã‚©ãƒ«ãƒ€ãƒ¼å–å¾—
-			const CMRUFolder cMRUFolder;
-			LPCWSTR pszFolderPath = cMRUFolder.GetPath( wID - IDM_SELOPENFOLDER );
-
-			//Stonee, 2001/12/21 UNCã§ã‚ã‚Œã°æŽ¥ç¶šã‚’è©¦ã¿ã‚‹
-			NetConnect( pszFolderPath );
-
-			//ã€Œãƒ•ã‚¡ã‚¤ãƒ«ã‚’é–‹ãã€ãƒ€ã‚¤ã‚¢ãƒ­ã‚°
-			SLoadInfo sLoadInfo(L"", CODE_AUTODETECT, false);
-			CDocFileOperation& cDocOp = GetDocument()->m_cDocFileOperation;
-			std::vector<std::wstring> files;
-			if( cDocOp.OpenFileDialog(GetHwnd(), pszFolderPath, &sLoadInfo, files) ){
-				sLoadInfo.cFilePath = files[0].c_str();
-				//é–‹ã
-				cDocOp.FileLoad( &sLoadInfo );
-
-				// æ–°ãŸãªç·¨é›†ã‚¦ã‚£ãƒ³ãƒ‰ã‚¦ã‚’èµ·å‹•
-				size_t nSize = files.size();
-				for( size_t f = 1; f < nSize; f++ ){
-					sLoadInfo.cFilePath = files[f].c_str();
-					CControlTray::OpenNewEditor( G_AppInstance(), GetHwnd(), sLoadInfo, nullptr, true );
-				}
-			}
-		}
-		//ãã®ä»–ã‚³ãƒžãƒ³ãƒ‰
-		else{
-			//ãƒ“ãƒ¥ãƒ¼ã«ãƒ•ã‚©ãƒ¼ã‚«ã‚¹ã‚’ç§»å‹•ã—ã¦ãŠã
-			if( wID != F_SEARCH_BOX && m_nCurrentFocus == F_SEARCH_BOX ) {
-				::SetFocus( GetActiveView().GetHwnd() );
-			}
-
-			// ã‚³ãƒžãƒ³ãƒ‰ã‚³ãƒ¼ãƒ‰ã«ã‚ˆã‚‹å‡¦ç†æŒ¯ã‚Šåˆ†ã‘
-			//	May 19, 2006 genta ä¸Šä½ãƒ“ãƒƒãƒˆã‚’æ¸¡ã™
-			//	Jul. 7, 2007 genta ä¸Šä½ãƒ“ãƒƒãƒˆã‚’å®šæ•°ã«
-			GetDocument()->HandleCommand( (EFunctionCode)(wID | 0) );
-		}
-		break;
-	/* ã‚¢ã‚¯ã‚»ãƒ©ãƒ¬ãƒ¼ã‚¿ã‹ã‚‰ã®ãƒ¡ãƒƒã‚»ãƒ¼ã‚¸ */
-	case 1:
-		{
-			//ãƒ“ãƒ¥ãƒ¼ã«ãƒ•ã‚©ãƒ¼ã‚«ã‚¹ã‚’ç§»å‹•ã—ã¦ãŠã
-			if( wID != F_SEARCH_BOX && m_nCurrentFocus == F_SEARCH_BOX )
-				::SetFocus( GetActiveView().GetHwnd() );
-
-			EFunctionCode nFuncCode = CKeyBind::GetFuncCode(
-				wID,
-				m_pShareData->m_Common.m_sKeyBind.m_nKeyNameArrNum,
-				m_pShareData->m_Common.m_sKeyBind.m_pKeyNameArr
-			);
-			GetDocument()->HandleCommand( (EFunctionCode)(nFuncCode | FA_FROMKEYBOARD) );
-		}
-		break;
-	default:
-		break;
-	}
-
-	return;
-}
-
-//	ã‚­ãƒ¼ãƒ¯ãƒ¼ãƒ‰ï¼šãƒ¡ãƒ‹ãƒ¥ãƒ¼ãƒãƒ¼é †åº
-//	Sept.14, 2000 Jepro note: ãƒ¡ãƒ‹ãƒ¥ãƒ¼ãƒãƒ¼ã®é …ç›®ã®ã‚­ãƒ£ãƒ—ã‚·ãƒ§ãƒ³ã‚„é †ç•ªè¨­å®šãªã©ã¯ä»¥ä¸‹ã§è¡Œã£ã¦ã„ã‚‹ã‚‰ã—ã„
-//	Sept.16, 2000 Jepro note: ã‚¢ã‚¤ã‚³ãƒ³ã¨ã®é–¢é€£ä»˜ã‘ã¯CShareData_new2.cppãƒ•ã‚¡ã‚¤ãƒ«ã§è¡Œã£ã¦ã„ã‚‹
-//	2010/5/16	Uchi	å‹•çš„ã«ä½œæˆã™ã‚‹æ§˜ã«å¤‰æ›´
-void CEditWnd::InitMenu( HMENU hMenu, UINT uPos, BOOL fSystemMenu )
-{
-	int			cMenuItems;
-	int			nPos;
-	UINT		fuFlags;
-	int			i;
-	HMENU		hMenuPopUp;
-
-	MENUINFO mi = { sizeof(mi) };
-	mi.fMask = MIM_STYLE;
-	mi.dwStyle = MNS_CHECKORBMP;
-	SetMenuInfo(hMenu, &mi);
-
-	if( hMenu == ::GetSubMenu( ::GetMenu( GetHwnd() ), uPos )
-		&& !fSystemMenu ){
-		// æƒ…å ±å–å¾—
-		const CommonSetting_MainMenu*	pcMenu = &m_pShareData->m_Common.m_sMainMenu;
-		const CMainMenu*	cMainMenu;
-		int			nIdxStr;
-		int			nIdxEnd;
-		int			nLv;
-		std::vector<HMENU>	hSubMenu;
-		wchar_t tmpMenuName[MAX_MAIN_MENU_NAME_LEN+1];
-		const wchar_t *pMenuName;
-
-		nIdxStr = pcMenu->m_nMenuTopIdx[uPos];
-		nIdxEnd = (uPos < MAX_MAINMENU_TOP) ? pcMenu->m_nMenuTopIdx[uPos+1] : -1;
-		if (nIdxEnd < 0) {
-			nIdxEnd = pcMenu->m_nMainMenuNum;
-		}
-
-		// ãƒ¡ãƒ‹ãƒ¥ãƒ¼ åˆæœŸåŒ–
-		m_cMenuDrawer.ResetContents();
-		cMenuItems = ::GetMenuItemCount( hMenu );
-		for( i = cMenuItems - 1; i >= 0; i-- ){
-			::DeleteMenu( hMenu, i, MF_BYPOSITION );
-		}
-
-		// ãƒ¡ãƒ‹ãƒ¥ãƒ¼ä½œæˆ
-		hSubMenu.push_back( hMenu );
-		nLv = 1;
-		if (pcMenu->m_cMainMenuTbl[nIdxStr].m_nType == T_SPECIAL) {
-			nLv = 0;
-			nIdxStr--;
-		}
-		for (i = nIdxStr + 1; i < nIdxEnd; i++) {
-			cMainMenu = &pcMenu->m_cMainMenuTbl[i];
-			if (cMainMenu->m_nLevel != nLv) {
-				nLv = cMainMenu->m_nLevel;
-				if (hSubMenu.size() < (size_t)nLv) {
-					// ä¿è­·
-					break;
-				}
-				hMenu = hSubMenu[nLv-1];
-			}
-			switch (cMainMenu->m_nType) {
-			case T_NODE:
-				hMenuPopUp = ::CreatePopupMenu();
-				if (cMainMenu->m_nFunc != 0 && cMainMenu->m_sName[0] == L'\0') {
-					// ã‚¹ãƒˆãƒªãƒ³ã‚°ãƒ†ãƒ¼ãƒ–ãƒ«ã‹ã‚‰èª­ã¿è¾¼ã¿
-					wcsncpy_s(tmpMenuName, std::size(tmpMenuName), LS( cMainMenu->m_nFunc ), _TRUNCATE);
-					pMenuName = tmpMenuName;
-				}else{
-					pMenuName = cMainMenu->m_sName;
-				}
-				m_cMenuDrawer.MyAppendMenu( hMenu, MF_BYPOSITION | MF_STRING | MF_POPUP, (UINT_PTR)hMenuPopUp ,
-					pMenuName, cMainMenu->m_sKey );
-				if (hSubMenu.size() > (size_t)nLv) {
-					hSubMenu[nLv] = hMenuPopUp;
-				}
-				else {
-					hSubMenu.push_back( hMenuPopUp );
-				}
-				break;
-			case T_LEAF:
-				InitMenu_Function( hMenu, cMainMenu->m_nFunc, cMainMenu->m_sName, cMainMenu->m_sKey );
-				break;
-			case T_SEPARATOR:
-				m_cMenuDrawer.MyAppendMenuSep( hMenu, MF_BYPOSITION | MF_SEPARATOR, 0, nullptr );
-				break;
-			case T_SPECIAL:
-				bool	bInList;		// ãƒªã‚¹ãƒˆãŒ1å€‹ä»¥ä¸Šã‚ã‚‹
-				bInList = InitMenu_Special( hMenu, cMainMenu->m_nFunc );
-				// ãƒªã‚¹ãƒˆãŒç„¡ã„å ´åˆã®å‡¦ç†
-				//åˆ†å‰²ç·šã«å›²ã¾ã‚Œã€ã‹ã¤ãƒªã‚¹ãƒˆãªã— ãªã‚‰ã° æ¬¡ã®åˆ†å‰²ç·šã‚’ã‚¹ã‚­ãƒƒãƒ—
-				if (!bInList &&
-					i + 1 < nIdxEnd &&
-					T_SEPARATOR == pcMenu->m_cMainMenuTbl[i + 1].m_nType &&
-					cMainMenu->m_nLevel == pcMenu->m_cMainMenuTbl[i + 1].m_nLevel &&
-					(i == nIdxStr + 1 || (0 < i && T_SEPARATOR == pcMenu->m_cMainMenuTbl[i - 1].m_nType && cMainMenu->m_nLevel == pcMenu->m_cMainMenuTbl[i - 1].m_nLevel))) {
-						i++;		// ã‚¹ã‚­ãƒƒãƒ—
-				}
-				break;
-			}
-		}
-		if (nLv > 0) {
-			// ãƒ¬ãƒ™ãƒ«ãŒæˆ»ã£ã¦ã„ãªã„
-			hMenu = hSubMenu[0];
-		}
-		// å­ã®ç„¡ã„è¨­å®šSubMenuã®Desable
-		CheckFreeSubMenu( GetHwnd(), hMenu, uPos );
-	}
-
-//@@@ 2002.01.14 YAZAKI å°åˆ·ãƒ—ãƒ¬ãƒ“ãƒ¥ãƒ¼ã‚’CPrintPreviewã«ç‹¬ç«‹ã•ã›ãŸã“ã¨ã«ã‚ˆã‚‹å¤‰æ›´
-//	if (m_pPrintPreview)	return;	//	å°åˆ·ãƒ—ãƒ¬ãƒ“ãƒ¥ãƒ¼ãƒ¢ãƒ¼ãƒ‰ãªã‚‰æŽ’é™¤ã€‚ï¼ˆãŠãã‚‰ãæŽ’é™¤ã—ãªãã¦ã‚‚ã„ã„ã¨æ€ã†ã‚“ã ã‘ã©ã€å¿µã®ãŸã‚ï¼‰
-
-	/* æ©Ÿèƒ½ãŒåˆ©ç”¨å¯èƒ½ã‹ã©ã†ã‹ã€ãƒã‚§ãƒƒã‚¯çŠ¶æ…‹ã‹ã©ã†ã‹ã‚’ä¸€æ‹¬ãƒã‚§ãƒƒã‚¯ */
-	cMenuItems = ::GetMenuItemCount( hMenu );
-	for (nPos = 0; nPos < cMenuItems; nPos++) {
-		EFunctionCode	id = (EFunctionCode)::GetMenuItemID(hMenu, nPos);
-		if (static_cast<UINT>(id) == SC_COPY_DOCUMENT_FILENAME ||
-			static_cast<UINT>(id) == SC_COPY_DOCUMENT_FULL_PATH) {
-			continue;
-		}
-		/* æ©Ÿèƒ½ãŒåˆ©ç”¨å¯èƒ½ã‹èª¿ã¹ã‚‹ */
-		//	Jan.  8, 2006 genta æ©Ÿèƒ½ãŒæœ‰åŠ¹ãªå ´åˆã«ã¯æ˜Žç¤ºçš„ã«å†è¨­å®šã—ãªã„ã‚ˆã†ã«ã™ã‚‹ï¼Ž
-		if( ! IsFuncEnable( GetDocument(), m_pShareData, id ) ){
-			fuFlags = MF_BYCOMMAND | MF_DISABLED;
-			::EnableMenuItem(hMenu, id, fuFlags);
-		}
-
-		/* æ©Ÿèƒ½ãŒãƒã‚§ãƒƒã‚¯çŠ¶æ…‹ã‹èª¿ã¹ã‚‹ */
-		if( IsFuncChecked( GetDocument(), m_pShareData, id ) ){
-			fuFlags = MF_BYCOMMAND | MF_CHECKED;
-			::CheckMenuItem(hMenu, id, fuFlags);
-		}
-		/* else{
-			fuFlags = MF_BYCOMMAND | MF_UNCHECKED;
-		}
-		*/
-	}
-
-	return;
-}
-
-/*!	é€šå¸¸ã‚³ãƒžãƒ³ãƒ‰(Specialä»¥å¤–)ã®ãƒ¡ãƒ‹ãƒ¥ãƒ¼ã¸ã®è¿½åŠ 
-*/
-void CEditWnd::InitMenu_Function(HMENU hMenu, EFunctionCode eFunc, const wchar_t* pszName, const wchar_t* pszKey)
-{
-	const wchar_t* psName = nullptr;
-	/* ãƒ¡ãƒ‹ãƒ¥ãƒ¼ãƒ©ãƒ™ãƒ«ã®ä½œæˆ */
-	// ã‚«ã‚¹ã‚¿ãƒ ãƒ¡ãƒ‹ãƒ¥ãƒ¼
-	if (eFunc == F_MENU_RBUTTON
-	  || (eFunc >= F_CUSTMENU_1 && eFunc <= F_CUSTMENU_24)) {
-		int j;
-		//	å³ã‚¯ãƒªãƒƒã‚¯ãƒ¡ãƒ‹ãƒ¥ãƒ¼
-		if (eFunc == F_MENU_RBUTTON) {
-			j = CUSTMENU_INDEX_FOR_RBUTTONUP;
-		}
-		else {
-			j = eFunc - F_CUSTMENU_BASE;
-		}
-
-		int nFlag = MF_BYPOSITION | MF_STRING | MF_GRAYED;
-		if( m_pShareData->m_Common.m_sCustomMenu.m_nCustMenuItemNumArr[j] > 0 ){
-			nFlag = MF_BYPOSITION | MF_STRING;
-		}
-		WCHAR buf[ MAX_CUSTOM_MENU_NAME_LEN + 1 ];
-		m_cMenuDrawer.MyAppendMenu( hMenu, nFlag,
-			eFunc, GetDocument()->m_cFuncLookup.Custmenu2Name( j, buf, int(std::size(buf)) ), pszKey );
-	}
-	// ãƒžã‚¯ãƒ­
-	else if (eFunc >= F_USERMACRO_0 && eFunc < F_USERMACRO_0 + (int)MAX_CUSTMACRO) {
-		MacroRec *mp = &m_pShareData->m_Common.m_sMacro.m_MacroTable[eFunc - F_USERMACRO_0];
-		if (mp->IsEnabled()) {
-			psName = mp->m_szName[0] ? mp->m_szName : mp->m_szFile;
-			m_cMenuDrawer.MyAppendMenu( hMenu, MF_BYPOSITION | MF_STRING,
-				eFunc, psName, pszKey );
-		}
-		else {
-			psName = L"-- undefined macro --";
-			m_cMenuDrawer.MyAppendMenu( hMenu, MF_BYPOSITION | MF_STRING | MF_GRAYED,
-				eFunc, psName, pszKey );
-		}
-	}
-	// ãƒ—ãƒ©ã‚°ã‚¤ãƒ³ã‚³ãƒžãƒ³ãƒ‰
-	else if (eFunc >= F_PLUGCOMMAND_FIRST && eFunc < F_PLUGCOMMAND_LAST) {
-		WCHAR szLabel[256];
-		if( 0 < CJackManager::getInstance()->GetCommandName( eFunc, szLabel, int(std::size(szLabel)) ) ){
-			m_cMenuDrawer.MyAppendMenu( hMenu, MF_BYPOSITION | MF_STRING,
-				eFunc, szLabel, pszKey,
-				TRUE, eFunc );
-		}else{
-			// not found
-			psName = L"-- undefined plugin command --";
-			m_cMenuDrawer.MyAppendMenu( hMenu, MF_BYPOSITION | MF_STRING | MF_GRAYED,
-				eFunc, psName, pszKey );
-		}
-	}else{
-		switch (eFunc) {
-		case F_RECKEYMACRO:
-		case F_SAVEKEYMACRO:
-		case F_LOADKEYMACRO:
-		case F_EXECKEYMACRO:
-			SetMenuFuncSel( hMenu, eFunc, pszKey,
-				!m_pShareData->m_sFlags.m_bRecordingKeyMacro);
-			break;
-		case F_SPLIT_V:
-			SetMenuFuncSel( hMenu, eFunc, pszKey,
-				m_cSplitterWnd.GetAllSplitRows() == 1 );
-			break;
-		case F_SPLIT_H:
-			SetMenuFuncSel( hMenu, eFunc, pszKey,
-				m_cSplitterWnd.GetAllSplitCols() == 1 );
-			break;
-		case F_SPLIT_VH:
-			SetMenuFuncSel( hMenu, eFunc, pszKey,
-				m_cSplitterWnd.GetAllSplitRows() == 1 || m_cSplitterWnd.GetAllSplitCols() == 1 );
-			break;
-		case F_TAB_CLOSEOTHER:
-			SetMenuFuncSel( hMenu, eFunc, pszKey,
-				m_pShareData->m_Common.m_sTabBar.m_bDispTabWnd != 0 );
-			break;
-		case F_TOPMOST:
-			SetMenuFuncSel( hMenu, eFunc, pszKey,
-				((DWORD)::GetWindowLongPtr( GetHwnd(), GWL_EXSTYLE ) & WS_EX_TOPMOST) == 0 );
-			break;
-		case F_BIND_WINDOW:
-			SetMenuFuncSel( hMenu, eFunc, pszKey,
-				(!m_pShareData->m_Common.m_sTabBar.m_bDispTabWnd
-				|| m_pShareData->m_Common.m_sTabBar.m_bDispTabWndMultiWin) );
-			break;
-		case F_SHOWTOOLBAR:
-			SetMenuFuncSel( hMenu, eFunc, pszKey,
-				!m_pShareData->m_Common.m_sWindow.m_bMenuIcon | !m_cToolbar.GetToolbarHwnd() );
-			break;
-		case F_SHOWFUNCKEY:
-			SetMenuFuncSel( hMenu, eFunc, pszKey,
-				!m_pShareData->m_Common.m_sWindow.m_bMenuIcon | !m_cFuncKeyWnd.GetHwnd() );
-			break;
-		case F_SHOWTAB:
-			SetMenuFuncSel( hMenu, eFunc, pszKey,
-				!m_pShareData->m_Common.m_sWindow.m_bMenuIcon | !m_cTabWnd.GetHwnd() );
-			break;
-		case F_SHOWSTATUSBAR:
-			SetMenuFuncSel( hMenu, eFunc, pszKey,
-				!m_pShareData->m_Common.m_sWindow.m_bMenuIcon | !m_cStatusBar.GetStatusHwnd() );
-			break;
-		case F_SHOWMINIMAP:
-			SetMenuFuncSel( hMenu, eFunc, pszKey,
-				!m_pShareData->m_Common.m_sWindow.m_bMenuIcon | !m_cMiniMapView.GetHwnd() );
-			break;
-		case F_TOGGLE_KEY_SEARCH:
-			SetMenuFuncSel( hMenu, eFunc, pszKey,
-				!m_pShareData->m_Common.m_sWindow.m_bMenuIcon | !IsFuncChecked( GetDocument(), m_pShareData, F_TOGGLE_KEY_SEARCH ) );
-			break;
-		case F_WRAPWINDOWWIDTH:
-			{
-				CKetaXInt ketas;
-				WCHAR*	pszLabel;
-				CEditView::TOGGLE_WRAP_ACTION mode = GetActiveView().GetWrapMode( &ketas );
-				if( mode == CEditView::TGWRAP_NONE ){
-					m_cMenuDrawer.MyAppendMenu( hMenu, MF_BYPOSITION | MF_STRING | MF_GRAYED, F_WRAPWINDOWWIDTH , L"", pszKey );
-				}
-				else {
-					WCHAR szBuf[60];
-					pszLabel = szBuf;
-					if( mode == CEditView::TGWRAP_FULL ){
-						auto_sprintf(
-							szBuf,
-							LS( STR_WRAP_WIDTH_FULL ),	//L"æŠ˜ã‚Šè¿”ã—æ¡æ•°: %d æ¡ï¼ˆæœ€å¤§ï¼‰",
-							MAXLINEKETAS
-						);
-					}
-					else if( mode == CEditView::TGWRAP_WINDOW ){
-						auto_sprintf(
-							szBuf,
-							LS( STR_WRAP_WIDTH_WINDOW ),	//L"æŠ˜ã‚Šè¿”ã—æ¡æ•°: %d æ¡ï¼ˆå³ç«¯ï¼‰",
-							int((Int)GetActiveView().ViewColNumToWrapColNum(
-								GetActiveView().GetTextArea().m_nViewColNum
-							))
-						);
-					}
-					else {
-						auto_sprintf(
-							szBuf,
-							LS( STR_WRAP_WIDTH_FIXED ),	//L"æŠ˜ã‚Šè¿”ã—æ¡æ•°: %d æ¡ï¼ˆæŒ‡å®šï¼‰",
-							int((Int)GetDocument()->m_cDocType.GetDocumentAttribute().m_nMaxLineKetas)
-						);
-					}
-					m_cMenuDrawer.MyAppendMenu( hMenu, MF_BYPOSITION | MF_STRING, F_WRAPWINDOWWIDTH , pszLabel, pszKey );
-				}
-			}
-			break;
-		case F_CSV_TABLE_VIEW:
-			m_cMenuDrawer.MyAppendMenu(hMenu,
-				MF_BYPOSITION | MF_STRING |
-				(enhancementtoolbar::IsEnabled(enhancementtoolbar::Group::CSVTable) ? 0 : MF_GRAYED) |
-				(IsCSVTableMode() ? MF_CHECKED : 0),
-				eFunc, pszName, pszKey);
-			break;
-		case F_CSV_OPTIONS:
-		case F_CSV_CHECK:
-		case F_CSV_FILTER:
-		case F_CSV_SORT:
-		case F_CSV_EDIT:
-			m_cMenuDrawer.MyAppendMenu(hMenu,
-				MF_BYPOSITION | MF_STRING |
-				(enhancementtoolbar::IsEnabled(enhancementtoolbar::Group::CSVTable) && IsCSVTableMode()
-					? 0 : MF_GRAYED),
-				eFunc, pszName, pszKey);
-			break;
-		default:
-			m_cMenuDrawer.MyAppendMenu( hMenu, MF_BYPOSITION | MF_STRING, eFunc,
-				pszName, pszKey );
-			break;
-		}
-	}
-}
-
-/*!	Specialã‚³ãƒžãƒ³ãƒ‰ã®ãƒ¡ãƒ‹ãƒ¥ãƒ¼ã¸ã®è¿½åŠ 
-*/
-bool CEditWnd::InitMenu_Special(HMENU hMenu, EFunctionCode eFunc)
-{
-	int j;
-	bool bInList = false;
-	switch (eFunc) {
-	case F_WINDOW_LIST:				// ã‚¦ã‚£ãƒ³ãƒ‰ã‚¦ãƒªã‚¹ãƒˆ
-		{
-			EditNode*	pEditNodeArr;
-			int nRowNum = CAppNodeManager::getInstance()->GetOpenedWindowArr( &pEditNodeArr, TRUE );
-			WinListMenu(hMenu, pEditNodeArr, nRowNum, false);
-			bInList = (nRowNum > 0);
-			delete [] pEditNodeArr;
-		}
-		break;
-	case F_FILE_USED_RECENTLY:		// æœ€è¿‘ä½¿ã£ãŸãƒ•ã‚¡ã‚¤ãƒ«
-		/* MRUãƒªã‚¹ãƒˆã®ãƒ•ã‚¡ã‚¤ãƒ«ã®ãƒªã‚¹ãƒˆã‚’ãƒ¡ãƒ‹ãƒ¥ãƒ¼ã«ã™ã‚‹ */
-		{
-			//@@@ 2001.12.26 YAZAKI MRUãƒªã‚¹ãƒˆã¯ã€CMRUã«ä¾é ¼ã™ã‚‹
-			const CMRUFile cMRU;
-			cMRU.CreateMenu( hMenu, &m_cMenuDrawer );	//	ãƒ•ã‚¡ã‚¤ãƒ«ãƒ¡ãƒ‹ãƒ¥ãƒ¼
-			bInList = (cMRU.MenuLength() > 0);
-		}
-		break;
-	case F_FOLDER_USED_RECENTLY:	// æœ€è¿‘ä½¿ã£ãŸãƒ•ã‚©ãƒ«ãƒ€ãƒ¼
-		/* æœ€è¿‘ä½¿ã£ãŸãƒ•ã‚©ãƒ«ãƒ€ãƒ¼ã®ãƒ¡ãƒ‹ãƒ¥ãƒ¼ã‚’ä½œæˆ */
-		{
-			//@@@ 2001.12.26 YAZAKI OPENFOLDERãƒªã‚¹ãƒˆã¯ã€CMRUFolderã«ã™ã¹ã¦ä¾é ¼ã™ã‚‹
-			const CMRUFolder cMRUFolder;
-			cMRUFolder.CreateMenu( hMenu, &m_cMenuDrawer );
-			bInList = (cMRUFolder.MenuLength() > 0);
-		}
-		break;
-	case F_CUSTMENU_LIST:			// ã‚«ã‚¹ã‚¿ãƒ ãƒ¡ãƒ‹ãƒ¥ãƒ¼ãƒªã‚¹ãƒˆ
-		WCHAR buf[ MAX_CUSTOM_MENU_NAME_LEN + 1 ];
-		//	å³ã‚¯ãƒªãƒƒã‚¯ãƒ¡ãƒ‹ãƒ¥ãƒ¼
-		if( m_pShareData->m_Common.m_sCustomMenu.m_nCustMenuItemNumArr[0] > 0 ){
-			 m_cMenuDrawer.MyAppendMenu( hMenu, MF_BYPOSITION | MF_STRING,
-				 F_MENU_RBUTTON, GetDocument()->m_cFuncLookup.Custmenu2Name( 0, buf, int(std::size(buf)) ), L"" );
-			bInList = true;
-		}
-		//	ã‚«ã‚¹ã‚¿ãƒ ãƒ¡ãƒ‹ãƒ¥ãƒ¼
-		for( j = 1; j < MAX_CUSTOM_MENU; ++j ){
-			if( m_pShareData->m_Common.m_sCustomMenu.m_nCustMenuItemNumArr[j] > 0 ){
-				 m_cMenuDrawer.MyAppendMenu( hMenu, MF_BYPOSITION | MF_STRING,
-			 		F_CUSTMENU_BASE + j, GetDocument()->m_cFuncLookup.Custmenu2Name( j, buf, int(std::size(buf)) ), L""  );
-				bInList = true;
-			}
-		}
-		break;
-	case F_USERMACRO_LIST:			// ç™»éŒ²æ¸ˆã¿ãƒžã‚¯ãƒ­ãƒªã‚¹ãƒˆ
-		for( j = 0; j < MAX_CUSTMACRO; ++j ){
-			MacroRec *mp = &m_pShareData->m_Common.m_sMacro.m_MacroTable[j];
-			if( mp->IsEnabled() ){
-				if(  mp->m_szName[0] ){
-					m_cMenuDrawer.MyAppendMenu( hMenu, MF_BYPOSITION | MF_STRING, F_USERMACRO_0 + j, mp->m_szName, L"" );
-				}
-				else {
-					m_cMenuDrawer.MyAppendMenu( hMenu, MF_BYPOSITION | MF_STRING, F_USERMACRO_0 + j, mp->m_szFile, L"" );
-				}
-				bInList = true;
-			}
-		}
-		break;
-	case F_PLUGIN_LIST:				// ãƒ—ãƒ©ã‚°ã‚¤ãƒ³ã‚³ãƒžãƒ³ãƒ‰ãƒªã‚¹ãƒˆ
-		//ãƒ—ãƒ©ã‚°ã‚¤ãƒ³ã‚³ãƒžãƒ³ãƒ‰ã‚’æä¾›ã™ã‚‹ãƒ—ãƒ©ã‚°ã‚¤ãƒ³ã‚’åˆ—æŒ™ã™ã‚‹
-		{
-			const CJackManager* pcJackManager = CJackManager::getInstance();
-			const CPlugin* prevPlugin = nullptr;
-			HMENU hMenuPlugin = nullptr;
-
-			CPlug::Array plugs = pcJackManager->GetPlugs( PP_COMMAND );
-			for( CPlug::ArrayIter it = plugs.cbegin(); it != plugs.cend(); it++ ){
-				const CPlugin* curPlugin = &(*it)->m_cPlugin;
-				if( curPlugin != prevPlugin ){
-					//ãƒ—ãƒ©ã‚°ã‚¤ãƒ³ãŒå¤‰ã‚ã£ãŸã‚‰ãƒ—ãƒ©ã‚°ã‚¤ãƒ³ãƒãƒƒãƒ—ã‚¢ãƒƒãƒ—ãƒ¡ãƒ‹ãƒ¥ãƒ¼ã‚’ç™»éŒ²
-					hMenuPlugin = ::CreatePopupMenu();
-					m_cMenuDrawer.MyAppendMenu( hMenu, MF_BYPOSITION | MF_STRING | MF_POPUP, (UINT_PTR)hMenuPlugin, curPlugin->m_sName.c_str(), L"" );
-					prevPlugin = curPlugin;
-				}
-
-				//ã‚³ãƒžãƒ³ãƒ‰ã‚’ç™»éŒ²
-				m_cMenuDrawer.MyAppendMenu( hMenuPlugin, MF_BYPOSITION | MF_STRING,
-					(*it)->GetFunctionCode(), (*it)->m_sLabel.c_str(), L"",
-					TRUE, (*it)->GetFunctionCode() );
-			}
-			bInList = (prevPlugin != nullptr);
-		}
-		break;
-	default:
-		break;
-	}
-	return bInList;
-}
-
-// ãƒ¡ãƒ‹ãƒ¥ãƒ¼ãƒãƒ¼ã®ç„¡åŠ¹åŒ–ã‚’æ¤œæŸ»	2010/6/18 Uchi
-void CEditWnd::CheckFreeSubMenu( HWND hWnd, HMENU hMenu, UINT uPos )
-{
-	int 	cMenuItems;
-
-	cMenuItems = ::GetMenuItemCount( hMenu );
-	if (cMenuItems == 0) {
-		// ä¸‹ãŒç„¡ã„ã®ã§ç„¡åŠ¹åŒ–
-		::EnableMenuItem( ::GetMenu( hWnd ), uPos, MF_BYPOSITION | MF_GRAYED );
-	}
-	else {
-		// ä¸‹ä½ãƒ¬ãƒ™ãƒ«ã‚’æ¤œç´¢
-		CheckFreeSubMenuSub( hMenu, 1 );
-	}
-}
-
-// ãƒ¡ãƒ‹ãƒ¥ãƒ¼ãƒãƒ¼ã®ç„¡åŠ¹åŒ–ã‚’æ¤œæŸ»	2010/6/18 Uchi
-void CEditWnd::CheckFreeSubMenuSub( HMENU hMenu, int nLv )
-{
-	HMENU	hSubMenu;
-	int 	cMenuItems;
-	int 	nPos;
-
-	cMenuItems = ::GetMenuItemCount( hMenu );
-	for (nPos = 0; nPos < cMenuItems; nPos++) {
-		hSubMenu = ::GetSubMenu( hMenu, nPos );
-		if (hSubMenu != nullptr) {
-			if ( ::GetMenuItemCount( hSubMenu ) == 0) {
-				// ä¸‹ãŒç„¡ã„ã®ã§ç„¡åŠ¹åŒ–
-				::EnableMenuItem(hMenu, nPos, MF_BYPOSITION | MF_GRAYED);
-			}
-			else {
-				// ä¸‹ä½ãƒ¬ãƒ™ãƒ«ã‚’æ¤œç´¢
-				CheckFreeSubMenuSub( hSubMenu, nLv + 1 );
-			}
-		}
-	}
-}
-
-//	ãƒ•ãƒ©ã‚°ã«ã‚ˆã‚Šè¡¨ç¤ºæ–‡å­—åˆ—ã®é¸æŠžã‚’ã™ã‚‹ã€‚
-//		2010/5/19	Uchi
-void CEditWnd::SetMenuFuncSel( HMENU hMenu, EFunctionCode nFunc, const WCHAR* sKey, bool flag )
-{
-	int				i;
-	const WCHAR*	sName = L"";
-	for (i = 0; i < int(std::size(sFuncMenuName)) ;i++) {
-		if (sFuncMenuName[i].eFunc == nFunc) {
-			sName = flag ? LS( sFuncMenuName[i].nNameId[0] ) : LS( sFuncMenuName[i].nNameId[1] );
-		}
-	}
-	assert( wcslen(sName) );
-
-	m_cMenuDrawer.MyAppendMenu( hMenu, MF_BYPOSITION | MF_STRING, nFunc, sName, sKey );
-}
-
-STDMETHODIMP CEditWnd::DragEnter(
-	LPDATAOBJECT pDataObject,
-	DWORD dwKeyState,
-	POINTL pt [[maybe_unused]],
-	LPDWORD pdwEffect
-) const
-{
-	if( pDataObject == nullptr || pdwEffect == nullptr ){
-		return E_INVALIDARG;
-	}
-
-	// å³ãƒœã‚¿ãƒ³ãƒ•ã‚¡ã‚¤ãƒ«ãƒ‰ãƒ­ãƒƒãƒ—ã®å ´åˆã ã‘å‡¦ç†ã™ã‚‹
-	if( !((MK_RBUTTON & dwKeyState) && IsDataAvailable(pDataObject, CF_HDROP)) ){
-		*pdwEffect = DROPEFFECT_NONE;
-		return E_INVALIDARG;
-	}
-
-	// å°åˆ·ãƒ—ãƒ¬ãƒ“ãƒ¥ãƒ¼ã§ã¯å—ã‘ä»˜ã‘ãªã„
-	if( m_pPrintPreview ){
-		*pdwEffect = DROPEFFECT_NONE;
-		return E_INVALIDARG;
-	}
-
-	*pdwEffect &= DROPEFFECT_LINK;
-	return S_OK;
-}
-
-STDMETHODIMP CEditWnd::DragOver(
-	DWORD dwKeyState [[maybe_unused]],
-	POINTL pt [[maybe_unused]],
-	LPDWORD pdwEffect
-) const
-{
-	if( pdwEffect == nullptr )
-		return E_INVALIDARG;
-
-	*pdwEffect &= DROPEFFECT_LINK;
-	return S_OK;
-}
-
-STDMETHODIMP CEditWnd::DragLeave() const
-{
-	return S_OK;
-}
-
-STDMETHODIMP CEditWnd::Drop(LPDATAOBJECT pDataObject, [[maybe_unused]] DWORD dwKeyState, [[maybe_unused]] POINTL pt, LPDWORD pdwEffect)
-{
-	if( pDataObject == nullptr || pdwEffect == nullptr )
-		return E_INVALIDARG;
-
-	// ãƒ•ã‚¡ã‚¤ãƒ«ãƒ‰ãƒ­ãƒƒãƒ—ã‚’ã‚¢ã‚¯ãƒ†ã‚£ãƒ–ãƒ“ãƒ¥ãƒ¼ã§å‡¦ç†ã™ã‚‹
-	*pdwEffect &= DROPEFFECT_LINK;
-	return GetActiveView().PostMyDropFiles( pDataObject );
-}
-
-/* ãƒ•ã‚¡ã‚¤ãƒ«ãŒãƒ‰ãƒ­ãƒƒãƒ—ã•ã‚ŒãŸ */
-void CEditWnd::OnDropFiles( HDROP hDrop )
-{
-	POINT		pt;
-	int			cFiles, i;
-	EditInfo*	pfi;
-	HWND		hWndOwner;
-
-	::DragQueryPoint( hDrop, &pt );
-	cFiles = (int)::DragQueryFile( hDrop, 0xFFFFFFFF, nullptr, 0);
-	/* ãƒ•ã‚¡ã‚¤ãƒ«ã‚’ãƒ‰ãƒ­ãƒƒãƒ—ã—ãŸã¨ãã¯é–‰ã˜ã¦é–‹ã */
-	if( m_pShareData->m_Common.m_sFile.m_bDropFileAndClose ){
-		cFiles = 1;
-	}
-	/* ä¸€åº¦ã«ãƒ‰ãƒ­ãƒƒãƒ—å¯èƒ½ãªãƒ•ã‚¡ã‚¤ãƒ«æ•° */
-	if( cFiles > m_pShareData->m_Common.m_sFile.m_nDropFileNumMax ){
-		cFiles = m_pShareData->m_Common.m_sFile.m_nDropFileNumMax;
-	}
-
-	/* ã‚¢ã‚¯ãƒ†ã‚£ãƒ–ã«ã™ã‚‹ */	// 2009.08.20 ryoji å‡¦ç†é–‹å§‹å‰ã«ç„¡æ¡ä»¶ã§ã‚¢ã‚¯ãƒ†ã‚£ãƒ–åŒ–
-	ActivateFrameWindow( GetHwnd() );
-
-	for( i = 0; i < cFiles; i++ ) {
-		//ãƒ•ã‚¡ã‚¤ãƒ«ãƒ‘ã‚¹å–å¾—ã€è§£æ±ºã€‚
-		WCHAR		szFile[_MAX_PATH + 1];
-		::DragQueryFile( hDrop, i, szFile, int(std::size(szFile)) );
-		CSakuraEnvironment::ResolvePath(szFile);
-
-		/* æŒ‡å®šãƒ•ã‚¡ã‚¤ãƒ«ãŒé–‹ã‹ã‚Œã¦ã„ã‚‹ã‹èª¿ã¹ã‚‹ */
-		if( CShareData::getInstance()->IsPathOpened( szFile, &hWndOwner ) ){
-			::SendMessage( hWndOwner, MYWM_GETFILEINFO, 0, 0 );
-			pfi = (EditInfo*)&m_pShareData->m_sWorkBuffer.m_EditInfo_MYWM_GETFILEINFO;
-			/* ã‚¢ã‚¯ãƒ†ã‚£ãƒ–ã«ã™ã‚‹ */
-			ActivateFrameWindow( hWndOwner );
-			/* MRUãƒªã‚¹ãƒˆã¸ã®ç™»éŒ² */
-			CMRUFile cMRU;
-			cMRU.Add( pfi );
-		}
-		else{
-			/* å¤‰æ›´ãƒ•ãƒ©ã‚°ãŒã‚ªãƒ•ã§ã€ãƒ•ã‚¡ã‚¤ãƒ«ã‚’èª­ã¿è¾¼ã‚“ã§ã„ãªã„å ´åˆ */
-			//	2005.06.24 Moca
-			if( GetDocument()->IsAcceptLoad() ){
-				/* ãƒ•ã‚¡ã‚¤ãƒ«èª­ã¿è¾¼ã¿ */
-				SLoadInfo sLoadInfo(szFile, CODE_AUTODETECT, false);
-				GetDocument()->m_cDocFileOperation.FileLoad(&sLoadInfo);
-			}
-			else{
-				/* ãƒ•ã‚¡ã‚¤ãƒ«ã‚’ãƒ‰ãƒ­ãƒƒãƒ—ã—ãŸã¨ãã¯é–‰ã˜ã¦é–‹ã */
-				if( m_pShareData->m_Common.m_sFile.m_bDropFileAndClose ){
-					/* ãƒ•ã‚¡ã‚¤ãƒ«èª­ã¿è¾¼ã¿ */
-					SLoadInfo sLoadInfo(szFile, CODE_AUTODETECT, false);
-					GetDocument()->m_cDocFileOperation.FileCloseOpen(sLoadInfo);
-				}
-				else{
-					/* ç·¨é›†ã‚¦ã‚£ãƒ³ãƒ‰ã‚¦ã®ä¸Šé™ãƒã‚§ãƒƒã‚¯ */
-					if( m_pShareData->m_sNodes.m_nEditArrNum >= MAX_EDITWINDOWS ){	//æœ€å¤§å€¤ä¿®æ­£	//@@@ 2003.05.31 MIK
-						::DragFinish( hDrop );
-						OkMessage( nullptr, LS(STR_MAXWINDOW), MAX_EDITWINDOWS );
-						return;
-					}
-					/* æ–°ãŸãªç·¨é›†ã‚¦ã‚£ãƒ³ãƒ‰ã‚¦ã‚’èµ·å‹• */
-					SLoadInfo sLoadInfo;
-					sLoadInfo.cFilePath = szFile;
-					sLoadInfo.eCharCode = CODE_NONE;
-					sLoadInfo.bViewMode = false;
-					CControlTray::OpenNewEditor(
-						G_AppInstance(),
-						GetHwnd(),
-						sLoadInfo
-					);
-				}
-			}
-		}
-	}
-	::DragFinish( hDrop );
-	return;
-}
-
-/*! WM_TIMER å‡¦ç†
-	@date 2007.04.03 ryoji æ–°è¦
-	@date 2008.04.19 ryoji IDT_FIRST_IDLE ã§ã® MYWM_FIRST_IDLE ãƒã‚¹ãƒˆå‡¦ç†ã‚’è¿½åŠ 
-	@date 2013.06.09 novice ã‚³ãƒ³ãƒˆãƒ­ãƒ¼ãƒ«ãƒ—ãƒ­ã‚»ã‚¹ã¸ã® MYWM_FIRST_IDLE ãƒã‚¹ãƒˆå‡¦ç†ã‚’è¿½åŠ 
-*/
-LRESULT CEditWnd::OnTimer( WPARAM wParam, [[maybe_unused]] LPARAM lParam )
-{
-	// ã‚¿ã‚¤ãƒžãƒ¼ ID ã§å‡¦ç†ã‚’æŒ¯ã‚Šåˆ†ã‘ã‚‹
-	switch( wParam )
-	{
-	case IDT_CURL_SYNTAX:
-		::KillTimer(GetHwnd(), IDT_CURL_SYNTAX);
-		RunCurlSyntaxCheck();
-		break;
-	case IDT_CSV_SELECTION_STATS:
-		::KillTimer(GetHwnd(), IDT_CSV_SELECTION_STATS);
-		UpdateCSVSelectionStatistics();
-		break;
-	case IDT_CSV_TABLE_SNAPSHOT:
-		ContinueCSVTableSnapshot();
-		break;
-	case IDT_REALTIME_FILTER_SCAN:
-		ContinueRealtimeFilterScan();
-		break;
-	case IDT_EDIT:
-		OnEditTimer();
-		break;
-	case IDT_TOOLBAR:
-		m_cToolbar.OnToolbarTimer();
-		break;
-	case IDT_CAPTION:
-		OnCaptionTimer();
-		break;
-	case IDT_SYSMENU:
-		OnSysMenuTimer();
-		break;
-	case IDT_FIRST_IDLE:
-		m_cDlgFuncList.m_bEditWndReady = true;	// ã‚¨ãƒ‡ã‚£ã‚¿ç”»é¢ã®æº–å‚™å®Œäº†
-		CAppNodeGroupHandle(0).PostMessageToAllEditors( MYWM_FIRST_IDLE, ::GetCurrentProcessId(), 0, nullptr );	// ãƒ—ãƒ­ã‚»ã‚¹ã®åˆå›žã‚¢ã‚¤ãƒ‰ãƒªãƒ³ã‚°é€šçŸ¥	// 2008.04.19 ryoji
-		::PostMessage( m_pShareData->m_sHandles.m_hwndTray, MYWM_FIRST_IDLE, (WPARAM)::GetCurrentProcessId(), (LPARAM)0 );
-		::KillTimer( m_hWnd, wParam );
-		break;
-	default:
-		return 1L;
-	}
-
-	return 0L;
-}
-
-/*! ã‚­ãƒ£ãƒ—ã‚·ãƒ§ãƒ³æ›´æ–°ç”¨ã‚¿ã‚¤ãƒžãƒ¼ã®å‡¦ç†
-	@date 2007.04.03 ryoji æ–°è¦
-*/
-void CEditWnd::OnCaptionTimer() const
-{
-	// ç·¨é›†ç”»é¢ã®åˆ‡æ›¿ï¼ˆã‚¿ãƒ–ã¾ã¨ã‚æ™‚ï¼‰ãŒçµ‚ã‚ã£ã¦ã„ãŸã‚‰ã‚¿ã‚¤ãƒžãƒ¼ã‚’çµ‚äº†ã—ã¦ã‚¿ã‚¤ãƒˆãƒ«ãƒãƒ¼ã‚’æ›´æ–°ã™ã‚‹
-	// ã¾ã åˆ‡æ›¿ä¸­ãªã‚‰ã‚¿ã‚¤ãƒžãƒ¼ç¶™ç¶š
-	if( !m_pShareData->m_sFlags.m_bEditWndChanging ){
-		::KillTimer( GetHwnd(), IDT_CAPTION );
-		::SetWindowText( GetHwnd(), m_pszLastCaption );
-	}
-}
-
-/*! ã‚·ã‚¹ãƒ†ãƒ ãƒ¡ãƒ‹ãƒ¥ãƒ¼è¡¨ç¤ºç”¨ã‚¿ã‚¤ãƒžãƒ¼ã®å‡¦ç†
-	@date 2007.04.03 ryoji ãƒ‘ãƒ©ãƒ¡ãƒ¼ã‚¿ç„¡ã—ã«ã—ãŸ
-	                       ä»¥å‰ã¯ã‚³ãƒ¼ãƒ«ãƒãƒƒã‚¯é–¢æ•°ã§ã‚„ã£ã¦ã„ãŸKillTimer()ã‚’ã“ã“ã§è¡Œã†ã‚ˆã†ã«ã—ãŸ
-*/
-void CEditWnd::OnSysMenuTimer( void ) //by é¬¼(2)
-{
-	::KillTimer( GetHwnd(), IDT_SYSMENU );	// 2007.04.03 ryoji
-
-	if(m_IconClicked == icClicked)
-	{
-		ReleaseCapture();
-
-		//ã‚·ã‚¹ãƒ†ãƒ ãƒ¡ãƒ‹ãƒ¥ãƒ¼è¡¨ç¤º
-		// 2006.04.21 ryoji ãƒžãƒ«ãƒãƒ¢ãƒ‹ã‚¿å¯¾å¿œã®ä¿®æ­£
-		// 2007.05.13 ryoji 0x0313ãƒ¡ãƒƒã‚»ãƒ¼ã‚¸ã‚’ãƒã‚¹ãƒˆã™ã‚‹æ–¹å¼ã«å¤‰æ›´ï¼ˆTrackPopupMenuã ã¨ãƒ¡ãƒ‹ãƒ¥ãƒ¼é …ç›®ã®æœ‰åŠ¹ï¼ç„¡åŠ¹çŠ¶æ…‹ãŒä¸æ­£ã«ãªã‚‹å•é¡Œå¯¾ç­–ï¼‰
-		RECT R;
-		GetWindowRect(GetHwnd(), &R);
-		POINT pt;
-		pt.x = R.left + GetSystemMetrics(SM_CXFRAME);
-		pt.y = R.top + GetSystemMetrics(SM_CYCAPTION) + GetSystemMetrics(SM_CYFRAME);
-		GetMonitorWorkRect( pt, &R );
-		::PostMessageAny(
-			GetHwnd(),
-			0x0313, //å³ã‚¯ãƒªãƒƒã‚¯ã§ã‚·ã‚¹ãƒ†ãƒ ãƒ¡ãƒ‹ãƒ¥ãƒ¼ã‚’è¡¨ç¤ºã™ã‚‹éš›ã«é€ä¿¡ã™ã‚‹ãƒ¢ãƒŽã‚‰ã—ã„
-			0,
-			MAKELPARAM( (pt.x > R.left)? pt.x: R.left, (pt.y < R.bottom)? pt.y: R.bottom )
-		);
-	}
-	m_IconClicked = icNone;
-}
-
-//@@@ 2002.01.14 YAZAKI å°åˆ·ãƒ—ãƒ¬ãƒ“ãƒ¥ãƒ¼ã‚’CPrintPreviewã«ç‹¬ç«‹ã•ã›ãŸã“ã¨ã«ã‚ˆã‚‹å¤‰æ›´
-
-/* å°åˆ·ãƒ—ãƒ¬ãƒ“ãƒ¥ãƒ¼ãƒ¢ãƒ¼ãƒ‰ã®ã‚ªãƒ³/ã‚ªãƒ• */
-void CEditWnd::PrintPreviewModeONOFF( void )
-{
-	HMENU	hMenu;
-	HWND	hwndToolBar;
-
-	// 2006.06.17 ryoji Rebar ãŒã‚ã‚Œã°ãã‚Œã‚’ãƒ„ãƒ¼ãƒ«ãƒãƒ¼æ‰±ã„ã™ã‚‹
-	hwndToolBar = (nullptr != m_cToolbar.GetRebarHwnd())? m_cToolbar.GetRebarHwnd(): m_cToolbar.GetToolbarHwnd();
-
-	/* å°åˆ·ãƒ—ãƒ¬ãƒ“ãƒ¥ãƒ¼ãƒ¢ãƒ¼ãƒ‰ã‹ */
-//@@@ 2002.01.14 YAZAKI å°åˆ·ãƒ—ãƒ¬ãƒ“ãƒ¥ãƒ¼ã‚’CPrintPreviewã«ç‹¬ç«‹ã•ã›ãŸã“ã¨ã«ã‚ˆã‚‹å¤‰æ›´
-	if( m_pPrintPreview ){
-//@@@ 2002.01.14 YAZAKI å°åˆ·ãƒ—ãƒ¬ãƒ“ãƒ¥ãƒ¼ã‚’CPrintPreviewã«ç‹¬ç«‹ã•ã›ãŸã“ã¨ã«ã‚ˆã‚‹å¤‰æ›´
-		/*	å°åˆ·ãƒ—ãƒ¬ãƒ“ãƒ¥ãƒ¼ãƒ¢ãƒ¼ãƒ‰ã‚’è§£é™¤ã—ã¾ã™ã€‚	*/
-		m_pPrintPreview = nullptr;	//	NULLã‹å¦ã‹ã§ã€ãƒ—ãƒªãƒ³ãƒˆãƒ—ãƒ¬ãƒ“ãƒ¥ãƒ¼ãƒ¢ãƒ¼ãƒ‰ã‹åˆ¤æ–­ã™ã‚‹ãŸã‚ã€‚
-
-		/*	é€šå¸¸ãƒ¢ãƒ¼ãƒ‰ã«æˆ»ã™	*/
-		::ShowWindow( this->m_cSplitterWnd.GetHwnd(), SW_SHOW );
-		::ShowWindow( hwndToolBar, SW_SHOW );	// 2006.06.17 ryoji
-		::ShowWindow( m_cStatusBar.GetStatusHwnd(), SW_SHOW );
-		::ShowWindow( m_cFuncKeyWnd.GetHwnd(), SW_SHOW );
-		::ShowWindow( m_cTabWnd.GetHwnd(), SW_SHOW );	//@@@ 2003.06.25 MIK
-		::ShowWindow( m_cDlgFuncList.GetHwnd(), SW_SHOW );	// 2010.06.25 ryoji
-		if( m_cMiniMapView.GetHwnd() ){
-			::ShowWindow( m_cMiniMapView.GetHwnd(), SW_SHOW );
-		}
-
-		// ãã®ä»–ã®ãƒ¢ãƒ¼ãƒ‰ãƒ¬ã‚¹ãƒ€ã‚¤ã‚¢ãƒ­ã‚°ã‚‚æˆ»ã™	// 2010.06.25 ryoji
-		::ShowWindow( m_cDlgFind.GetHwnd(), SW_SHOW );
-		::ShowWindow( m_cDlgReplace.GetHwnd(), SW_SHOW );
-		::ShowWindow( m_cDlgGrep.GetHwnd(), SW_SHOW );
-
-		::SetFocus( GetHwnd() );
-
-		// ãƒ¡ãƒ‹ãƒ¥ãƒ¼ã‚’å‹•çš„ã«ä½œæˆã™ã‚‹ã‚ˆã†ã«å¤‰æ›´
-		//hMenu = ::LoadMenu( G_AppInstance(), MAKEINTRESOURCE( IDR_MENU1 ) );
-		//::SetMenu( GetHwnd(), hMenu );
-		//::DrawMenuBar( GetHwnd() );
-		LayoutMainMenu();				// 2010/5/16 Uchi
-
-//@@@ 2002.01.14 YAZAKI å°åˆ·ãƒ—ãƒ¬ãƒ“ãƒ¥ãƒ¼ã‚’CPrintPreviewã«ç‹¬ç«‹ã•ã›ãŸã“ã¨ã«ã‚ˆã‚‹å¤‰æ›´
-		::InvalidateRect( GetHwnd(), nullptr, TRUE );
-	}else{
-//@@@ 2002.01.14 YAZAKI å°åˆ·ãƒ—ãƒ¬ãƒ“ãƒ¥ãƒ¼ã‚’CPrintPreviewã«ç‹¬ç«‹ã•ã›ãŸã“ã¨ã«ã‚ˆã‚‹å¤‰æ›´
-		/*	é€šå¸¸ãƒ¢ãƒ¼ãƒ‰ã‚’éš ã™	*/
-		hMenu = ::GetMenu( GetHwnd() );
-		//	Jun. 18, 2001 genta Print Previewã§ã¯ãƒ¡ãƒ‹ãƒ¥ãƒ¼ã‚’å‰Šé™¤
-		::SetMenu( GetHwnd(), nullptr );
-		::DestroyMenu( hMenu );
-		::DrawMenuBar( GetHwnd() );
-
-		::ShowWindow( this->m_cSplitterWnd.GetHwnd(), SW_HIDE );
-		::ShowWindow( hwndToolBar, SW_HIDE );	// 2006.06.17 ryoji
-		::ShowWindow( m_cStatusBar.GetStatusHwnd(), SW_HIDE );
-		::ShowWindow( m_cFuncKeyWnd.GetHwnd(), SW_HIDE );
-		::ShowWindow( m_cTabWnd.GetHwnd(), SW_HIDE );	//@@@ 2003.06.25 MIK
-		::ShowWindow( m_cDlgFuncList.GetHwnd(), SW_HIDE );	// 2010.06.25 ryoji
-		if( m_cMiniMapView.GetHwnd() ){
-			::ShowWindow( m_cMiniMapView.GetHwnd(), SW_HIDE );
-		}
-
-		// ãã®ä»–ã®ãƒ¢ãƒ¼ãƒ‰ãƒ¬ã‚¹ãƒ€ã‚¤ã‚¢ãƒ­ã‚°ã‚‚éš ã™	// 2010.06.25 ryoji
-		::ShowWindow( m_cDlgFind.GetHwnd(), SW_HIDE );
-		::ShowWindow( m_cDlgReplace.GetHwnd(), SW_HIDE );
-		::ShowWindow( m_cDlgGrep.GetHwnd(), SW_HIDE );
-
-//@@@ 2002.01.14 YAZAKI å°åˆ·ãƒ—ãƒ¬ãƒ“ãƒ¥ãƒ¼ã‚’CPrintPreviewã«ç‹¬ç«‹ã•ã›ãŸã“ã¨ã«ã‚ˆã‚‹å¤‰æ›´
-		m_pPrintPreview = std::make_unique<CPrintPreview>(this);
-		/* ç¾åœ¨ã®å°åˆ·è¨­å®š */
-		m_pPrintPreview->SetPrintSetting(
-			&m_pShareData->m_PrintSettingArr[
-				GetDocument()->m_cDocType.GetDocumentAttribute().m_nCurrentPrintSetting]
-		);
-
-		//	ãƒ—ãƒªãƒ³ã‚¿ãƒ¼ã®æƒ…å ±ã‚’å–å¾—ã€‚
-
-		/* ç¾åœ¨ã®ãƒ‡ãƒ•ã‚©ãƒ«ãƒˆãƒ—ãƒªãƒ³ã‚¿ãƒ¼ã®æƒ…å ±ã‚’å–å¾— */
-		BOOL bRes;
-		bRes = m_pPrintPreview->GetDefaultPrinterInfo();
-		if( !bRes ){
-			TopInfoMessage( GetHwnd(), LS(STR_ERR_DLGEDITWND14) );
-			return;
-		}
-
-		/* å°åˆ·è¨­å®šã®åæ˜  */
-//@@@ 2002.01.14 YAZAKI å°åˆ·ãƒ—ãƒ¬ãƒ“ãƒ¥ãƒ¼ã‚’CPrintPreviewã«ç‹¬ç«‹ã•ã›ãŸã“ã¨ã«ã‚ˆã‚‹å¤‰æ›´
-		m_pPrintPreview->OnChangePrintSetting();
-		::InvalidateRect( GetHwnd(), nullptr, TRUE );
-		::UpdateWindow( GetHwnd() /* m_pPrintPreview->GetPrintPreviewBarHANDLE() */);
-	}
-	return;
-}
-
-/* WM_SIZE å‡¦ç† */
-LRESULT CEditWnd::OnSize( WPARAM wParam, LPARAM lParam )
-{
-	return OnSize2(wParam, lParam, true);
-}
-
-LRESULT CEditWnd::OnSize2( WPARAM wParam, LPARAM lParam, bool bUpdateStatus )
-{
-	HWND		hwndToolBar;
-	int			cx;
-	int			cy;
-	int			nToolBarHeight;
-	int			nStatusBarHeight;
-	int			nFuncKeyWndHeight;
-	int			nTabWndHeight;	//ã‚¿ãƒ–ã‚¦ã‚¤ãƒ³ãƒ‰ã‚¦	//@@@ 2003.05.31 MIK
-	RECT		rc, rcClient;
-//@@@ 2002.01.14 YAZAKI å°åˆ·ãƒ—ãƒ¬ãƒ“ãƒ¥ãƒ¼ã‚’CPrintPreviewã«ç‹¬ç«‹ã•ã›ãŸã“ã¨ã«ã‚ˆã‚‹
-//	å¤‰æ•°å‰Šé™¤
-
-	RECT		rcWin;
-
-	cx = LOWORD( lParam );
-	cy = HIWORD( lParam );
-
-	/* ã‚¦ã‚£ãƒ³ãƒ‰ã‚¦ã‚µã‚¤ã‚ºç¶™æ‰¿ */
-	if( wParam != SIZE_MINIMIZED ){						/* æœ€å°åŒ–ã¯ç¶™æ‰¿ã—ãªã„ */
-		//	2004.05.13 Moca m_eSaveWindowSizeã®è§£é‡ˆè¿½åŠ ã®ãŸã‚
-		if( WINSIZEMODE_SAVE == m_pShareData->m_Common.m_sWindow.m_eSaveWindowSize ){		/* ã‚¦ã‚£ãƒ³ãƒ‰ã‚¦ã‚µã‚¤ã‚ºç¶™æ‰¿ã‚’ã™ã‚‹ã‹ */
-			if( wParam == SIZE_MAXIMIZED ){					/* æœ€å¤§åŒ–ã¯ã‚µã‚¤ã‚ºã‚’è¨˜éŒ²ã—ãªã„ */
-				if( m_pShareData->m_Common.m_sWindow.m_nWinSizeType != (int)wParam ){
-					m_pShareData->m_Common.m_sWindow.m_nWinSizeType = (int)wParam;
-				}
-			}else{
-				// Aero Snapã®ç¸¦æ–¹å‘æœ€å¤§åŒ–çŠ¶æ…‹ã§çµ‚äº†ã—ã¦æ¬¡å›žèµ·å‹•ã™ã‚‹ã¨ãã¯å…ƒã®ã‚µã‚¤ã‚ºã«ã™ã‚‹å¿…è¦ãŒã‚ã‚‹ã®ã§ã€
-				// GetWindowRect()ã§ã¯ãªãGetWindowPlacement()ã§å¾—ãŸãƒ¯ãƒ¼ã‚¯ã‚¨ãƒªã‚¢åº§æ¨™ã‚’ã‚¹ã‚¯ãƒªãƒ¼ãƒ³åº§æ¨™ã«å¤‰æ›ã—ã¦è¨˜æ†¶ã™ã‚‹	// 2009.09.02 ryoji
-				WINDOWPLACEMENT wp;
-				wp.length = sizeof(wp);
-				::GetWindowPlacement( GetHwnd(), &wp );	// ãƒ¯ãƒ¼ã‚¯ã‚¨ãƒªã‚¢åº§æ¨™
-				rcWin = wp.rcNormalPosition;
-				RECT rcWork, rcMon;
-				GetMonitorWorkRect( GetHwnd(), &rcWork, &rcMon );
-				::OffsetRect(&rcWin, rcWork.left - rcMon.left, rcWork.top - rcMon.top);	// ã‚¹ã‚¯ãƒªãƒ¼ãƒ³åº§æ¨™ã«å¤‰æ›
-				/* ã‚¦ã‚£ãƒ³ãƒ‰ã‚¦ã‚µã‚¤ã‚ºã«é–¢ã™ã‚‹ãƒ‡ãƒ¼ã‚¿ãŒå¤‰æ›´ã•ã‚ŒãŸã‹ */
-				if( m_pShareData->m_Common.m_sWindow.m_nWinSizeType != (int)wParam ||
-					m_pShareData->m_Common.m_sWindow.m_nWinSizeCX != rcWin.right - rcWin.left ||
-					m_pShareData->m_Common.m_sWindow.m_nWinSizeCY != rcWin.bottom - rcWin.top
-				){
-					m_pShareData->m_Common.m_sWindow.m_nWinSizeType = (int)wParam;
-					m_pShareData->m_Common.m_sWindow.m_nWinSizeCX = rcWin.right - rcWin.left;
-					m_pShareData->m_Common.m_sWindow.m_nWinSizeCY = rcWin.bottom - rcWin.top;
-				}
-			}
-		}
-
-		// å…ƒã«æˆ»ã™ã¨ãã®ã‚µã‚¤ã‚ºç¨®åˆ¥ã‚’è¨˜æ†¶	// 2007.06.20 ryoji
-		EditNode *p = CAppNodeManager::getInstance()->GetEditNode( GetHwnd() );
-		if( p != nullptr ){
-			p->m_showCmdRestore = ::IsZoomed( p->GetHwnd() )? SW_SHOWMAXIMIZED: SW_SHOWNORMAL;
-		}
-	}
-
-	m_nWinSizeType = (int)wParam;	/* ã‚µã‚¤ã‚ºå¤‰æ›´ã®ã‚¿ã‚¤ãƒ— */
-
-	// 2006.06.17 ryoji Rebar ãŒã‚ã‚Œã°ãã‚Œã‚’ãƒ„ãƒ¼ãƒ«ãƒãƒ¼æ‰±ã„ã™ã‚‹
-	hwndToolBar = (nullptr != m_cToolbar.GetRebarHwnd())? m_cToolbar.GetRebarHwnd(): m_cToolbar.GetToolbarHwnd();
-	nToolBarHeight = 0;
-	if( nullptr != hwndToolBar ){
-		::SendMessage( hwndToolBar, WM_SIZE, wParam, lParam );
-		::GetWindowRect( hwndToolBar, &rc );
-		nToolBarHeight = rc.bottom - rc.top;
-	}
-	nFuncKeyWndHeight = 0;
-	if( nullptr != m_cFuncKeyWnd.GetHwnd() ){
-		::SendMessage( m_cFuncKeyWnd.GetHwnd(), WM_SIZE, wParam, lParam );
-		::GetWindowRect( m_cFuncKeyWnd.GetHwnd(), &rc );
-		nFuncKeyWndHeight = rc.bottom - rc.top;
-	}
-	//@@@ From Here 2003.05.31 MIK
-	//@@@ To Here 2003.05.31 MIK
-	bool bMiniMapSizeBox = true;
-	if( wParam == SIZE_MAXIMIZED ){
-		bMiniMapSizeBox = false;
-	}
-	nStatusBarHeight = 0;
-	if( nullptr != m_cStatusBar.GetStatusHwnd() ){
-		::SendMessage( m_cStatusBar.GetStatusHwnd(), WM_SIZE, wParam, lParam );
-		::GetClientRect( m_cStatusBar.GetStatusHwnd(), &rc );
-		//	May 12, 2000 genta
-		//	2ã‚«ãƒ©ãƒ ç›®ã«æ”¹è¡Œã‚³ãƒ¼ãƒ‰ã®è¡¨ç¤ºã‚’æŒ¿å…¥
-		//	From Here
-		// 2003.08.26 Moca CR0LF0å»ƒæ­¢ã«å¾“ã„ã€é©å½“ã«èª¿æ•´
-		// 2004-02-28 yasu æ–‡å­—åˆ—ã‚’å‡ºåŠ›æ™‚ã®æ›¸å¼ã«åˆã‚ã›ã‚‹
-		// å¹…ã‚’å¤‰ãˆãŸå ´åˆã«ã¯CEditView::ShowCaretPosInfo()ã§ã®è¡¨ç¤ºæ–¹æ³•ã‚’è¦‹ç›´ã™å¿…è¦ã‚ã‚Šï¼Ž
-		// â€»pszLabel[3]: ã‚¹ãƒ†ãƒ¼ã‚¿ã‚¹ãƒãƒ¼æ–‡å­—ã‚³ãƒ¼ãƒ‰è¡¨ç¤ºé ˜åŸŸã¯å¤§ãã‚ã«ã¨ã£ã¦ãŠã
-		const WCHAR* pszLabel[] = { L"", L"99999 è¡Œ 9999 åˆ—", L"CRLF", L"AAAAAAAAAAAA", L"UTF-16 BOMä»˜", L"REC", L"ä¸Šæ›¸", L"9999 %" };	//Oct. 30, 2000 JEPRO åƒä¸‡è¡Œã‚‚è¦ã‚‰ã‚“	æ–‡å­—ã‚³ãƒ¼ãƒ‰æž ã‚’åºƒã’ã‚‹ 2008/6/21	Uchi
-		constexpr auto nStArrNum = std::size(pszLabel);
-		int nStArr[std::size(pszLabel)] = {};
-		//	To Here
-		int			nAllWidth = rc.right - rc.left;
-		int			nSbxWidth = ::GetSystemMetrics(SM_CXVSCROLL) + ::GetSystemMetrics(SM_CXEDGE); // ã‚µã‚¤ã‚ºãƒœãƒƒã‚¯ã‚¹ã®å¹…
-		int			nBdrWidth = ::GetSystemMetrics(SM_CXSIZEFRAME) + ::GetSystemMetrics(SM_CXEDGE) * 2; // å¢ƒç•Œã®å¹…
-		SIZE		sz;
-		HDC			hdc;
-
-		// 2004-02-28 yasu
-		// æ­£ç¢ºãªå¹…ã‚’è¨ˆç®—ã™ã‚‹ãŸã‚ã«ã€è¡¨ç¤ºãƒ•ã‚©ãƒ³ãƒˆã‚’å–å¾—ã—ã¦hdcã«é¸æŠžã•ã›ã‚‹ã€‚
-		hdc = ::GetDC( m_cStatusBar.GetStatusHwnd() );
-		HFONT hFont = (HFONT)::SendMessage(m_cStatusBar.GetStatusHwnd(), WM_GETFONT, 0, 0);
-		if (hFont != nullptr)
-		{
-			hFont = (HFONT)::SelectObject(hdc, hFont);
-		}
-		nStArr[nStArrNum - 1] = nAllWidth;
-		if( wParam != SIZE_MAXIMIZED ){
-			nStArr[nStArrNum - 1] -= nSbxWidth;
-		}
-		for (int i = nStArrNum - 1; i > 0; --i) {
-			::GetTextExtentPoint32W(hdc, PSZ_ARGS(pszLabel[i]), &sz);
-			nStArr[i - 1] = nStArr[i] - ( sz.cx + nBdrWidth );
-		}
-
-		//	Nov. 8, 2003 genta
-		//	åˆæœŸçŠ¶æ…‹ã§ã¯ã™ã¹ã¦ã®éƒ¨åˆ†ãŒã€Œæž ã‚ã‚Šã€ã ãŒï¼Œãƒ¡ãƒƒã‚»ãƒ¼ã‚¸ã‚¨ãƒªã‚¢ã¯æž ã‚’æç”»ã—ãªã„ã‚ˆã†ã«ã—ã¦ã„ã‚‹
-		//	ãŸã‚ï¼ŒåˆæœŸåŒ–æ™‚ã®æž ãŒå¤‰ãªé¢¨ã«æ®‹ã£ã¦ã—ã¾ã†ï¼ŽåˆæœŸçŠ¶æ…‹ã§æž ã‚’æç”»ã•ã›ãªãã™ã‚‹ãŸã‚ï¼Œ
-		//	æœ€åˆã«ã€Œæž ç„¡ã—ã€çŠ¶æ…‹ã‚’è¨­å®šã—ãŸå¾Œã§ãƒãƒ¼ã®åˆ†å‰²ã‚’è¡Œã†ï¼Ž
-		if( bUpdateStatus ){
-			m_cStatusBar.SetStatusText(0, SBT_NOBORDERS, L"");
-		}
-
-		ApiWrap::StatusBar_SetParts( m_cStatusBar.GetStatusHwnd(), nStArrNum, nStArr );
-		if (hFont != nullptr)
-		{
-			::SelectObject(hdc, hFont);
-		}
-		::ReleaseDC( m_cStatusBar.GetStatusHwnd(), hdc );
-
-		::UpdateWindow( m_cStatusBar.GetStatusHwnd() );	// 2006.06.17 ryoji å³æ™‚æç”»ã§ã¡ã‚‰ã¤ãã‚’æ¸›ã‚‰ã™
-		::GetWindowRect( m_cStatusBar.GetStatusHwnd(), &rc );
-		nStatusBarHeight = rc.bottom - rc.top;
-		bMiniMapSizeBox = false;
-	}
-	::GetClientRect( GetHwnd(), &rcClient );
-
-	//@@@ From 2003.05.31 MIK
-	//ã‚¿ãƒ–ã‚¦ã‚¤ãƒ³ãƒ‰ã‚¦è¿½åŠ ã«ä¼´ã„ï¼Œãƒ•ã‚¡ãƒ³ã‚¯ã‚·ãƒ§ãƒ³ã‚­ãƒ¼è¡¨ç¤ºä½ç½®ã‚‚èª¿æ•´
-
-	//ã‚¿ãƒ–ã‚¦ã‚¤ãƒ³ãƒ‰ã‚¦
-	int nTabHeightBottom = 0;
-	nTabWndHeight = 0;
-	if( m_cTabWnd.GetHwnd() )
-	{
-		// ã‚¿ãƒ–å¤šæ®µã¯SizeBox/ã‚¦ã‚£ãƒ³ãƒ‰ã‚¦å¹…ã§é«˜ã•ãŒå¤‰ã‚ã‚‹å¯èƒ½æ€§ãŒã‚ã‚‹
-		ETabPosition tabPosition = m_pShareData->m_Common.m_sTabBar.m_eTabPosition;
-		bool bHidden = false;
-		if( tabPosition == TabPosition_Top ){
-			// ä¸Šã‹ã‚‰ä¸‹ã«ç§»å‹•ã™ã‚‹ã¨ã‚´ãƒŸãŒè¡¨ç¤ºã•ã‚Œã‚‹ã®ã§ä¸€åº¦éžè¡¨ç¤ºã«ã™ã‚‹
-			if( m_cTabWnd.m_eTabPosition != TabPosition_None && m_cTabWnd.m_eTabPosition != TabPosition_Top ){
-				bHidden = true;
-				::ShowWindow( m_cTabWnd.GetHwnd(), SW_HIDE );
-			}
-			m_cTabWnd.SizeBox_ONOFF( false );
-			::GetWindowRect( m_cTabWnd.GetHwnd(), &rc );
-			nTabWndHeight = rc.bottom - rc.top;
-			if( m_pShareData->m_Common.m_sWindow.m_nFUNCKEYWND_Place == 0 ){
-				::MoveWindow( m_cTabWnd.GetHwnd(), 0, nToolBarHeight + nFuncKeyWndHeight, cx, nTabWndHeight, TRUE );
-			}else{
-				::MoveWindow( m_cTabWnd.GetHwnd(), 0, nToolBarHeight, cx, nTabWndHeight, TRUE );
-			}
-			m_cTabWnd.OnSize();
-			::GetWindowRect( m_cTabWnd.GetHwnd(), &rc );
-			if( nTabWndHeight != rc.bottom - rc.top ){
-				nTabWndHeight = rc.bottom - rc.top;
-				if( m_pShareData->m_Common.m_sWindow.m_nFUNCKEYWND_Place == 0 ){
-					::MoveWindow( m_cTabWnd.GetHwnd(), 0, nToolBarHeight + nFuncKeyWndHeight, cx, nTabWndHeight, TRUE );
-				}else{
-					::MoveWindow( m_cTabWnd.GetHwnd(), 0, nToolBarHeight, cx, nTabWndHeight, TRUE );
-				}
-			}
-		}else if( tabPosition == TabPosition_Bottom ){
-			// ä¸Šã‹ã‚‰ä¸‹ã«ç§»å‹•ã™ã‚‹ã¨ã‚´ãƒŸãŒè¡¨ç¤ºã•ã‚Œã‚‹ã®ã§ä¸€åº¦éžè¡¨ç¤ºã«ã™ã‚‹
-			if( m_cTabWnd.m_eTabPosition != TabPosition_None && m_cTabWnd.m_eTabPosition != TabPosition_Bottom ){
-				bHidden = true;
-				ShowWindow( m_cTabWnd.GetHwnd(), SW_HIDE );
-			}
-			bool	bSizeBox = true;
-			if( nullptr != m_cStatusBar.GetStatusHwnd() ){
-				bSizeBox = false;
-			}
-			if (1 == m_pShareData->m_Common.m_sWindow.m_nFUNCKEYWND_Place &&
-				m_cFuncKeyWnd.GetHwnd()) {
-					bSizeBox = false;
-			}
-			if( wParam == SIZE_MAXIMIZED ){
-				bSizeBox = false;
-			}
-			m_cTabWnd.SizeBox_ONOFF( bSizeBox );
-			::GetWindowRect( m_cTabWnd.GetHwnd(), &rc );
-			nTabWndHeight = rc.bottom - rc.top;
-			::MoveWindow( m_cTabWnd.GetHwnd(), 0,
-				cy - nFuncKeyWndHeight - nStatusBarHeight - nTabWndHeight, cx, nTabWndHeight, TRUE );
-			m_cTabWnd.OnSize();
-			::GetWindowRect( m_cTabWnd.GetHwnd(), &rc );
-			if( nTabWndHeight != rc.bottom - rc.top ){
-				nTabWndHeight = rc.bottom - rc.top;
-				::MoveWindow( m_cTabWnd.GetHwnd(), 0,
-					cy - nFuncKeyWndHeight - nStatusBarHeight - nTabWndHeight, cx, nTabWndHeight, TRUE );
-			}
-			nTabHeightBottom = rc.bottom - rc.top;
-			nTabWndHeight = 0;
-			bMiniMapSizeBox = false;
-		}
-		if( bHidden ){
-			::ShowWindow( m_cTabWnd.GetHwnd(), SW_SHOW );
-		}
-		m_cTabWnd.m_eTabPosition = tabPosition;
-	}
-
-	//	2005.04.23 genta ãƒ•ã‚¡ãƒ³ã‚¯ã‚·ãƒ§ãƒ³ã‚­ãƒ¼éžè¡¨ç¤ºã®æ™‚ã¯ç§»å‹•ã—ãªã„
-	if( m_cFuncKeyWnd.GetHwnd() != nullptr ){
-		if( m_pShareData->m_Common.m_sWindow.m_nFUNCKEYWND_Place == 0 )
-		{	/* ãƒ•ã‚¡ãƒ³ã‚¯ã‚·ãƒ§ãƒ³ã‚­ãƒ¼è¡¨ç¤ºä½ç½®ï¼0:ä¸Š 1:ä¸‹ */
-			::MoveWindow(
-				m_cFuncKeyWnd.GetHwnd(),
-				0,
-				nToolBarHeight,
-				cx,
-				nFuncKeyWndHeight, TRUE );
-		}
-		else if( m_pShareData->m_Common.m_sWindow.m_nFUNCKEYWND_Place == 1 )
-		{	/* ãƒ•ã‚¡ãƒ³ã‚¯ã‚·ãƒ§ãƒ³ã‚­ãƒ¼è¡¨ç¤ºä½ç½®ï¼0:ä¸Š 1:ä¸‹ */
-			::MoveWindow(
-				m_cFuncKeyWnd.GetHwnd(),
-				0,
-				cy - nFuncKeyWndHeight - nStatusBarHeight,
-				cx,
-				nFuncKeyWndHeight, TRUE
-			);
-
-			bool	bSizeBox = true;
-			if( nullptr != m_cStatusBar.GetStatusHwnd() ){
-				bSizeBox = false;
-			}
-			if( wParam == SIZE_MAXIMIZED ){
-				bSizeBox = false;
-			}
-			m_cFuncKeyWnd.SizeBox_ONOFF( bSizeBox );
-			bMiniMapSizeBox = false;
-		}
-		::UpdateWindow( m_cFuncKeyWnd.GetHwnd() );	// 2006.06.17 ryoji å³æ™‚æç”»ã§ã¡ã‚‰ã¤ãã‚’æ¸›ã‚‰ã™
-	}
-
-	int nFuncListWidth = 0;
-	int nFuncListHeight = 0;
-	if( m_cDlgFuncList.GetHwnd() && m_cDlgFuncList.IsDocking() )
-	{
-		::SendMessageAny( m_cDlgFuncList.GetHwnd(), WM_SIZE, wParam, lParam );
-		::GetWindowRect( m_cDlgFuncList.GetHwnd(), &rc );
-		nFuncListWidth = rc.right - rc.left;
-		nFuncListHeight = rc.bottom - rc.top;
-	}
-
-	EDockSide eDockSideFL = m_cDlgFuncList.GetDockSide();
-	int nTop = nToolBarHeight + nTabWndHeight;
-	if( m_pShareData->m_Common.m_sWindow.m_nFUNCKEYWND_Place == 0)
-		nTop += nFuncKeyWndHeight;
-	int nHeight = cy - nToolBarHeight - nFuncKeyWndHeight - nTabWndHeight - nTabHeightBottom - nStatusBarHeight;
-	if (m_hwndCurlSyntaxErrorList && m_bCurlSyntaxErrorListVisible) {
-		const int panelHeight = std::min<int>(static_cast<int>(DpiScaleY(m_nCurlSyntaxErrorListHeight)), std::max<int>(0, nHeight / 2));
-		const int summaryHeight = std::min<int>(static_cast<int>(DpiScaleY(22)), panelHeight);
-		const int panelTop = nTop + nHeight - panelHeight;
-		if (m_hwndCurlSyntaxErrorSummary) {
-			::MoveWindow(m_hwndCurlSyntaxErrorSummary, 0, panelTop, cx, summaryHeight, TRUE);
-		}
-		::MoveWindow(m_hwndCurlSyntaxErrorList, 0, panelTop + summaryHeight, cx,
-			std::max(0, panelHeight - summaryHeight), TRUE);
-		nHeight -= panelHeight;
-	}
-	if( m_cDlgFuncList.GetHwnd() && m_cDlgFuncList.IsDocking() )
-	{
-		::MoveWindow(
-			m_cDlgFuncList.GetHwnd(),
-			(eDockSideFL == DOCKSIDE_RIGHT)? cx - nFuncListWidth: 0,
-			(eDockSideFL == DOCKSIDE_BOTTOM)? nTop + nHeight - nFuncListHeight: nTop,
-			(eDockSideFL == DOCKSIDE_LEFT || eDockSideFL == DOCKSIDE_RIGHT)? nFuncListWidth: cx,
-			(eDockSideFL == DOCKSIDE_TOP || eDockSideFL == DOCKSIDE_BOTTOM)? nFuncListHeight: nHeight,
-			TRUE
-		);
-		if( eDockSideFL == DOCKSIDE_RIGHT || eDockSideFL == DOCKSIDE_BOTTOM ){
-			bMiniMapSizeBox = false;
-		}
-	}
-
-	// ãƒŸãƒ‹ãƒžãƒƒãƒ—
-	int nMiniMapWidth = 0;
-	if( m_cMiniMapView.GetHwnd() ){
-		nMiniMapWidth = ::DpiScaleX(GetDllShareData().m_Common.m_sWindow.m_nMiniMapWidth);
-		::MoveWindow( m_cMiniMapView.GetHwnd(),
-			(eDockSideFL == DOCKSIDE_RIGHT)? cx - nFuncListWidth - nMiniMapWidth: cx - nMiniMapWidth,
-			(eDockSideFL == DOCKSIDE_TOP)? nTop + nFuncListHeight: nTop,
-			nMiniMapWidth,
-			(eDockSideFL == DOCKSIDE_TOP || eDockSideFL == DOCKSIDE_BOTTOM)? nHeight - nFuncListHeight: nHeight,
-			TRUE
-		);
-		m_cMiniMapView.SplitBoxOnOff( FALSE, FALSE, bMiniMapSizeBox );
-	}
-
-	::MoveWindow(
-		m_cSplitterWnd.GetHwnd(),
-		(eDockSideFL == DOCKSIDE_LEFT)? nFuncListWidth: 0,
-		(eDockSideFL == DOCKSIDE_TOP)? nTop + nFuncListHeight: nTop,	//@@@ 2003.05.31 MIK
-		((eDockSideFL == DOCKSIDE_LEFT || eDockSideFL == DOCKSIDE_RIGHT)? cx - nFuncListWidth: cx) - nMiniMapWidth,
-		(eDockSideFL == DOCKSIDE_TOP || eDockSideFL == DOCKSIDE_BOTTOM)? nHeight - nFuncListHeight: nHeight,	//@@@ 2003.05.31 MIK
-		TRUE
-	);
-	UpdateCSVTableLayout();
-	UpdateRealtimeFilterLayout();
-	//@@@ To 2003.05.31 MIK
-
-	/* å°åˆ·ãƒ—ãƒ¬ãƒ“ãƒ¥ãƒ¼ãƒ¢ãƒ¼ãƒ‰ã‹ */
-//@@@ 2002.01.14 YAZAKI å°åˆ·ãƒ—ãƒ¬ãƒ“ãƒ¥ãƒ¼ã‚’CPrintPreviewã«ç‹¬ç«‹ã•ã›ãŸã“ã¨ã«ã‚ˆã‚‹å¤‰æ›´
-	if( !m_pPrintPreview ){
-		return 0L;
-	}
-	return m_pPrintPreview->OnSize(wParam, lParam);
-}
-
-/* WM_PAINT æç”»å‡¦ç† */
-LRESULT CEditWnd::OnPaint(
-	HWND			hwnd,	// handle of window
-	UINT			uMsg,	// message identifier
-	WPARAM			wParam,	// first message parameter
-	LPARAM			lParam 	// second message parameter
-)
-{
-//@@@ 2002.01.14 YAZAKI å°åˆ·ãƒ—ãƒ¬ãƒ“ãƒ¥ãƒ¼ã‚’CPrintPreviewã«ç‹¬ç«‹ã•ã›ãŸã“ã¨ã«ã‚ˆã‚‹å¤‰æ›´
-	/* å°åˆ·ãƒ—ãƒ¬ãƒ“ãƒ¥ãƒ¼ãƒ¢ãƒ¼ãƒ‰ã‹ */
-	if( !m_pPrintPreview ){
-		PAINTSTRUCT		ps;
-		::BeginPaint( hwnd, &ps );
-		::EndPaint( hwnd, &ps );
-		return 0L;
-	}
-//@@@ 2002.01.14 YAZAKI å°åˆ·ãƒ—ãƒ¬ãƒ“ãƒ¥ãƒ¼ã‚’CPrintPreviewã«ç‹¬ç«‹ã•ã›ãŸã“ã¨ã«ã‚ˆã‚‹å¤‰æ›´
-	return m_pPrintPreview->OnPaint(hwnd, uMsg, wParam, lParam);
-}
-
-/* å°åˆ·ãƒ—ãƒ¬ãƒ“ãƒ¥ãƒ¼ åž‚ç›´ã‚¹ã‚¯ãƒ­ãƒ¼ãƒ«ãƒãƒ¼ãƒ¡ãƒƒã‚»ãƒ¼ã‚¸å‡¦ç† WM_VSCROLL */
-LRESULT CEditWnd::OnVScroll( WPARAM wParam, LPARAM lParam )
-{
-	/* å°åˆ·ãƒ—ãƒ¬ãƒ“ãƒ¥ãƒ¼ãƒ¢ãƒ¼ãƒ‰ã‹ */
-	if( !m_pPrintPreview ){
-		return 0;
-	}
-//@@@ 2002.01.14 YAZAKI å°åˆ·ãƒ—ãƒ¬ãƒ“ãƒ¥ãƒ¼ã‚’CPrintPreviewã«ç‹¬ç«‹ã•ã›ãŸã“ã¨ã«ã‚ˆã‚‹å¤‰æ›´
-	return m_pPrintPreview->OnVScroll(wParam, lParam);
-}
-
-/* å°åˆ·ãƒ—ãƒ¬ãƒ“ãƒ¥ãƒ¼ æ°´å¹³ã‚¹ã‚¯ãƒ­ãƒ¼ãƒ«ãƒãƒ¼ãƒ¡ãƒƒã‚»ãƒ¼ã‚¸å‡¦ç† */
-LRESULT CEditWnd::OnHScroll( WPARAM wParam, LPARAM lParam )
-{
-//@@@ 2002.01.14 YAZAKI å°åˆ·ãƒ—ãƒ¬ãƒ“ãƒ¥ãƒ¼ã‚’CPrintPreviewã«ç‹¬ç«‹ã•ã›ãŸã“ã¨ã«ã‚ˆã‚‹å¤‰æ›´
-	/* å°åˆ·ãƒ—ãƒ¬ãƒ“ãƒ¥ãƒ¼ãƒ¢ãƒ¼ãƒ‰ã‹ */
-	if( !m_pPrintPreview ){
-		return 0;
-	}
-	return m_pPrintPreview->OnHScroll( wParam, lParam );
-}
-
-LRESULT CEditWnd::OnLButtonDown( [[maybe_unused]] WPARAM wParam, LPARAM lParam )
-{
-	//by é¬¼(2) ã‚­ãƒ£ãƒ—ãƒãƒ£ã—ã¦æŠ¼ã•ã‚ŒãŸã‚‰éžã‚¯ãƒ©ã‚¤ã‚¢ãƒ³ãƒˆã§ã‚‚ã“ã£ã¡ã«æ¥ã‚‹
-	if(m_IconClicked != icNone)
-		return 0;
-
-	m_ptDragPosOrg.x = LOWORD(lParam);	// horizontal position of cursor
-	m_ptDragPosOrg.y = HIWORD(lParam);	// vertical position of cursor
-	m_bDragMode      = true;
-	SetCapture( GetHwnd() );
-
-	return 0;
-}
-
-LRESULT CEditWnd::OnLButtonUp( [[maybe_unused]] WPARAM wParam, [[maybe_unused]] LPARAM lParam )
-{
-	//by é¬¼ 2002/04/18
-	if(m_IconClicked != icNone)
-	{
-		if(m_IconClicked == icDown)
-		{
-			m_IconClicked = icClicked;
-			//by é¬¼(2) ã‚¿ã‚¤ãƒžãƒ¼(IDã¯é©å½“ã§ã™)
-			SetTimer(GetHwnd(), IDT_SYSMENU, GetDoubleClickTime(), nullptr);
-		}
-		return 0;
-	}
-
-	m_bDragMode = false;
-//	MYTRACE( L"m_bDragMode = FALSE (OnLButtonUp)\n");
-	ReleaseCapture();
-	::InvalidateRect( GetHwnd(), nullptr, TRUE );
-	return 0;
-}
-
-/*!	WM_MOUSEMOVEå‡¦ç†
-	@date 2008.05.05 novice ãƒ¡ãƒ¢ãƒªãƒªãƒ¼ã‚¯ä¿®æ­£
-*/
-LRESULT CEditWnd::OnMouseMove( WPARAM wParam, LPARAM lParam )
-{
-	//by é¬¼
-	if(m_IconClicked != icNone)
-	{
-		//by é¬¼(2) ä¸€å›žæŠ¼ã•ã‚ŒãŸæ™‚ã ã‘
-		if(m_IconClicked == icDown)
-		{
-			POINT pt{};
-			::GetCursorPos(&pt); //ã‚¹ã‚¯ãƒªãƒ¼ãƒ³åº§æ¨™
-
-			if (HTSYSMENU == ::SendMessageW(GetHwnd(), WM_NCHITTEST, 0, pt.x | (pt.y << 16))) return 0L;
-
-			::ReleaseCapture();
-
-			m_IconClicked = icNone;
-
-			if (cxx::com_pointer<IDataObject> pDataObject; SUCCEEDED(GetDocument()->GetDataObject(&pDataObject))) {
-				CDropSource drop(true);
-
-				//ç§»å‹•ç¦æ­¢ãªã®ã§ã€æˆ»ã‚Šå€¤ã‚’è¦‹ãªã„
-				drop.DoDragDrop(pDataObject, DROPEFFECT_COPY | DROPEFFECT_LINK);
-			}
-		}
-		return 0;
-	}
-
-//@@@ 2002.01.14 YAZAKI å°åˆ·ãƒ—ãƒ¬ãƒ“ãƒ¥ãƒ¼ã‚’CPrintPreviewã«ç‹¬ç«‹ã•ã›ãŸã“ã¨ã«ã‚ˆã‚‹å¤‰æ›´
-	if (!m_pPrintPreview){
-		return 0;
-	}
-	else {
-		return m_pPrintPreview->OnMouseMove( wParam, lParam );
-	}
-}
-
-LRESULT CEditWnd::OnMouseWheel( WPARAM wParam, LPARAM lParam )
-{
-	if( m_pPrintPreview ){
-		return m_pPrintPreview->OnMouseWheel( wParam, lParam );
-	}
-	return Views_DispatchEvent( GetHwnd(), WM_MOUSEWHEEL, wParam, lParam );
-}
-
-/** ãƒžã‚¦ã‚¹ãƒ›ã‚¤ãƒ¼ãƒ«å‡¦ç†
-
-	@date 2007.10.16 ryoji OnMouseWheel()ã‹ã‚‰å‡¦ç†æŠœãå‡ºã—
-*/
-BOOL CEditWnd::DoMouseWheel( WPARAM wParam, LPARAM lParam )
-{
-//@@@ 2002.01.14 YAZAKI å°åˆ·ãƒ—ãƒ¬ãƒ“ãƒ¥ãƒ¼ã‚’CPrintPreviewã«ç‹¬ç«‹ã•ã›ãŸã“ã¨ã«ã‚ˆã‚‹å¤‰æ›´
-	/* å°åˆ·ãƒ—ãƒ¬ãƒ“ãƒ¥ãƒ¼ãƒ¢ãƒ¼ãƒ‰ã‹ */
-	if( !m_pPrintPreview ){
-		// 2006.03.26 ryoji by assitance with John ã‚¿ãƒ–ä¸Šãªã‚‰ã‚¦ã‚£ãƒ³ãƒ‰ã‚¦åˆ‡ã‚Šæ›¿ãˆ
-		if( m_pShareData->m_Common.m_sTabBar.m_bChgWndByWheel && nullptr != m_cTabWnd.m_hwndTab )
-		{
-			POINT pt;
-			pt.x = (short)LOWORD( lParam );
-			pt.y = (short)HIWORD( lParam );
-			int nDelta = (short)HIWORD( wParam );
-			HWND hwnd = ::WindowFromPoint( pt );
-			if( (hwnd == m_cTabWnd.m_hwndTab || hwnd == m_cTabWnd.GetHwnd()) )
-			{
-				// ç¾åœ¨é–‹ã„ã¦ã„ã‚‹ç·¨é›†çª“ã®ãƒªã‚¹ãƒˆã‚’å¾—ã‚‹
-				EditNode* pEditNodeArr;
-				int nRowNum = CAppNodeManager::getInstance()->GetOpenedWindowArr( &pEditNodeArr, TRUE );
-				if(  nRowNum > 0 )
-				{
-					// è‡ªåˆ†ã®ã‚¦ã‚£ãƒ³ãƒ‰ã‚¦ã‚’èª¿ã¹ã‚‹
-					int i, j;
-					int nGroup = 0;
-					for( i = 0; i < nRowNum; ++i )
-					{
-						if( GetHwnd() == pEditNodeArr[i].GetHwnd() )
-						{
-							nGroup = pEditNodeArr[i].m_nGroup;
-							break;
-						}
-					}
-					if( i < nRowNum )
-					{
-						if( nDelta < 0 )
-						{
-							// æ¬¡ã®ã‚¦ã‚£ãƒ³ãƒ‰ã‚¦
-							for( j = i + 1; j < nRowNum; ++j )
-							{
-								if( nGroup == pEditNodeArr[j].m_nGroup )
-									break;
-							}
-							if( j >= nRowNum )
-							{
-								for( j = 0; j < i; ++j )
-								{
-									if( nGroup == pEditNodeArr[j].m_nGroup )
-										break;
-								}
-							}
-						}
-						else
-						{
-							// å‰ã®ã‚¦ã‚£ãƒ³ãƒ‰ã‚¦
-							for( j = i - 1; j >= 0; --j )
-							{
-								if( nGroup == pEditNodeArr[j].m_nGroup )
-									break;
-							}
-							if( j < 0 )
-							{
-								for( j = nRowNum - 1; j > i; --j )
-								{
-									if( nGroup == pEditNodeArr[j].m_nGroup )
-										break;
-								}
-							}
-						}
-
-						/* æ¬¡ã®ï¼ˆor å‰ã®ï¼‰ã‚¦ã‚£ãƒ³ãƒ‰ã‚¦ã‚’ã‚¢ã‚¯ãƒ†ã‚£ãƒ–ã«ã™ã‚‹ */
-						if( i != j )
-							ActivateFrameWindow( pEditNodeArr[j].GetHwnd() );
-					}
-
-					delete []pEditNodeArr;
-				}
-				return TRUE;	// å‡¦ç†ã—ãŸ
-			}
-		}
-		return FALSE;	// å‡¦ç†ã—ãªã‹ã£ãŸ
-	}
-	return FALSE;	// å‡¦ç†ã—ãªã‹ã£ãŸ
-}
-
-/* å°åˆ·ãƒšãƒ¼ã‚¸è¨­å®š
-	å°åˆ·ãƒ—ãƒ¬ãƒ“ãƒ¥ãƒ¼æ™‚ã«ã‚‚ã€ãã†ã§ãªã„ã¨ãã§ã‚‚å‘¼ã°ã‚Œã‚‹å¯èƒ½æ€§ãŒã‚ã‚‹ã€‚
-*/
-BOOL CEditWnd::OnPrintPageSetting( void )
-{
-	/* å°åˆ·è¨­å®šï¼ˆCANCELæŠ¼ã—ãŸã¨ãã«ç ´æ£„ã™ã‚‹ãŸã‚ã®é ˜åŸŸï¼‰ */
-	CDlgPrintSetting	cDlgPrintSetting;
-	BOOL				bRes;
-	int					nCurrentPrintSetting;
-	int					nLineNumberColumns;
-
-	nCurrentPrintSetting = GetDocument()->m_cDocType.GetDocumentAttribute().m_nCurrentPrintSetting;
-	if( m_pPrintPreview ){
-		nLineNumberColumns = GetActiveView().GetTextArea().DetectWidthOfLineNumberArea_calculate(m_pPrintPreview->m_pLayoutMgr_Print); // å°åˆ·ãƒ—ãƒ¬ãƒ“ãƒ¥ãƒ¼æ™‚ã¯æ–‡æ›¸ã®æ¡æ•° 2013.5.10 aroka
-	}else{
-		nLineNumberColumns = 3; // ãƒ•ã‚¡ã‚¤ãƒ«ãƒ¡ãƒ‹ãƒ¥ãƒ¼ã‹ã‚‰ã®è¨­å®šæ™‚ã¯æœ€å°å€¤ 2013.5.10 aroka
-	}
-
-	bRes = cDlgPrintSetting.DoModal(
-		G_AppInstance(),
-//@@@ 2002.01.14 YAZAKI å°åˆ·ãƒ—ãƒ¬ãƒ“ãƒ¥ãƒ¼ã‚’CPrintPreviewã«ç‹¬ç«‹ã•ã›ãŸã“ã¨ã«ã‚ˆã‚‹å¤‰æ›´
-		GetHwnd(),
-		&nCurrentPrintSetting, /* ç¾åœ¨é¸æŠžã—ã¦ã„ã‚‹å°åˆ·è¨­å®š */
-		m_pShareData->m_PrintSettingArr, // ç¾åœ¨ã®è¨­å®šã¯ãƒ€ã‚¤ã‚¢ãƒ­ã‚°å´ã§ä¿æŒã™ã‚‹ 2013.5.1 aroka
-		nLineNumberColumns // è¡Œç•ªå·è¡¨ç¤ºç”¨ã«æ¡æ•°ã‚’æ¸¡ã™ 2013.5.10 aroka
-	);
-
-	if( FALSE != bRes ){
-		bool bChangePrintSettingNo = false;
-		/* ç¾åœ¨é¸æŠžã•ã‚Œã¦ã„ã‚‹ãƒšãƒ¼ã‚¸è¨­å®šã®ç•ªå·ãŒå¤‰æ›´ã•ã‚ŒãŸã‹ */
-		if( GetDocument()->m_cDocType.GetDocumentAttribute().m_nCurrentPrintSetting != nCurrentPrintSetting )
-		{
-			/* å¤‰æ›´ãƒ•ãƒ©ã‚°(ã‚¿ã‚¤ãƒ—åˆ¥è¨­å®š) */
-			STypeConfig* type = new STypeConfig();
-			CDocTypeManager().GetTypeConfig( GetDocument()->m_cDocType.GetDocumentType(), *type );
-			type->m_nCurrentPrintSetting = nCurrentPrintSetting;
-			CDocTypeManager().SetTypeConfig( GetDocument()->m_cDocType.GetDocumentType(), *type );
-			delete type;
-			GetDocument()->m_cDocType.GetDocumentAttributeWrite().m_nCurrentPrintSetting = nCurrentPrintSetting; // ä»Šã®è¨­å®šã«ã‚‚åæ˜ 
-			CAppNodeGroupHandle(0).SendMessageToAllEditors(
-				MYWM_CHANGESETTING,
-				(WPARAM)GetDocument()->m_cDocType.GetDocumentType().GetIndex(),
-				(LPARAM)PM_CHANGESETTING_TYPE,
-				CEditWnd::getInstance()->GetHwnd()
-			);
-			bChangePrintSettingNo = true;
-		}
-
-//@@@ 2002.01.14 YAZAKI å°åˆ·ãƒ—ãƒ¬ãƒ“ãƒ¥ãƒ¼ã‚’CPrintPreviewã«ç‹¬ç«‹ã•ã›ãŸã“ã¨ã«ã‚ˆã‚‹å¤‰æ›´
-		//	å°åˆ·ãƒ—ãƒ¬ãƒ“ãƒ¥ãƒ¼æ™‚ã®ã¿ã€‚
-		if ( m_pPrintPreview ){
-			/* ç¾åœ¨ã®å°åˆ·è¨­å®š */
-			// 2013.08.27 å°åˆ·è¨­å®šç•ªå·ãŒå¤‰æ›´ã•ã‚ŒãŸæ™‚ã«å¯¾å¿œã§ãã¦ã„ãªã‹ã£ãŸ
-			if( bChangePrintSettingNo ){
-				m_pPrintPreview->SetPrintSetting( &m_pShareData->m_PrintSettingArr[GetDocument()->m_cDocType.GetDocumentAttribute().m_nCurrentPrintSetting] );
-			}
-
-			/* å°åˆ·ãƒ—ãƒ¬ãƒ“ãƒ¥ãƒ¼ ã‚¹ã‚¯ãƒ­ãƒ¼ãƒ«ãƒãƒ¼åˆæœŸåŒ– */
-			//m_pPrintPreview->InitPreviewScrollBar();
-
-			/* å°åˆ·è¨­å®šã®åæ˜  */
-			// m_pPrintPreview->OnChangePrintSetting( );
-
-			//::InvalidateRect( GetHwnd(), NULL, TRUE );
-		}
-		CAppNodeGroupHandle(0).SendMessageToAllEditors(
-			MYWM_CHANGESETTING,
-			(WPARAM)0,
-			(LPARAM)PM_PRINTSETTING,
-			CEditWnd::getInstance()->GetHwnd()
-		);
-	}
-//@@@ 2002.01.14 YAZAKI å°åˆ·ãƒ—ãƒ¬ãƒ“ãƒ¥ãƒ¼ã‚’CPrintPreviewã«ç‹¬ç«‹ã•ã›ãŸã“ã¨ã«ã‚ˆã‚‹å¤‰æ›´
-	::UpdateWindow( GetHwnd() /* m_pPrintPreview->GetPrintPreviewBarHANDLE() */);
-	return bRes;
-}
-
-///////////////////////////// by é¬¼
-
-LRESULT CEditWnd::OnNcLButtonDown(WPARAM wp, LPARAM lp)
-{
-	LRESULT Result;
-	if(wp == HTSYSMENU)
-	{
-		SetCapture(GetHwnd());
-		m_IconClicked = icDown;
-		Result = 0;
-	}
-	else
-		Result = DefWindowProc(GetHwnd(), WM_NCLBUTTONDOWN, wp, lp);
-
-	return Result;
-}
-
-LRESULT CEditWnd::OnNcLButtonUp(WPARAM wp, LPARAM lp)
-{
-	LRESULT Result;
-	if(m_IconClicked != icNone)
-	{
-		//å¿µã®ãŸã‚
-		ReleaseCapture();
-		m_IconClicked = icNone;
-		Result = 0;
-	}
-	else if(wp == HTSYSMENU)
-		Result = 0;
-	else{
-		//	2004.05.23 Moca ãƒ¡ãƒƒã‚»ãƒ¼ã‚¸ãƒŸã‚¹ä¿®æ­£
-		//	ãƒ•ãƒ¬ãƒ¼ãƒ ã®ãƒ€ãƒ–ãƒ«ã‚¯ãƒªãƒƒã‚¯æ™‚å¾Œã«ã‚¦ã‚£ãƒ³ãƒ‰ã‚¦ã‚µã‚¤ã‚º
-		//	å¤‰æ›´ãƒ¢ãƒ¼ãƒ‰ãªã£ã¦ã„ãŸ
-		Result = DefWindowProc(GetHwnd(), WM_NCLBUTTONUP, wp, lp);
-	}
-
-	return Result;
-}
-
-LRESULT CEditWnd::OnLButtonDblClk(WPARAM wp, LPARAM lp) //by é¬¼(2)
-{
-	LRESULT Result;
-	if(m_IconClicked != icNone)
-	{
-		ReleaseCapture();
-		m_IconClicked = icDoubleClicked;
-
-		SendMessage(GetHwnd(), WM_SYSCOMMAND, SC_CLOSE, 0);
-
-		Result = 0;
-	}
-	else {
-		//	2004.05.23 Moca ãƒ¡ãƒƒã‚»ãƒ¼ã‚¸ãƒŸã‚¹ä¿®æ­£
-		Result = DefWindowProc(GetHwnd(), WM_LBUTTONDBLCLK, wp, lp);
-	}
-
-	return Result;
-}
-
-/*! ãƒ‰ãƒ­ãƒƒãƒ—ãƒ€ã‚¦ãƒ³ãƒ¡ãƒ‹ãƒ¥ãƒ¼(é–‹ã) */	//@@@ 2002.06.15 MIK
-int	CEditWnd::CreateFileDropDownMenu( HWND hwnd )
-{
-	int			nId;
-	HMENU		hMenu;
-	HMENU		hMenuPopUp;
-	POINT		po;
-	RECT		rc;
-	int			nIndex;
-
-	// ãƒ¡ãƒ‹ãƒ¥ãƒ¼è¡¨ç¤ºä½ç½®ã‚’æ±ºã‚ã‚‹	// 2007.03.25 ryoji
-	// â€» TBN_DROPDOWN æ™‚ã® NMTOOLBAR::iItem ã‚„ NMTOOLBAR::rcButton ã«ã¯ãƒ‰ãƒ­ãƒƒãƒ—ãƒ€ã‚¦ãƒ³ãƒ¡ãƒ‹ãƒ¥ãƒ¼(é–‹ã)ãƒœã‚¿ãƒ³ãŒ
-	//    è¤‡æ•°ã‚ã‚‹ã¨ãã¯ã©ã‚Œã‚’æŠ¼ã—ãŸæ™‚ã‚‚ï¼‘å€‹ç›®ã®ãƒœã‚¿ãƒ³æƒ…å ±ãŒå…¥ã‚‹ã‚ˆã†ãªã®ã§ãƒžã‚¦ã‚¹ä½ç½®ã‹ã‚‰ãƒœã‚¿ãƒ³ä½ç½®ã‚’æ±‚ã‚ã‚‹
-	::GetCursorPos( &po );
-	::ScreenToClient( hwnd, &po );
-	nIndex = ApiWrap::Toolbar_Hittest( hwnd, &po );
-	if( nIndex < 0 ){
-		return 0;
-	}
-	ApiWrap::Toolbar_GetItemRect( hwnd, nIndex, &rc );
-	po.x = rc.left;
-	po.y = rc.bottom;
-	::ClientToScreen( hwnd, &po );
-	GetMonitorWorkRect( po, &rc );
-	if( po.x < rc.left )
-		po.x = rc.left;
-	if( po.y < rc.top )
-		po.y = rc.top;
-
-	m_cMenuDrawer.ResetContents();
-
-	/* ç©ºãƒ¡ãƒ‹ãƒ¥ãƒ¼ã‚’ä½œã‚‹ */
-	hMenu = ::CreatePopupMenu();
-
-	/* MRUãƒªã‚¹ãƒˆã®ãƒ•ã‚¡ã‚¤ãƒ«ã®ãƒªã‚¹ãƒˆã‚’ãƒ¡ãƒ‹ãƒ¥ãƒ¼ã«ã™ã‚‹ */
-	const CMRUFile cMRU;
-	hMenu = cMRU.CreateMenu( hMenu, &m_cMenuDrawer );
-	if( cMRU.MenuLength() > 0 )
-	{
-		m_cMenuDrawer.MyAppendMenuSep( hMenu, MF_BYPOSITION | MF_SEPARATOR, 0, nullptr, FALSE );
-	}
-
-	/* æœ€è¿‘ä½¿ã£ãŸãƒ•ã‚©ãƒ«ãƒ€ãƒ¼ã®ãƒ¡ãƒ‹ãƒ¥ãƒ¼ã‚’ä½œæˆ */
-	const CMRUFolder cMRUFolder;
-	hMenuPopUp = cMRUFolder.CreateMenu( &m_cMenuDrawer );
-	if ( cMRUFolder.MenuLength() > 0 )
-	{
-		//	ã‚¢ã‚¯ãƒ†ã‚£ãƒ–
-		m_cMenuDrawer.MyAppendMenu( hMenu, MF_BYPOSITION | MF_STRING | MF_POPUP, (UINT_PTR)hMenuPopUp, LS(F_FOLDER_USED_RECENTLY), L"" );
-	}
-	else
-	{
-		//	éžã‚¢ã‚¯ãƒ†ã‚£ãƒ–
-		m_cMenuDrawer.MyAppendMenu( hMenu, MF_BYPOSITION | MF_STRING | MF_POPUP | MF_GRAYED, (UINT_PTR)hMenuPopUp, LS(F_FOLDER_USED_RECENTLY), L"" );
-	}
-
-	m_cMenuDrawer.MyAppendMenuSep( hMenu, MF_BYPOSITION | MF_SEPARATOR, 0, nullptr, FALSE );
-
-	/* å±¥æ­´ã®ç®¡ç†ã®ãƒ¡ãƒ‹ãƒ¥ãƒ¼ã‚’ä½œæˆ */
-	m_cMenuDrawer.MyAppendMenu( hMenu, MF_BYPOSITION | MF_STRING, F_FAVORITE, L"", L"M", FALSE );
-	m_cMenuDrawer.MyAppendMenuSep( hMenu, MF_BYPOSITION | MF_SEPARATOR, 0, nullptr, FALSE );
-
-	m_cMenuDrawer.MyAppendMenu( hMenu, MF_BYPOSITION | MF_STRING, F_FILENEW, L"", L"N", FALSE );
-	m_cMenuDrawer.MyAppendMenu( hMenu, MF_BYPOSITION | MF_STRING, F_FILENEW_NEWWINDOW, L"", L"M", FALSE );
-	m_cMenuDrawer.MyAppendMenu( hMenu, MF_BYPOSITION | MF_STRING, F_FILEOPEN, L"", L"O", FALSE );
-
-	nId = ::TrackPopupMenu(
-		hMenu,
-		TPM_TOPALIGN
-		| TPM_LEFTALIGN
-		| TPM_RETURNCMD
-		| TPM_LEFTBUTTON
-		,
-		po.x,
-		po.y,
-		0,
-		GetHwnd(),	// 2009.02.03 ryoji ã‚¢ã‚¯ã‚»ã‚¹ã‚­ãƒ¼æœ‰åŠ¹åŒ–ã®ãŸã‚ hwnd -> GetHwnd() ã«å¤‰æ›´
-		nullptr
-	);
-
-	::DestroyMenu( hMenu );
-
-	return nId;
-}
-
-/*!
-	@brief ã‚¦ã‚£ãƒ³ãƒ‰ã‚¦ã®ã‚¢ã‚¤ã‚³ãƒ³è¨­å®š
-
-	æŒ‡å®šã•ã‚ŒãŸã‚¢ã‚¤ã‚³ãƒ³ã‚’ã‚¦ã‚£ãƒ³ãƒ‰ã‚¦ã«è¨­å®šã™ã‚‹ï¼Ž
-	ä»¥å‰ã®ã‚¢ã‚¤ã‚³ãƒ³ã¯ç ´æ£„ã™ã‚‹ï¼Ž
-
-	@param hIcon [in] è¨­å®šã™ã‚‹ã‚¢ã‚¤ã‚³ãƒ³
-	@param flag [in] ã‚¢ã‚¤ã‚³ãƒ³ç¨®åˆ¥ï¼ŽICON_BIGã¾ãŸã¯ICON_SMALL.
-	@author genta
-	@date 2002.09.10
-*/
-void CEditWnd::SetWindowIcon(HICON hIcon, int flag) const
-{
-	if (const auto hOld = (HICON)::SendMessageW(GetHwnd(), WM_SETICON, flag, LPARAM(hIcon));
-		hOld != nullptr ){
-		::DestroyIcon( hOld );
-	}
-}
-
-/*!
-	æ¨™æº–ã‚¢ã‚¤ã‚³ãƒ³ã®å–å¾—
-
-	@param hIconBig   [out] å¤§ãã„ã‚¢ã‚¤ã‚³ãƒ³ã®ãƒãƒ³ãƒ‰ãƒ«
-	@param hIconSmall [out] å°ã•ã„ã‚¢ã‚¤ã‚³ãƒ³ã®ãƒãƒ³ãƒ‰ãƒ«
-
-	@author genta
-	@date 2002.09.10
-	@date 2002.12.02 genta æ–°è¨­ã—ãŸå…±é€šé–¢æ•°ã‚’ä½¿ã†ã‚ˆã†ã«
-*/
-void CEditWnd::GetDefaultIcon( HICON* hIconBig, HICON* hIconSmall ) const
-{
-	*hIconBig   = GetAppIcon( G_AppInstance(), ICON_DEFAULT_APP, FN_APP_ICON, false );
-	*hIconSmall = GetAppIcon( G_AppInstance(), ICON_DEFAULT_APP, FN_APP_ICON, true );
-}
-
-/*!
-	ã‚¢ã‚¤ã‚³ãƒ³ã®å–å¾—
-
-	æŒ‡å®šã•ã‚ŒãŸãƒ•ã‚¡ã‚¤ãƒ«åã«å¯¾å¿œã™ã‚‹ã‚¢ã‚¤ã‚³ãƒ³(å¤§ãƒ»å°)ã‚’å–å¾—ã—ã¦è¿”ã™ï¼Ž
-
-	@param szFile     [in] ãƒ•ã‚¡ã‚¤ãƒ«å
-	@param hIconBig   [out] å¤§ãã„ã‚¢ã‚¤ã‚³ãƒ³ã®ãƒãƒ³ãƒ‰ãƒ«
-	@param hIconSmall [out] å°ã•ã„ã‚¢ã‚¤ã‚³ãƒ³ã®ãƒãƒ³ãƒ‰ãƒ«
-
-	@retval true é–¢é€£ã¥ã‘ã‚‰ã‚ŒãŸã‚¢ã‚¤ã‚³ãƒ³ãŒè¦‹ã¤ã‹ã£ãŸ
-	@retval false é–¢é€£ã¥ã‘ã‚‰ã‚ŒãŸã‚¢ã‚¤ã‚³ãƒ³ãŒè¦‹ã¤ã‹ã‚‰ãªã‹ã£ãŸ
-
-	@author genta
-	@date 2002.09.10
-*/
-bool CEditWnd::GetRelatedIcon(const WCHAR* szFile, HICON* hIconBig, HICON* hIconSmall) const
-{
-	if( nullptr != szFile && szFile[0] != L'\0' ){
-		WCHAR szExt[_MAX_EXT];
-		WCHAR FileType[1024];
-
-		// (.ã§å§‹ã¾ã‚‹)æ‹¡å¼µå­ã®å–å¾—
-		_wsplitpath_s( szFile, nullptr, 0, nullptr, 0, nullptr, 0, szExt, std::size(szExt) );
-
-		if( ReadRegistry(HKEY_CLASSES_ROOT, szExt, nullptr, FileType, int(std::size(FileType)) - 13)){
-			wcscat( FileType, L"\\DefaultIcon" );
-			if( ReadRegistry(HKEY_CLASSES_ROOT, FileType, nullptr, nullptr, 0)){
-				// é–¢é€£ã¥ã‘ã‚‰ã‚ŒãŸã‚¢ã‚¤ã‚³ãƒ³ã‚’å–å¾—ã™ã‚‹
-				SHFILEINFO shfi;
-				SHGetFileInfo( szFile, 0, &shfi, sizeof(shfi), SHGFI_ICON | SHGFI_LARGEICON );
-				*hIconBig = shfi.hIcon;
-				SHGetFileInfo( szFile, 0, &shfi, sizeof(shfi), SHGFI_ICON | SHGFI_SMALLICON );
-				*hIconSmall = shfi.hIcon;
-				return true;
-			}
-		}
-	}
-
-	//	æ¨™æº–ã®ã‚¢ã‚¤ã‚³ãƒ³ã‚’è¿”ã™
-	GetDefaultIcon( hIconBig, hIconSmall );
-	return false;
-}
-
-/*
-	@brief ãƒ¡ãƒ‹ãƒ¥ãƒ¼ãƒãƒ¼è¡¨ç¤ºç”¨ãƒ•ã‚©ãƒ³ãƒˆã®åˆæœŸåŒ–
-
-	ãƒ¡ãƒ‹ãƒ¥ãƒ¼ãƒãƒ¼è¡¨ç¤ºç”¨ãƒ•ã‚©ãƒ³ãƒˆã®åˆæœŸåŒ–ã‚’è¡Œã†ï¼Ž
-
-	@date 2002.12.04 CEditViewã®ã‚³ãƒ³ã‚¹ãƒˆãƒ©ã‚¯ã‚¿ã‹ã‚‰ç§»å‹•
-*/
-void CEditWnd::InitMenubarMessageFont(void)
-{
-	TEXTMETRIC	tm;
-	LOGFONT		lf;
-
-	/* LOGFONTã®åˆæœŸåŒ– */
-	memset_raw( &lf, 0, sizeof( lf ) );
-	lf.lfHeight			= DpiPointsToPixels(-9);	// 2009.10.01 ryoji é«˜DPIå¯¾å¿œï¼ˆãƒã‚¤ãƒ³ãƒˆæ•°ã‹ã‚‰ç®—å‡ºï¼‰
-	lf.lfWidth			= 0;
-	lf.lfEscapement		= 0;
-	lf.lfOrientation	= 0;
-	lf.lfWeight			= 400;
-	lf.lfItalic			= 0x0;
-	lf.lfUnderline		= 0x0;
-	lf.lfStrikeOut		= 0x0;
-	lf.lfCharSet		= 0x80;
-	lf.lfOutPrecision	= 0x3;
-	lf.lfClipPrecision	= 0x2;
-	lf.lfQuality		= 0x1;
-	lf.lfPitchAndFamily	= 0x31;
-	wcscpy( lf.lfFaceName, L"ï¼­ï¼³ ã‚´ã‚·ãƒƒã‚¯" );
-	m_hFontCaretPosInfo = ::CreateFontIndirect( &lf );
-
-	MemDcHolder hdc = ::CreateCompatibleDC(nullptr);
-	SelectionHolder hFontOld{ hdc };
-	hFontOld = ::SelectObject( hdc, m_hFontCaretPosInfo );
-	::GetTextMetrics( hdc, &tm );
-	m_nCaretPosInfoCharWidth = tm.tmAveCharWidth;
-	m_nCaretPosInfoCharHeight = tm.tmHeight;
-}
-
-/*
-	@brief ãƒ¡ãƒ‹ãƒ¥ãƒ¼ãƒãƒ¼ã«ãƒ¡ãƒƒã‚»ãƒ¼ã‚¸ã‚’è¡¨ç¤ºã™ã‚‹
-
-	äº‹å‰ã«ãƒ¡ãƒ‹ãƒ¥ãƒ¼ãƒãƒ¼è¡¨ç¤ºç”¨ãƒ•ã‚©ãƒ³ãƒˆãŒåˆæœŸåŒ–ã•ã‚Œã¦ã„ãªãã¦ã¯ãªã‚‰ãªã„ï¼Ž
-	æŒ‡å®šã§ãã‚‹æ–‡å­—æ•°ã¯æœ€å¤§30æ–‡å­—ï¼Žãã‚Œä»¥ä¸Šã®å ´åˆã¯ã†ã¡åˆ‡ã£ã¦è¡¨ç¤ºã™ã‚‹ï¼Ž
-
-	@author genta
-	@date 2002.12.04
-*/
-void CEditWnd::PrintMenubarMessage( const WCHAR* msg )
-{
-	const auto hWnd = GetHwnd();
-
-	if( nullptr == ::GetMenu( GetHwnd() ) )	// 2007.03.08 ryoji è¿½åŠ 
-		return;
-
-	POINT	po,poFrame;
-	RECT	rc,rcFrame;
-	int		nStrLen;
-
-	// msg == NULL ã®ã¨ãã¯ä»¥å‰ã® m_pszMenubarMessage ã§å†æç”»
-	if( msg ){
-		auto len = int(wcslen(msg));
-		wcsncpy( m_pszMenubarMessage, msg, MENUBAR_MESSAGE_MAX_LEN );
-		if( len < MENUBAR_MESSAGE_MAX_LEN ){
-			wmemset( m_pszMenubarMessage + len, L' ', MENUBAR_MESSAGE_MAX_LEN - len );	//  nullçµ‚ç«¯ã¯ä¸è¦
-		}
-	}
-
-	WindowDcHolder hdc{ hWnd };
-	hdc = ::GetWindowDC(hWnd);
-	SelectionHolder hFontOld{ hdc };
-	poFrame.x = 0;
-	poFrame.y = 0;
-	::ClientToScreen( GetHwnd(), &poFrame );
-	::GetWindowRect( GetHwnd(), &rcFrame );
-	po.x = rcFrame.right - rcFrame.left;
-	po.y = poFrame.y - rcFrame.top;
-	hFontOld = ::SelectObject( hdc, m_hFontCaretPosInfo );
-	nStrLen = MENUBAR_MESSAGE_MAX_LEN;
-	rc.left = po.x - nStrLen * m_nCaretPosInfoCharWidth - ( ::GetSystemMetrics( SM_CXSIZEFRAME ) + 2 );
-	rc.right = rc.left + nStrLen * m_nCaretPosInfoCharWidth + 2;
-	rc.top = po.y - m_nCaretPosInfoCharHeight - 2;
-	rc.bottom = rc.top + m_nCaretPosInfoCharHeight;
-	::SetTextColor( hdc, DarkMode::getTextColor() );
-	::SetBkColor( hdc, DarkMode::getDlgBackgroundColor());
-	{
-		const WCHAR* pchText = m_pszMenubarMessage;
-		const ULONG cchText = nStrLen;
-		const INT nMaxExtent = rc.right - rc.left;
-		const DWORD dwFlags = ::GetFontLanguageInfo(hdc);
-		INT vDx[MENUBAR_MESSAGE_MAX_LEN] = { 0 };
-		WCHAR vGlyphs[(MENUBAR_MESSAGE_MAX_LEN * 3 / 2) + 16]; // ã‚¨ãƒ©ãƒ¼ã‚°ãƒªãƒ•ã®å¢—åˆ†ã‚’åŠ å‘³ã—ãŸé ˜åŸŸã‚’ç¢ºä¿
-
-		GCP_RESULTS results = { sizeof(GCP_RESULTS) };
-		results.lpDx = vDx;
-		results.lpGlyphs = vGlyphs;
-		results.nGlyphs = int(std::size(vGlyphs));
-		results.nMaxFit = cchText;
-		auto placement = ::GetCharacterPlacement(hdc, pchText, cchText, nMaxExtent, &results, dwFlags);
-
-		if (placement != 0) {
-			::ExtTextOut(hdc, rc.left, rc.top, ETO_CLIPPED | ETO_OPAQUE, &rc, m_pszMenubarMessage, nStrLen, vDx);
-		}
-	}
-}
-
-/*!
-	@brief ãƒ¡ãƒƒã‚»ãƒ¼ã‚¸ã®è¡¨ç¤º
-
-	æŒ‡å®šã•ã‚ŒãŸãƒ¡ãƒƒã‚»ãƒ¼ã‚¸ã‚’ã‚¹ãƒ†ãƒ¼ã‚¿ã‚¹ãƒãƒ¼ã«è¡¨ç¤ºã™ã‚‹ï¼Ž
-	ã‚¹ãƒ†ãƒ¼ã‚¿ã‚¹ãƒãƒ¼ãŒéžè¡¨ç¤ºã®å ´åˆã¯ãƒ¡ãƒ‹ãƒ¥ãƒ¼ãƒãƒ¼ã®å³ç«¯ã«è¡¨ç¤ºã™ã‚‹ï¼Ž
-
-	@param msg [in] è¡¨ç¤ºã™ã‚‹ãƒ¡ãƒƒã‚»ãƒ¼ã‚¸
-	@date 2002.01.26 hor æ–°è¦ä½œæˆ
-	@date 2002.12.04 genta CEditViewã‚ˆã‚Šç§»å‹•
-*/
-void CEditWnd::SendStatusMessage( const WCHAR* msg )
-{
-	if( nullptr == m_cStatusBar.GetStatusHwnd() ){
-		// ãƒ¡ãƒ‹ãƒ¥ãƒ¼ãƒãƒ¼ã¸
-		PrintMenubarMessage( msg );
-	}
-	else{
-		// ã‚¹ãƒ†ãƒ¼ã‚¿ã‚¹ãƒãƒ¼ã¸
-		m_cStatusBar.SetStatusText(0, SBT_NOBORDERS, msg);
-	}
-}
-
-/*! ãƒ•ã‚¡ã‚¤ãƒ«åå¤‰æ›´é€šçŸ¥
-
-	@author MIK
-	@date 2003.05.31 æ–°è¦ä½œæˆ
-	@date 2006.01.28 ryoji ãƒ•ã‚¡ã‚¤ãƒ«åã€Grepãƒ¢ãƒ¼ãƒ‰ãƒ‘ãƒ©ãƒ¡ãƒ¼ã‚¿ã‚’è¿½åŠ 
-*/
-void CEditWnd::ChangeFileNameNotify(
-	std::wstring_view tabCaption,
-	std::wstring_view tabFilePath,
-	bool bIsGrep
-) const
-{
-	const auto pszTabCaption = std::data(tabCaption);
-	const auto pszFilePath = std::data(tabFilePath);
-
-	CRecentEditNode	cRecentEditNode;
-	int nIndex = cRecentEditNode.FindItemByHwnd( GetHwnd() );
-	bool changed = false;
-	if( -1 != nIndex )
-	{
-		EditNode *p = cRecentEditNode.GetItem( nIndex );
-		if( p )
-		{
-			decltype(p->m_szTabCaption) caption;
-			wcsncpy_s(caption, std::size(caption), pszTabCaption, _TRUNCATE);
-			if (wcscmp(caption, p->m_szTabCaption) != 0) {
-				wcscpy_s(p->m_szTabCaption, caption);
-				changed = true;
-			}
-
-			// 2006.01.28 ryoji ãƒ•ã‚¡ã‚¤ãƒ«åã€Grepãƒ¢ãƒ¼ãƒ‰è¿½åŠ 
-			decltype(p->m_szFilePath) filePath;
-			wcsncpy_s(filePath, std::size(filePath), pszFilePath, _TRUNCATE );
-			if (wcscmp(filePath, p->m_szFilePath) != 0) {
-				p->m_szFilePath = filePath;
-				changed = true;
-			}
-
-			p->m_bIsGrep = bIsGrep;
-		}
-	}
-	cRecentEditNode.Terminate();
-
-	if (changed) {
-		//ãƒ•ã‚¡ã‚¤ãƒ«åå¤‰æ›´é€šçŸ¥ã‚’ãƒ–ãƒ­ãƒ¼ãƒ‰ã‚­ãƒ£ã‚¹ãƒˆã™ã‚‹ã€‚
-		int nGroup = CAppNodeManager::getInstance()->GetEditNode( GetHwnd() )->GetGroup();
-		CAppNodeGroupHandle(nGroup).PostMessageToAllEditors(
-			MYWM_TAB_WINDOW_NOTIFY,
-			(WPARAM)TWNT_FILE,
-			(LPARAM)GetHwnd(),
-			GetHwnd()
-		);
-	}
-
-	return;
-}
-
-/*! å¸¸ã«æ‰‹å‰ã«è¡¨ç¤º
-	@param top  0:ãƒˆã‚°ãƒ«å‹•ä½œ 1:æœ€å‰é¢ 2:æœ€å‰é¢è§£é™¤ ãã®ä»–:ãªã«ã‚‚ã—ãªã„
-	@date 2004.09.21 Moca
-*/
-void CEditWnd::WindowTopMost(int top) const
-{
-	if( 0 == top ){
-		DWORD dwExstyle = (DWORD)::GetWindowLongPtr( GetHwnd(), GWL_EXSTYLE );
-		if( dwExstyle & WS_EX_TOPMOST ){
-			top = 2; // æœ€å‰é¢ã§ã‚ã‚‹ -> è§£é™¤
-		}else{
-			top = 1;
-		}
-	}
-
-	HWND hwndInsertAfter;
-	switch( top ){
-	case 1:
-		hwndInsertAfter = HWND_TOPMOST;
-		break;
-	case 2:
-		hwndInsertAfter = HWND_NOTOPMOST;
-		break;
-	default:
-		return;
-	}
-
-	::SetWindowPos( GetHwnd(), hwndInsertAfter, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE );
-
-	// ã‚¿ãƒ–ã¾ã¨ã‚æ™‚ã¯ WS_EX_TOPMOST çŠ¶æ…‹ã‚’å…¨ã‚¦ã‚£ãƒ³ãƒ‰ã‚¦ã§åŒæœŸã™ã‚‹	// 2007.05.18 ryoji
-	if( m_pShareData->m_Common.m_sTabBar.m_bDispTabWnd && !m_pShareData->m_Common.m_sTabBar.m_bDispTabWndMultiWin ){
-		HWND hwnd;
-		int i;
-		for( i = 0, hwndInsertAfter = GetHwnd(); i < m_pShareData->m_sNodes.m_nEditArrNum; i++ ){
-			hwnd = m_pShareData->m_sNodes.m_pEditArr[i].GetHwnd();
-			if( hwnd != GetHwnd() && IsSakuraMainWindow( hwnd ) ){
-				if( !CAppNodeManager::IsSameGroup( GetHwnd(), hwnd ) )
-					continue;
-				::SetWindowPos( hwnd, hwndInsertAfter, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE );
-				hwndInsertAfter = hwnd;
-			}
-		}
-	}
-}
-
-// ã‚¿ã‚¤ãƒžãƒ¼ã®æ›´æ–°ã‚’é–‹å§‹ï¼åœæ­¢ã™ã‚‹ã€‚ 20060128 aroka
-// ãƒ„ãƒ¼ãƒ«ãƒãƒ¼è¡¨ç¤ºã¯ã‚¿ã‚¤ãƒžãƒ¼ã«ã‚ˆã‚Šæ›´æ–°ã—ã¦ã„ã‚‹ãŒã€
-// ã‚¢ãƒ—ãƒªã®ãƒ•ã‚©ãƒ¼ã‚«ã‚¹ãŒå¤–ã‚ŒãŸã¨ãã«ã‚¦ã‚£ãƒ³ãƒ‰ã‚¦ã‹ã‚‰ON/OFFã‚’
-//	å‘¼ã³å‡ºã—ã¦ã‚‚ã‚‰ã†ã“ã¨ã«ã‚ˆã‚Šã€ä½™è¨ˆãªè² è·ã‚’åœæ­¢ã—ãŸã„ã€‚
-void CEditWnd::Timer_ONOFF(bool bStart) const
-{
-	if( nullptr != GetHwnd() ){
-		if( bStart ){
-			/* ã‚¿ã‚¤ãƒžãƒ¼ã‚’èµ·å‹• */
-			if( 0 == ::SetTimer( GetHwnd(), IDT_TOOLBAR, 300, nullptr ) ){
-				WarningMessage( GetHwnd(), LS(STR_ERR_DLGEDITWND03) );
-			}
-		} else {
-			/* ã‚¿Cãƒžãƒ¼ã‚’å‰Šé™¤ */
-			::KillTimer( GetHwnd(), IDT_TOOLBAR );
-		}
-	}
-	return;
-}
-
-/*!	@brief ã‚¦ã‚£ãƒ³ãƒ‰ã‚¦ä¸€è¦§ã‚’ãƒãƒƒãƒ—ã‚¢ãƒƒãƒ—è¡¨ç¤º
-
-	@param[in] bMousePos true: ãƒžã‚¦ã‚¹ä½ç½®ã«ãƒãƒƒãƒ—ã‚¢ãƒƒãƒ—è¡¨ç¤ºã™ã‚‹
-
-	@date 2006.03.23 fon OnListBtnClickã‚’ãƒ™ãƒ¼ã‚¹ã«æ–°è¦ä½œæˆ
-	@date 2006.05.10 ryoji ãƒãƒƒãƒ—ã‚¢ãƒƒãƒ—ä½ç½®å¤‰æ›´ã€ãã®ä»–å¾®ä¿®æ­£
-	@date 2007.02.28 ryoji ãƒ•ãƒ«ãƒ‘ã‚¹æŒ‡å®šã®ãƒ‘ãƒ©ãƒ¡ãƒ¼ã‚¿ã‚’å‰Šé™¤
-	@date 2009.06.02 ryoji m_cMenuDrawerã®åˆæœŸåŒ–æ¼ã‚Œä¿®æ­£
-*/
-LRESULT CEditWnd::PopupWinList( bool bMousePos )
-{
-	POINT pt;
-
-	// ãƒãƒƒãƒ—ã‚¢ãƒƒãƒ—ä½ç½®ã‚’ã‚¢ã‚¯ãƒ†ã‚£ãƒ–ãƒ“ãƒ¥ãƒ¼ã®ä¸Šè¾ºã«è¨­å®š
-	RECT rc;
-
-	if( bMousePos ){
-		::GetCursorPos( &pt );	// ãƒžã‚¦ã‚¹ã‚«ãƒ¼ã‚½ãƒ«ä½ç½®ã«å¤‰æ›´
-	}
-	else {
-		::GetWindowRect( GetActiveView().GetHwnd(), &rc );
-		pt.x = rc.right - 150;
-		if( pt.x < rc.left )
-			pt.x = rc.left;
-		pt.y = rc.top;
-	}
-
-	// ã‚¦ã‚£ãƒ³ãƒ‰ã‚¦ä¸€è¦§ãƒ¡ãƒ‹ãƒ¥ãƒ¼ã‚’ãƒãƒƒãƒ—ã‚¢ãƒƒãƒ—è¡¨ç¤ºã™ã‚‹
-	if( nullptr != m_cTabWnd.GetHwnd() ){
-		m_cTabWnd.TabListMenu( pt );
-	}
-	else{
-		m_cMenuDrawer.ResetContents();	// 2009.06.02 ryoji è¿½åŠ 
-		EditNode*	pEditNodeArr;
-		HMENU hMenu = ::CreatePopupMenu();	// 2006.03.23 fon
-		int nRowNum = CAppNodeManager::getInstance()->GetOpenedWindowArr( &pEditNodeArr, TRUE );
-		WinListMenu( hMenu, pEditNodeArr, nRowNum, TRUE );
-		// ãƒ¡ãƒ‹ãƒ¥ãƒ¼ã‚’è¡¨ç¤ºã™ã‚‹
-		RECT rcWork;
-		GetMonitorWorkRect( pt, &rcWork );	// ãƒ¢ãƒ‹ã‚¿ã®ãƒ¯ãƒ¼ã‚¯ã‚¨ãƒªã‚¢
-		int nId = ::TrackPopupMenu( hMenu, TPM_LEFTALIGN | TPM_TOPALIGN | TPM_LEFTBUTTON | TPM_RETURNCMD,
-									( pt.x > rcWork.left )? pt.x: rcWork.left,
-									( pt.y < rcWork.bottom )? pt.y: rcWork.bottom,
-									0, GetHwnd(), nullptr);
-		delete [] pEditNodeArr;
-		::DestroyMenu( hMenu );
-		::SendMessage( GetHwnd(), WM_COMMAND, (WPARAM)nId, (LPARAM)nullptr );
-	}
-
-	return 0L;
-}
-
-/*! @brief ç¾åœ¨é–‹ã„ã¦ã„ã‚‹ç·¨é›†çª“ã®ãƒªã‚¹ãƒˆã‚’ãƒ¡ãƒ‹ãƒ¥ãƒ¼ã«ã™ã‚‹
-	@date  2006.03.23 fon CEditWnd::InitMenuã‹ã‚‰ç§»å‹•ã€‚////ãŒå…ƒã‹ã‚‰ã‚ã‚‹ã‚³ãƒ¡ãƒ³ãƒˆã€‚//>ã¯è¿½åŠ ã‚³ãƒ¡ãƒ³ãƒˆã‚¢ã‚¦ãƒˆã€‚
-	@date 2009.06.02 ryoji ã‚¢ã‚¤ãƒ†ãƒ æ•°ãŒå¤šã„ã¨ãã¯ã‚¢ã‚¯ã‚»ã‚¹ã‚­ãƒ¼ã‚’ 1-9,A-Z ã®ç¯„å›²ã§å†ä½¿ç”¨ã™ã‚‹ï¼ˆå¾“æ¥ã¯36å€‹æœªæº€ã‚’ä»®å®šï¼‰
-*/
-LRESULT CEditWnd::WinListMenu( HMENU hMenu, EditNode* pEditNodeArr, int nRowNum, [[maybe_unused]] BOOL bFull )
-{
-	int			i;
-	WCHAR		szMenu[_MAX_PATH * 2 + 3];
-	const EditInfo*	pfi;
-
-	if( nRowNum > 0 ){
-		CFileNameManager::getInstance()->TransformFileName_MakeCache();
-
-		NONCLIENTMETRICS met;
-		met.cbSize = CCSIZEOF_STRUCT(NONCLIENTMETRICS, lfMessageFont);
-		::SystemParametersInfo(SPI_GETNONCLIENTMETRICS, met.cbSize, &met, 0);
-		CDCFont dcFont(met.lfMenuFont, GetHwnd());
-		for( i = 0; i < nRowNum; ++i ){
-			/* ãƒˆãƒ¬ã‚¤ã‹ã‚‰ã‚¨ãƒ‡ã‚£ã‚¿ã¸ã®ç·¨é›†ãƒ•ã‚¡ã‚¤ãƒ«åè¦æ±‚é€šçŸ¥ */
-			::SendMessage( pEditNodeArr[i].GetHwnd(), MYWM_GETFILEINFO, 0, 0 );
-////	From Here Oct. 4, 2000 JEPRO commented out & modified	é–‹ã„ã¦ã„ã‚‹ãƒ•ã‚¡ã‚¤ãƒ«æ•°ãŒã‚ã‹ã‚‹ã‚ˆã†ã«å±¥æ­´ã¨ã¯é•ã£ã¦1ã‹ã‚‰æ•°ãˆã‚‹
-			pfi = (EditInfo*)&m_pShareData->m_sWorkBuffer.m_EditInfo_MYWM_GETFILEINFO;
-			CFileNameManager::getInstance()->GetMenuFullLabel_WinList( szMenu, int(std::size(szMenu)), pfi, pEditNodeArr[i].m_nId, i, dcFont.GetHDC() );
-			m_cMenuDrawer.MyAppendMenu( hMenu, MF_BYPOSITION | MF_STRING, IDM_SELWINDOW + pEditNodeArr[i].m_nIndex, szMenu, L"" );
-			if( GetHwnd() == pEditNodeArr[i].GetHwnd() ){
-				::CheckMenuItem( hMenu, IDM_SELWINDOW + pEditNodeArr[i].m_nIndex, MF_BYCOMMAND | MF_CHECKED );
-			}
-		}
-	}
-	return 0L;
-}
-
-//2007.09.08 kobake è¿½åŠ 
-//!ãƒ„ãƒ¼ãƒ«ãƒãƒƒãƒ—ã®ãƒ†ã‚­ã‚¹ãƒˆã‚’å–å¾—
-void CEditWnd::GetTooltipText(WCHAR* pszBuf, size_t nBufCount, UINT_PTR idFrom) const
-{
-	const auto nID = int(idFrom);
-
-	// æ©Ÿèƒ½æ–‡å­—åˆ—ã®å–å¾— -> pszBuf
-	GetDocument()->m_cFuncLookup.Funccode2Name( nID, pszBuf, nBufCount );
-	size_t nLen = wcsnlen( pszBuf, nBufCount );
-
-	// æ©Ÿèƒ½ã«å¯¾å¿œã™ã‚‹ã‚­ãƒ¼åã®å–å¾—(è¤‡æ•°)
-	CNativeW**	ppcAssignedKeyList;
-	int nAssignedKeyNum = CKeyBind::GetKeyStrList(
-		G_AppInstance(),
-		m_pShareData->m_Common.m_sKeyBind.m_nKeyNameArrNum,
-		m_pShareData->m_Common.m_sKeyBind.m_pKeyNameArr,
-		&ppcAssignedKeyList,
-		nID
-	);
-
-	// pszBufã¸çµåˆ
-	if( 0 < nAssignedKeyNum ){
-		for( int j = 0; j < nAssignedKeyNum; ++j ){
-			const WCHAR* pszKey = ppcAssignedKeyList[j]->GetStringPtr();
-			auto nKeyLen = int(wcslen(pszKey));
-			if ( nLen + 9 + nKeyLen < nBufCount ){
-				wcscat_s( pszBuf, nBufCount, L"\n        " );
-				wcscat_s( pszBuf, nBufCount, pszKey );
-				nLen += 9 + nKeyLen;
-			}
-			delete ppcAssignedKeyList[j];
-		}
-		delete [] ppcAssignedKeyList;
-	}
-}
-
-/*! ã‚¿ã‚¤ãƒžãƒ¼ã®å‡¦ç†
-	@date 2002.01.03 YAZAKI m_tbMyButtonãªã©ã‚’CShareDataã‹ã‚‰CMenuDrawerã¸ç§»å‹•ã—ãŸã“ã¨ã«ã‚ˆã‚‹ä¿®æ­£ã€‚
-	@date 2003.08.29 wmlhq, ryoji nTimerCountã®å°Žå…¥
-	@date 2006.01.28 aroka ãƒ„ãƒ¼ãƒ«ãƒãƒ¼æ›´æ–°ã‚’ OnToolbarTimerã«ç§»å‹•ã—ãŸ
-	@date 2007.04.03 ryoji ãƒ‘ãƒ©ãƒ¡ãƒ¼ã‚¿ç„¡ã—ã«ã—ãŸ
-*/
-void CEditWnd::OnEditTimer( void )
-{
-	//static	int	nLoopCount = 0; // wmlhq m_nTimerCountã«ç§»è¡Œ
-	// ã‚¿ã‚¤ãƒžãƒ¼ã®å‘¼ã³å‡ºã—é–“éš”ã‚’ 500msã«å¤‰æ›´ã€‚300*10â†’500*6ã«ã™ã‚‹ã€‚ 20060128 aroka
-	IncrementTimerCount(6);
-
-	// 2006.01.28 aroka ãƒ„ãƒ¼ãƒ«ãƒãƒ¼æ›´æ–°é–¢é€£ã¯ OnToolbarTimerã«ç§»å‹•ã—ãŸã€‚
-
-	//	Aug. 29, 2003 wmlhq, ryoji
-	if( m_nTimerCount == 0 && GetCapture() == nullptr ){
-		// ãƒ•ã‚¡ã‚¤ãƒ«ã®ã‚¿ã‚¤ãƒ ã‚¹ã‚¿ãƒ³ãƒ—ã®ãƒã‚§ãƒƒã‚¯å‡¦ç†
-		GetDocument()->m_cAutoReloadAgent.CheckFileTimeStamp();
-
-#if 0	// 2011.02.11 ryoji æ›¸è¾¼ç¦æ­¢ã®ç›£è¦–ã‚’å»ƒæ­¢ï¼ˆå¾©æ´»ã•ã›ã‚‹ãªã‚‰ã€Œæ›´æ–°ã®ç›£è¦–ã€ä»˜éšã§ã¯ãªãåˆ¥ã‚ªãƒ—ã‚·ãƒ§ãƒ³ã«ã—ã¦ã»ã—ã„ï¼‰
-		// ãƒ•ã‚¡ã‚¤ãƒ«æ›¸è¾¼å¯èƒ½ã®ãƒã‚§ãƒƒã‚¯å‡¦ç†
-		if(GetDocument()->m_cAutoReloadAgent._ToDoChecking()){
-			bool bOld = GetDocument()->m_cDocLocker.IsDocWritable();
-			GetDocument()->m_cDocLocker.CheckWritable(false);
-			if(bOld != GetDocument()->m_cDocLocker.IsDocWritable()){
-				this->UpdateCaption();
-			}
-		}
-#endif
-	}
-
-	GetDocument()->m_cAutoSaveAgent.CheckAutoSave();
-}
-
-// -- -- -- -- -- -- -- -- -- -- -- -- -- -- -- -- -- -- -- -- //
-//                        ãƒ“ãƒ¥ãƒ¼ç®¡ç†                           //
-// -- -- -- -- -- -- -- -- -- -- -- -- -- -- -- -- -- -- -- -- //
-
-/*!
-	CEditViewã®ç”»é¢ãƒãƒƒãƒ•ã‚¡ã‚’å‰Šé™¤
-	@date 2007.09.09 Moca æ–°è¦ä½œæˆ
-*/
-void CEditWnd::Views_DeleteCompatibleBitmap()
-{
-	// CEditViewç¾¤ã¸è»¢é€ã™ã‚‹
-	for( int i = 0; i < GetAllViewCount(); i++ ){
-		if( GetView(i).GetHwnd() ){
-			GetView(i).DeleteCompatibleBitmap();
-		}
-	}
-	m_cMiniMapView.DeleteCompatibleBitmap();
-}
-
-LRESULT CEditWnd::Views_DispatchEvent(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam)
-{
-	switch( msg ){
-	case WM_ENTERMENULOOP:
-	case WM_EXITMENULOOP:
-		for( int i = 0; i < GetAllViewCount(); i++){
-			GetView(i).DispatchEvent( hwnd, msg, wParam, lParam );
-		}
-		return 0L;
-	default:
-		return GetActiveView().DispatchEvent( hwnd, msg, wParam, lParam );
-	}
-}
-
-/*
-	åˆ†å‰²æŒ‡ç¤ºã€‚2ã¤ç›®ä»¥é™ã®ãƒ“ãƒ¥ãƒ¼ã‚’ä½œã‚‹
-	@param nViewCount  æ—¢å­˜ã®ãƒ“ãƒ¥ãƒ¼ã‚‚å«ã‚ãŸãƒ“ãƒ¥ãƒ¼ã®åˆè¨ˆè¦æ±‚æ•°
-*/
-bool CEditWnd::CreateEditViewBySplit(int nViewCount )
-{
-	if( m_nEditViewMaxCount < nViewCount ){
-		return false;
-	}
-	if( GetAllViewCount() < nViewCount ){
-		for( int i = GetAllViewCount(); i < nViewCount; i++ ){
-			assert( nullptr == m_pcEditViewArr[i] );
-			m_pcEditViewArr[i] = std::make_unique<CEditView>();
-			m_pcEditViewArr[i]->Create( m_cSplitterWnd.GetHwnd(), GetDocument(), i, FALSE, false );
-		}
-		m_nEditViewCount = nViewCount;
-
-		std::vector<HWND> hWndArr;
-		hWndArr.reserve(nViewCount + 1);
-		for( int i = 0; i < nViewCount; i++ ){
-			hWndArr.push_back( GetView(i).GetHwnd() );
-		}
-		hWndArr.push_back( nullptr );
-
-		m_cSplitterWnd.SetChildWndArr( &hWndArr[0] );
-	}
-	return true;
-}
-
-/*
-	ãƒ“ãƒ¥ãƒ¼ã®å†åˆæœŸåŒ–
-	@date 2010.04.10 CEditDoc::InitAllViewã‹ã‚‰ç§»å‹•
-*/
-void CEditWnd::InitAllViews()
-{
-	/* å…ˆé ­ã¸ã‚«ãƒ¼ã‚½ãƒ«ã‚’ç§»å‹• */
-	for( int i = 0; i < GetAllViewCount(); ++i ){
-		//	Apr. 1, 2001 genta
-		// ç§»å‹•å±¥æ­´ã®æ¶ˆåŽ»
-		GetView(i).m_cHistory->Flush();
-
-		/* ç¾åœ¨ã®é¸æŠžç¯„å›²ã‚’éžé¸æŠžçŠ¶æ…‹ã«æˆ»ã™ */
-		GetView(i).GetSelectionInfo().DisableSelectArea( false );
-
-		GetView(i).OnChangeSetting();
-		GetView(i).GetCaret().MoveCursor( CLayoutPoint(0, 0), true );
-		GetView(i).GetCaret().m_nCaretPosX_Prev = CLayoutInt(0);
-	}
-	m_cMiniMapView.OnChangeSetting();
-}
-
-void CEditWnd::Views_RedrawAll()
-{
-	//ã‚¢ã‚¯ãƒ†ã‚£ãƒ–ä»¥å¤–ã‚’å†æç”»ã—ã¦ã‹ã‚‰â€¦
-	for( int v = 0; v < GetAllViewCount(); ++v ){
-		if( m_nActivePaneIndex != v ){
-			GetView(v).RedrawAll();
-		}
-	}
-	m_cMiniMapView.RedrawAll();
-	//ã‚¢ã‚¯ãƒ†ã‚£ãƒ–ã‚’å†æç”»
-	GetActiveView().RedrawAll();
-}
-
-void CEditWnd::Views_Redraw()
-{
-	//ã‚¢ã‚¯ãƒ†ã‚£ãƒ–ä»¥å¤–ã‚’å†æç”»ã—ã¦ã‹ã‚‰â€¦
-	for( int v = 0; v < GetAllViewCount(); ++v ){
-		if( m_nActivePaneIndex != v )
-			GetView(v).Redraw();
-	}
-	m_cMiniMapView.Redraw();
-	//ã‚¢ã‚¯ãƒ†ã‚£ãƒ–ã‚’å†æç”»
-	GetActiveView().Redraw();
-}
-
-/* ã‚¢ã‚¯ãƒ†ã‚£ãƒ–ãªãƒšã‚¤ãƒ³ã‚’è¨­å®š */
-void  CEditWnd::SetActivePane( int nIndex )
-{
-	assert_warning( nIndex < GetAllViewCount() );
-	DEBUG_TRACE( L"CEditWnd::SetActivePane %d\n", nIndex );
-
-	/* ã‚¢ã‚¯ãƒ†ã‚£ãƒ–ãªãƒ“ãƒ¥ãƒ¼ã‚’åˆ‡ã‚Šæ›¿ãˆã‚‹ */
-	int nOldIndex = m_nActivePaneIndex;
-	m_nActivePaneIndex = nIndex;
-	m_pcEditView = m_pcEditViewArr[m_nActivePaneIndex].get();
-
-	// ãƒ•ã‚©ãƒ¼ã‚«ã‚¹ã‚’ç§»å‹•ã™ã‚‹	// 2007.10.16 ryoji
-	GetView(nOldIndex).GetCaret().m_cUnderLine.CaretUnderLineOFF( true );	//	2002/05/11 YAZAKI
-	if( ::GetActiveWindow() == GetHwnd()
-		&& ::GetFocus() != GetActiveView().GetHwnd() )
-	{
-		// ::SetFocus()ã§ãƒ•ã‚©ãƒ¼ã‚«ã‚¹ã‚’åˆ‡ã‚Šæ›¿ãˆã‚‹
-		::SetFocus( GetActiveView().GetHwnd() );
-	}else{
-		// 2010.04.08 ryoji
-		// èµ·å‹•ã¨åŒæ™‚ã«ã‚¨ãƒ‡ã‚£ãƒƒãƒˆãƒœãƒƒã‚¯ã‚¹ã«ãƒ•ã‚©ãƒ¼ã‚«ã‚¹ã®ã‚ã‚‹ãƒ€ã‚¤ã‚¢ãƒ­ã‚°ã‚’è¡¨ç¤ºã™ã‚‹ã¨å½“è©²ã‚¨ãƒ‡ã‚£ãƒƒãƒˆãƒœãƒƒã‚¯ã‚¹ã«
-		// ã‚­ãƒ£ãƒ¬ãƒƒãƒˆãŒè¡¨ç¤ºã•ã‚Œãªã„å•é¡Œ(*1)ã‚’ä¿®æ­£ã™ã‚‹ã®ãŸã‚ã€å†…éƒ¨çš„ãªåˆ‡ã‚Šæ›¿ãˆã‚’ã™ã‚‹ã®ã¯ã‚¢ã‚¯ãƒ†ã‚£ãƒ–ãƒšã‚¤ãƒ³ãŒ
-		// åˆ‡ã‚Šæ›¿ã‚ã‚‹ã¨ãã ã‘ã«ã—ãŸã€‚â† CEditView::OnKillFocus()ã¯è‡ªã‚¹ãƒ¬ãƒƒãƒ‰ã®ã‚­ãƒ£ãƒ¬ãƒƒãƒˆã‚’ç ´æ£„ã™ã‚‹ã®ã§
-		// (*1) -GREPDLGã‚ªãƒ—ã‚·ãƒ§ãƒ³ã«ã‚ˆã‚‹GREPãƒ€ã‚¤ã‚¢ãƒ­ã‚°è¡¨ç¤ºã‚„é–‹ãƒ•ã‚¡ã‚¤ãƒ«å¾Œè‡ªå‹•å®Ÿè¡Œãƒžã‚¯ãƒ­ã§ã®InputBoxè¡¨ç¤º
-		if( m_nActivePaneIndex != nOldIndex ){
-			// ã‚¢ã‚¯ãƒ†ã‚£ãƒ–ã§ãªã„ã¨ãã«::SetFocus()ã™ã‚‹ã¨ã‚¢ã‚¯ãƒ†ã‚£ãƒ–ã«ãªã£ã¦ã—ã¾ã†
-			// ï¼ˆä¸å¯è¦–ãªã‚‰å¯è¦–ã«ãªã‚‹ï¼‰ã®ã§å†…éƒ¨çš„ã«åˆ‡ã‚Šæ›¿ãˆã‚‹ã ã‘ã«ã™ã‚‹
-			GetView(nOldIndex).OnKillFocus();
-			GetActiveView().OnSetFocus();
-		}
-	}
-
-	GetActiveView().RedrawAll();	/* ãƒ•ã‚©ãƒ¼ã‚«ã‚¹ç§»å‹•æ™‚ã®å†æç”» */
-
-	m_cSplitterWnd.SetActivePane( nIndex );
-	RefreshCurlSyntaxErrorList();
-	m_cToolbar.UpdateToolbar();
-
-	if( nullptr != m_cDlgFind.GetHwnd() ){		/* ã€Œæ¤œç´¢ã€ãƒ€ã‚¤ã‚¢ãƒ­ã‚° */
-		/* ãƒ¢ãƒ¼ãƒ‰ãƒ¬ã‚¹æ™‚ï¼šæ¤œç´¢å¯¾è±¡ã¨ãªã‚‹ãƒ“ãƒ¥ãƒ¼ã®å¤‰æ›´ */
-		m_cDlgFind.ChangeView( (LPARAM)&GetActiveView() );
-	}
-	if( nullptr != m_cDlgReplace.GetHwnd() ){	/* ã€Œç½®æ›ã€ãƒ€ã‚¤ã‚¢ãƒ­ã‚° */
-		/* ãƒ¢ãƒ¼ãƒ‰ãƒ¬ã‚¹æ™‚ï¼šæ¤œç´¢å¯¾è±¡ã¨ãªã‚‹ãƒ“ãƒ¥ãƒ¼ã®å¤‰æ›´ */
-		m_cDlgReplace.ChangeView( (LPARAM)&GetActiveView() );
-	}
-	if( nullptr != m_cHokanMgr.GetHwnd() ){	/* ã€Œå…¥åŠ›è£œå®Œã€ãƒ€ã‚¤ã‚¢ãƒ­ã‚° */
-		/* ãƒ¢ãƒ¼ãƒ‰ãƒ¬ã‚¹æ™‚ï¼šæ¤œç´¢å¯¾è±¡ã¨ãªã‚‹ãƒ“ãƒ¥ãƒ¼ã®å¤‰æ›´ */
-		m_cHokanMgr.ChangeView( (LPARAM)&GetActiveView() );
-	}
-	if( nullptr != m_cDlgFuncList.GetHwnd() ){	/* ã€Œã‚¢ã‚¦ãƒˆãƒ©ã‚¤ãƒ³ã€ãƒ€ã‚¤ã‚¢ãƒ­ã‚° */ // 20060201 aroka
-		/* ãƒ¢ãƒ¼ãƒ‰ãƒ¬ã‚¹æ™‚ï¼šç¾åœ¨ä½ç½®è¡¨ç¤ºã®å¯¾è±¡ã¨ãªã‚‹ãƒ“ãƒ¥ãƒ¼ã®å¤‰æ›´ */
-		m_cDlgFuncList.ChangeView( (LPARAM)&GetActiveView() );
-	}
-
-	return;
-}
-
-/** ã™ã¹ã¦ã®ãƒšã‚¤ãƒ³ã®æç”»ã‚¹ã‚¤ãƒƒãƒã‚’è¨­å®šã™ã‚‹
-
-	@param bDraw [in] æç”»ã‚¹ã‚¤ãƒƒãƒã®è¨­å®šå€¤
-
-	@date 2008.06.08 ryoji æ–°è¦ä½œæˆ
-*/
-bool CEditWnd::SetDrawSwitchOfAllViews( bool bDraw )
-{
-	bool bDrawSwitchOld = GetActiveView().GetDrawSwitch();
-
-	for (int i = 0; i < GetAllViewCount(); ++i) {
-		GetView(i).SetDrawSwitch( bDraw );
-	}
-	m_cMiniMapView.SetDrawSwitch( bDraw );
-	return bDrawSwitchOld;
-}
-
-/** ã™ã¹ã¦ã®ãƒšã‚¤ãƒ³ã‚’Redrawã™ã‚‹
-
-	ã‚¹ã‚¯ãƒ­ãƒ¼ãƒ«ãƒãƒ¼ã®çŠ¶æ…‹æ›´æ–°ã¯ãƒ‘ãƒ©ãƒ¡ãƒ¼ã‚¿ã§ãƒ•ãƒ©ã‚°åˆ¶å¾¡ or åˆ¥é–¢æ•°ã«ã—ãŸã»ã†ãŒã„ã„ï¼Ÿ
-	@date 2007.07.22 ryoji ã‚¹ã‚¯ãƒ­ãƒ¼ãƒ«ãƒãƒ¼ã®çŠ¶æ…‹æ›´æ–°ã‚’è¿½åŠ 
-
-	@param pcViewExclude [in] Redrawã‹ã‚‰é™¤å¤–ã™ã‚‹ãƒ“ãƒ¥ãƒ¼
-	@date 2008.06.08 ryoji pcViewExclude ãƒ‘ãƒ©ãƒ¡ãƒ¼ã‚¿è¿½åŠ 
-*/
-void CEditWnd::RedrawAllViews( CEditView* pcViewExclude )
-{
-	for (int i = 0; i < GetAllViewCount(); ++i) {
-		const auto pcView = &GetView(i);
-		if( pcView == pcViewExclude )
-			continue;
-		if( i == m_nActivePaneIndex ){
-			pcView->RedrawAll();
-		}else{
-			pcView->Redraw();
-			pcView->AdjustScrollBars();
-		}
-	}
-	m_cMiniMapView.Redraw();
-	m_cMiniMapView.AdjustScrollBars();
-}
-
-void CEditWnd::Views_DisableSelectArea([[maybe_unused]] bool bRedraw)
-{
-	for( int i = 0; i < GetAllViewCount(); ++i ){
-		if( GetView(i).GetSelectionInfo().IsTextSelected() ){	/* ãƒ†ã‚­ã‚¹ãƒˆãŒé¸æŠžã•ã‚Œã¦ã„ã‚‹ã‹ */
-			/* ç¾åœ¨ã®é¸æŠžç¯„å›²ã‚’éžé¸æŠžçŠ¶æ…‹ã«æˆ»ã™ */
-			GetView(i).GetSelectionInfo().DisableSelectArea( true );
-		}
-	}
-}
-
-/* ã™ã¹ã¦ã®ãƒšã‚¤ãƒ³ã§ã€è¡Œç•ªå·è¡¨ç¤ºã«å¿…è¦ãªå¹…ã‚’å†è¨­å®šã™ã‚‹ï¼ˆå¿…è¦ãªã‚‰å†æç”»ã™ã‚‹ï¼‰ */
-BOOL CEditWnd::DetectWidthOfLineNumberAreaAllPane( bool bRedraw )
-{
-	if( 1 == GetAllViewCount() ){
-		return GetActiveView().GetTextArea().DetectWidthOfLineNumberArea( bRedraw );
-	}
-	// ä»¥ä¸‹2,4åˆ†å‰²é™å®š
-
-	if ( GetActiveView().GetTextArea().DetectWidthOfLineNumberArea( bRedraw ) ){
-		/* ActivePaneã§è¨ˆç®—ã—ãŸã‚‰ã€å†è¨­å®šãƒ»å†æç”»ãŒå¿…è¦ã¨åˆ¤æ˜Žã—ãŸ */
-		if ( m_cSplitterWnd.GetAllSplitCols() == 2 ){
-			GetView(m_nActivePaneIndex^1).GetTextArea().DetectWidthOfLineNumberArea( bRedraw );
-		}
-		else {
-			//	è¡¨ç¤ºã•ã‚Œã¦ã„ãªã„ã®ã§å†æç”»ã—ãªã„
-			GetView(m_nActivePaneIndex^1).GetTextArea().DetectWidthOfLineNumberArea( false );
-		}
-		if ( m_cSplitterWnd.GetAllSplitRows() == 2 ){
-			GetView(m_nActivePaneIndex^2).GetTextArea().DetectWidthOfLineNumberArea( bRedraw );
-			if ( m_cSplitterWnd.GetAllSplitCols() == 2 ){
-				GetView((m_nActivePaneIndex^1)^2).GetTextArea().DetectWidthOfLineNumberArea( bRedraw );
-			}
-		}
-		else {
-			GetView(m_nActivePaneIndex^2).GetTextArea().DetectWidthOfLineNumberArea( false );
-			GetView((m_nActivePaneIndex^1)^2).GetTextArea().DetectWidthOfLineNumberArea( false );
-		}
-		return TRUE;
-	}
-	return FALSE;
-}
-
-/** å³ç«¯ã§æŠ˜ã‚Šè¿”ã™
-	@param nViewColNum	[in] å³ç«¯ã§æŠ˜ã‚Šè¿”ã™ãƒšã‚¤ãƒ³ã®ç•ªå·
-	@retval æŠ˜ã‚Šè¿”ã—ã‚’å¤‰æ›´ã—ãŸã‹ã©ã†ã‹
-	@date 2008.06.08 ryoji æ–°è¦ä½œæˆ
-*/
-BOOL CEditWnd::WrapWindowWidth( int nPane )
-{
-	// å³ç«¯ã§æŠ˜ã‚Šè¿”ã™
-	CKetaXInt nWidth = GetView(nPane).ViewColNumToWrapColNum( GetView(nPane).GetTextArea().m_nViewColNum );
-	if( GetDocument()->m_cLayoutMgr.GetMaxLineKetas() != nWidth ){
-		ChangeLayoutParam( false, GetDocument()->m_cLayoutMgr.GetTabSpaceKetas(), GetDocument()->m_cLayoutMgr.m_tsvInfo.m_nTsvMode, nWidth );
-		ClearViewCaretPosInfo();
-		return TRUE;
-	}
-	return FALSE;
-}
-
-/** æŠ˜ã‚Šè¿”ã—æ–¹æ³•é–¢é€£ã®æ›´æ–°
-	@retval ç”»é¢æ›´æ–°ã—ãŸã‹ã©ã†ã‹
-	@date 2008.06.10 ryoji æ–°è¦ä½œæˆ
-*/
-BOOL CEditWnd::UpdateTextWrap( void )
-{
-	// ã“ã®é–¢æ•°ã¯ã‚³ãƒžãƒ³ãƒ‰å®Ÿè¡Œã”ã¨ã«å‡¦ç†ã®æœ€çµ‚æ®µéšŽã§åˆ©ç”¨ã™ã‚‹
-	// ï¼ˆã‚¢ãƒ³ãƒ‰ã‚¥ç™»éŒ²ï¼†å…¨ãƒ“ãƒ¥ãƒ¼æ›´æ–°ã®ã‚¿ã‚¤ãƒŸãƒ³ã‚°ï¼‰
-	if( GetDocument()->m_nTextWrapMethodCur == WRAP_WINDOW_WIDTH ){
-		BOOL bWrap = WrapWindowWidth( 0 );	// å³ç«¯ã§æŠ˜ã‚Šè¿”ã™
-		if( bWrap ){
-			// WrapWindowWidth() ã§è¿½åŠ ã—ãŸæ›´æ–°ãƒªãƒ¼ã‚¸ãƒ§ãƒ³ã§ç”»é¢æ›´æ–°ã™ã‚‹
-			for( int i = 0; i < GetAllViewCount(); i++ ){
-				::UpdateWindow( GetView(i).GetHwnd() );
-			}
-			if( m_cMiniMapView.GetHwnd() ){
-				::UpdateWindow( m_cMiniMapView.GetHwnd() );
-			}
-		}
-		return bWrap;	// ç”»é¢æ›´æ–°ï¼æŠ˜ã‚Šè¿”ã—å¤‰æ›´
-	}
-	return FALSE;	// ç”»é¢æ›´æ–°ã—ãªã‹ã£ãŸ
-}
-
-/*!	ãƒ¬ã‚¤ã‚¢ã‚¦ãƒˆãƒ‘ãƒ©ãƒ¡ãƒ¼ã‚¿ã®å¤‰æ›´
-
-	å…·ä½“çš„ã«ã¯ã‚¿ãƒ–å¹…ã¨æŠ˜ã‚Šè¿”ã—ä½ç½®ã‚’å¤‰æ›´ã™ã‚‹ï¼Ž
-	ç¾åœ¨ã®ãƒ‰ã‚­ãƒ¥ãƒ¡ãƒ³ãƒˆã®ãƒ¬ã‚¤ã‚¢ã‚¦ãƒˆã®ã¿ã‚’å¤‰æ›´ã—ï¼Œå…±é€šè¨­å®šã¯å¤‰æ›´ã—ãªã„ï¼Ž
-
-	@date 2005.08.14 genta æ–°è¦ä½œæˆ
-	@date 2008.06.18 ryoji ãƒ¬ã‚¤ã‚¢ã‚¦ãƒˆå¤‰æ›´é€”ä¸­ã¯ã‚«ãƒ¼ã‚½ãƒ«ç§»å‹•ã®ç”»é¢ã‚¹ã‚¯ãƒ­ãƒ¼ãƒ«ã‚’è¦‹ã›ãªã„ï¼ˆç”»é¢ã®ã¡ã‚‰ã¤ãæŠ‘æ­¢ï¼‰
-*/
-void CEditWnd::ChangeLayoutParam( bool bShowProgress, CKetaXInt nTabSize, int nTsvMode, CKetaXInt nMaxLineKetas )
-{
-	HWND		hwndProgress = nullptr;
-	if( bShowProgress && nullptr != this ){ // TODO: Remove "this" check
-		hwndProgress = m_cStatusBar.GetProgressHwnd();
-		//	Status BarãŒè¡¨ç¤ºã•ã‚Œã¦ã„ãªã„ã¨ãã¯m_hwndProgressBar == NULL
-	}
-
-	if( hwndProgress ){
-		::ShowWindow( hwndProgress, SW_SHOW );
-	}
-
-	//	åº§æ¨™ã®ä¿å­˜
-	CLogicPointEx* posSave = SavePhysPosOfAllView();
-
-	//	ãƒ¬ã‚¤ã‚¢ã‚¦ãƒˆã®æ›´æ–°
-	GetDocument()->m_cLayoutMgr.ChangeLayoutParam( nTabSize, nTsvMode, nMaxLineKetas );
-	ClearViewCaretPosInfo();
-
-	//	åº§æ¨™ã®å¾©å…ƒ
-	//	ãƒ¬ã‚¤ã‚¢ã‚¦ãƒˆå¤‰æ›´é€”ä¸­ã¯ã‚«ãƒ¼ã‚½ãƒ«ç§»å‹•ã®ç”»é¢ã‚¹ã‚¯ãƒ­ãƒ¼ãƒ«ã‚’è¦‹ã›ãªã„	// 2008.06.18 ryoji
-	const bool bDrawSwitchOld = SetDrawSwitchOfAllViews( false );
-	RestorePhysPosOfAllView( posSave );
-	SetDrawSwitchOfAllViews( bDrawSwitchOld );
-
-	for( int i = 0; i < GetAllViewCount(); i++ ){
-		if( GetView(i).GetHwnd() ){
-			InvalidateRect( GetView(i).GetHwnd(), nullptr, TRUE );
-			GetView(i).AdjustScrollBars();	// 2008.06.18 ryoji
-		}
-	}
-	if( m_cMiniMapView.GetHwnd() ){
-		InvalidateRect( m_cMiniMapView.GetHwnd(), nullptr, TRUE );
-		m_cMiniMapView.AdjustScrollBars();
-	}
-	GetActiveView().GetCaret().ShowCaretPosInfo();	// 2009.07.25 ryoji
-
-	if( hwndProgress ){
-		::ShowWindow( hwndProgress, SW_HIDE );
-	}
-}
-
-/*!
-	ãƒ¬ã‚¤ã‚¢ã‚¦ãƒˆã®å¤‰æ›´ã«å…ˆç«‹ã£ã¦ï¼Œå…¨ã¦ã®Viewã®åº§æ¨™ã‚’ç‰©ç†åº§æ¨™ã«å¤‰æ›ã—ã¦ä¿å­˜ã™ã‚‹ï¼Ž
-
-	@return ãƒ‡ãƒ¼ã‚¿ã‚’ä¿å­˜ã—ãŸé…åˆ—ã¸ã®ãƒã‚¤ãƒ³ã‚¿
-
-	@note å–å¾—ã—ãŸå€¤ã¯ãƒ¬ã‚¤ã‚¢ã‚¦ãƒˆå¤‰æ›´å¾Œã«CEditWnd::RestorePhysPosOfAllViewã¸æ¸¡ã™ï¼Ž
-	æ¸¡ã—å¿˜ã‚Œã‚‹ã¨ãƒ¡ãƒ¢ãƒªãƒªãƒ¼ã‚¯ã¨ãªã‚‹ï¼Ž
-
-	@date 2005.08.11 genta  æ–°è¦ä½œæˆ
-	@date 2007.09.06 kobake æˆ»ã‚Šå€¤ã‚’CLogicPoint*ã«å¤‰æ›´
-	@date 2011.12.28 CLogicPointã‚’CLogicPointExã«å¤‰æ›´ã€‚æ”¹è¡Œã‚ˆã‚Šå³å´ã§ã‚‚å¾©å¸°ã§ãã‚‹ã‚ˆã†ã«
-*/
-CLogicPointEx* CEditWnd::SavePhysPosOfAllView()
-{
-	const int NUM_OF_VIEW = GetAllViewCount();
-	const int NUM_OF_POS = 6;
-
-	CLogicPointEx* pptPosArray = new CLogicPointEx[NUM_OF_VIEW * NUM_OF_POS];
-
-	for( int i = 0; i < NUM_OF_VIEW; ++i ){
-		CLayoutPoint tmp = CLayoutPoint(CLayoutInt(0), GetView(i).m_pcTextArea->GetViewTopLine());
-		if (const auto layoutLine = GetDocument()->m_cLayoutMgr.SearchLineByLayoutY(tmp.GetY2())) {
-			CLogicInt nLineCenter = layoutLine->GetLogicOffset() + layoutLine->GetLengthWithoutEOL() / 2;
-			pptPosArray[i * NUM_OF_POS + 0].x = nLineCenter;
-			pptPosArray[i * NUM_OF_POS + 0].y = layoutLine->GetLogicLineNo();
-		}else{
-			pptPosArray[i * NUM_OF_POS + 0].x = CLogicInt(0);
-			pptPosArray[i * NUM_OF_POS + 0].y = CLogicInt(0);
-		}
-		pptPosArray[i * NUM_OF_POS + 0].ext = CLayoutInt(0);
-		if( GetView(i).GetSelectionInfo().m_sSelectBgn.GetFrom().y >= 0 ){
-			GetDocument()->m_cLayoutMgr.LayoutToLogicEx(
-				GetView(i).GetSelectionInfo().m_sSelectBgn.GetFrom(),
-				&pptPosArray[i * NUM_OF_POS + 1]
-			);
-		}
-		if( GetView(i).GetSelectionInfo().m_sSelectBgn.GetTo().y >= 0 ){
-			GetDocument()->m_cLayoutMgr.LayoutToLogicEx(
-				GetView(i).GetSelectionInfo().m_sSelectBgn.GetTo(),
-				&pptPosArray[i * NUM_OF_POS + 2]
-			);
-		}
-		if( GetView(i).GetSelectionInfo().m_sSelect.GetFrom().y >= 0 ){
-			GetDocument()->m_cLayoutMgr.LayoutToLogicEx(
-				GetView(i).GetSelectionInfo().m_sSelect.GetFrom(),
-				&pptPosArray[i * NUM_OF_POS + 3]
-			);
-		}
-		if( GetView(i).GetSelectionInfo().m_sSelect.GetTo().y >= 0 ){
-			GetDocument()->m_cLayoutMgr.LayoutToLogicEx(
-				GetView(i).GetSelectionInfo().m_sSelect.GetTo(),
-				&pptPosArray[i * NUM_OF_POS + 4]
-			);
-		}
-		GetDocument()->m_cLayoutMgr.LayoutToLogicEx(
-			GetView(i).GetCaret().GetCaretLayoutPos(),
-			&pptPosArray[i * NUM_OF_POS + 5]
-		);
-	}
-	return pptPosArray;
-}
-
-/*!	åº§æ¨™ã®å¾©å…ƒ
-
-	CEditWnd::SavePhysPosOfAllViewã§ä¿å­˜ã—ãŸãƒ‡ãƒ¼ã‚¿ã‚’å…ƒã«åº§æ¨™å€¤ã‚’å†è¨ˆç®—ã™ã‚‹ï¼Ž
-
-	@date 2005.08.11 genta  æ–°è¦ä½œæˆ
-	@date 2007.09.06 kobake å¼•æ•°ã‚’CLogicPoint*ã«å¤‰æ›´
-	@date 2011.12.28 CLogicPointã‚’CLogicPointExã«å¤‰æ›´ã€‚æ”¹è¡Œã‚ˆã‚Šå³å´ã§ã‚‚å¾©å¸°ã§ãã‚‹ã‚ˆã†ã«
-*/
-void CEditWnd::RestorePhysPosOfAllView( CLogicPointEx* pptPosArray )
-{
-	const int NUM_OF_VIEW = GetAllViewCount();
-	const int NUM_OF_POS = 6;
-
-	for( int i = 0; i < NUM_OF_VIEW; ++i ){
-		CLayoutPoint tmp;
-		GetDocument()->m_cLayoutMgr.LogicToLayoutEx(
-			pptPosArray[i * NUM_OF_POS + 0],
-			&tmp
-		);
-		GetView(i).m_pcTextArea->SetViewTopLine(tmp.GetY2());
-
-		if( GetView(i).GetSelectionInfo().m_sSelectBgn.GetFrom().y >= 0 ){
-			GetDocument()->m_cLayoutMgr.LogicToLayoutEx(
-				pptPosArray[i * NUM_OF_POS + 1],
-				GetView(i).GetSelectionInfo().m_sSelectBgn.GetFromPointer()
-			);
-		}
-		if( GetView(i).GetSelectionInfo().m_sSelectBgn.GetTo().y >= 0 ){
-			GetDocument()->m_cLayoutMgr.LogicToLayoutEx(
-				pptPosArray[i * NUM_OF_POS + 2],
-				GetView(i).GetSelectionInfo().m_sSelectBgn.GetToPointer()
-			);
-		}
-		if( GetView(i).GetSelectionInfo().m_sSelect.GetFrom().y >= 0 ){
-			GetDocument()->m_cLayoutMgr.LogicToLayoutEx(
-				pptPosArray[i * NUM_OF_POS + 3],
-				GetView(i).GetSelectionInfo().m_sSelect.GetFromPointer()
-			);
-		}
-		if( GetView(i).GetSelectionInfo().m_sSelect.GetTo().y >= 0 ){
-			GetDocument()->m_cLayoutMgr.LogicToLayoutEx(
-				pptPosArray[i * NUM_OF_POS + 4],
-				GetView(i).GetSelectionInfo().m_sSelect.GetToPointer()
-			);
-		}
-		CLayoutPoint ptPosXY;
-		GetDocument()->m_cLayoutMgr.LogicToLayoutEx(
-			pptPosArray[i * NUM_OF_POS + 5],
-			&ptPosXY
-		);
-		GetView(i).GetCaret().MoveCursor( ptPosXY, false ); // 2013.06.05 bScrollã‚’true=>falase
-		GetView(i).GetCaret().m_nCaretPosX_Prev = GetView(i).GetCaret().GetCaretLayoutPos().GetX2();
-
-		CLayoutInt nLeft = CLayoutInt(0);
-		if( GetView(i).GetTextArea().m_nViewColNum < GetView(i).GetRightEdgeForScrollBar() ){
-			nLeft = GetView(i).GetRightEdgeForScrollBar() - GetView(i).GetTextArea().m_nViewColNum;
-		}
-		if( nLeft < GetView(i).GetTextArea().GetViewLeftCol() ){
-			GetView(i).GetTextArea().SetViewLeftCol( nLeft );
-		}
-
-		GetView(i).GetCaret().ShowEditCaret();
-	}
-	GetActiveView().GetCaret().ShowCaretPosInfo();
-	delete[] pptPosArray;
-}
-
-/*!
-	@brief ãƒžã‚¦ã‚¹ã®çŠ¶æ…‹ã‚’ã‚¯ãƒªã‚¢ã™ã‚‹ï¼ˆãƒ›ã‚¤ãƒ¼ãƒ«ã‚¹ã‚¯ãƒ­ãƒ¼ãƒ«æœ‰ç„¡çŠ¶æ…‹ã‚’ã‚¯ãƒªã‚¢ï¼‰
-
-	@note ãƒ›ã‚¤ãƒ¼ãƒ«æ“ä½œã«ã‚ˆã‚‹ãƒšãƒ¼ã‚¸ã‚¹ã‚¯ãƒ­ãƒ¼ãƒ«ãƒ»æ¨ªã‚¹ã‚¯ãƒ­ãƒ¼ãƒ«å¯¾å¿œã®ãŸã‚ã«è¿½åŠ ã€‚
-		  ãƒšãƒ¼ã‚¸ã‚¹ã‚¯ãƒ­ãƒ¼ãƒ«ãƒ»æ¨ªã‚¹ã‚¯ãƒ­ãƒ¼ãƒ«ã‚ã‚Šãƒ•ãƒ©ã‚°ã‚’OFFã™ã‚‹ã€‚
-
-	@date 2009.01.17 nasukoji	æ–°è¦ä½œæˆ
-*/
-void CEditWnd::ClearMouseState( void )
-{
-	SetPageScrollByWheel( FALSE );		// ãƒ›ã‚¤ãƒ¼ãƒ«æ“ä½œã«ã‚ˆã‚‹ãƒšãƒ¼ã‚¸ã‚¹ã‚¯ãƒ­ãƒ¼ãƒ«æœ‰ç„¡
-	SetHScrollByWheel( FALSE );			// ãƒ›ã‚¤ãƒ¼ãƒ«æ“ä½œã«ã‚ˆã‚‹æ¨ªã‚¹ã‚¯ãƒ­ãƒ¼ãƒ«æœ‰ç„¡
-}
-
-/*! ã‚¦ã‚£ãƒ³ãƒ‰ã‚¦æ¯Žã«ã‚¢ã‚¯ã‚»ãƒ©ãƒ¬ãƒ¼ã‚¿ãƒ†ãƒ¼ãƒ–ãƒ«ã‚’ä½œæˆã™ã‚‹
-	@date 2009.08.15 Hidetaka Sakai, nasukoji
-	@date 2013.10.19 novice å…±æœ‰ãƒ¡ãƒ¢ãƒªã®ä»£ã‚ã‚Šã«Wineå®Ÿè¡Œåˆ¤å®šå‡¦ç†ã‚’å‘¼ã³å‡ºã™
-
-	@note Wineã§ã¯åˆ¥ãƒ—ãƒ­ã‚»ã‚¹ã§ä½œæˆã—ãŸã‚¢ã‚¯ã‚»ãƒ©ãƒ¬ãƒ¼ã‚¿ãƒ†ãƒ¼ãƒ–ãƒ«ã‚’ä½¿ç”¨ã™ã‚‹ã“ã¨ãŒã§ããªã„ã€‚
-	      IsWine()ã«ã‚ˆã‚Šãƒ—ãƒ­ã‚»ã‚¹æ¯Žã«ã‚¢ã‚¯ã‚»ãƒ©ãƒ¬ãƒ¼ã‚¿ãƒ†ãƒ¼ãƒ–ãƒ«ãŒä½œæˆã•ã‚Œã‚‹ã‚ˆã†ã«ãªã‚‹
-	      ãŸã‚ã€ã‚·ãƒ§ãƒ¼ãƒˆã‚«ãƒƒãƒˆã‚­ãƒ¼ã‚„ã‚«ãƒ¼ã‚½ãƒ«ã‚­ãƒ¼ãŒæ­£å¸¸ã«å‡¦ç†ã•ã‚Œã‚‹ã‚ˆã†ã«ãªã‚‹ã€‚
-*/
-void CEditWnd::CreateAccelTbl( void )
-{
-	m_hAccel = CKeyBind::CreateAccerelator(
-		m_pShareData->m_Common.m_sKeyBind.m_nKeyNameArrNum,
-		m_pShareData->m_Common.m_sKeyBind.m_pKeyNameArr
-	);
-
-	if( nullptr == m_hAccel ){
-		ErrorMessage(
-			nullptr,
-			LS(STR_ERR_DLGEDITWND01)
-		);
-	}
-}
-
-/*! ã‚¦ã‚£ãƒ³ãƒ‰ã‚¦æ¯Žã«ä½œæˆã—ãŸã‚¢ã‚¯ã‚»ãƒ©ãƒ¬ãƒ¼ã‚¿ãƒ†ãƒ¼ãƒ–ãƒ«ã‚’ç ´æ£„ã™ã‚‹
-	@datet 2009.08.15 Hidetaka Sakai, nasukoji
-*/
-void CEditWnd::DeleteAccelTbl( void )
-{
-	if( m_hAccel ){
-		m_hAccel = nullptr;
-	}
-}
-
-//ãƒ—ãƒ©ã‚°ã‚¤ãƒ³ã‚³ãƒžãƒ³ãƒ‰ã‚’ã‚¨ãƒ‡ã‚£ã‚¿ã«ç™»éŒ²ã™ã‚‹
-void CEditWnd::RegisterPluginCommand( int idCommand )
-{
-	CPlug* plug = CJackManager::getInstance()->GetCommandById( idCommand );
-	RegisterPluginCommand( plug );
-}
-
-//ãƒ—ãƒ©ã‚°ã‚¤ãƒ³ã‚³ãƒžãƒ³ãƒ‰ã‚’ã‚¨ãƒ‡ã‚£ã‚¿ã«ç™»éŒ²ã™ã‚‹ï¼ˆä¸€æ‹¬ï¼‰
-void CEditWnd::RegisterPluginCommand()
-{
-	const CPlug::Array& plugs = CJackManager::getInstance()->GetPlugs( PP_COMMAND );
-	for( CPlug::ArrayIter it = plugs.begin(); it != plugs.end(); it++ ) {
-		RegisterPluginCommand( *it );
-	}
-}
-
-//ãƒ—ãƒ©ã‚°ã‚¤ãƒ³ã‚³ãƒžãƒ³ãƒ‰ã‚’ã‚¨ãƒ‡ã‚£ã‚¿ã«ç™»éŒ²ã™ã‚‹
-void CEditWnd::RegisterPluginCommand( CPlug* plug )
-{
-	int iBitmap = CMenuDrawer::TOOLBAR_ICON_PLUGCOMMAND_DEFAULT - 1;
-	if( !plug->m_sIcon.empty() ){
-		iBitmap = m_cMenuDrawer.m_pcIcons->Add( plug->m_cPlugin.GetFilePath( plug->m_sIcon ).c_str() );
-	}
-
-	m_cMenuDrawer.AddToolButton( iBitmap, plug->GetFunctionCode() );
-}
-
-const LOGFONT& CEditWnd::GetLogfont(bool bTempSetting)
-{
-	if( bTempSetting && GetDocument()->m_blfCurTemp ){
-		return GetDocument()->m_lfCur;
-	}
-	if (const auto bUseTypeFont = GetDocument()->m_cDocType.GetDocumentAttribute().m_bUseTypeFont) {
-		return GetDocument()->m_cDocType.GetDocumentAttribute().m_lf;
-	}
-	return m_pShareData->m_Common.m_sView.m_lf;
-}
-
-int CEditWnd::GetFontPointSize(bool bTempSetting)
-{
-	if( bTempSetting && GetDocument()->m_blfCurTemp ){
-		return GetDocument()->m_nPointSizeCur;
-	}
-	if (const auto bUseTypeFont = GetDocument()->m_cDocType.GetDocumentAttribute().m_bUseTypeFont) {
-		return GetDocument()->m_cDocType.GetDocumentAttribute().m_nPointSize;
-	}
-	return m_pShareData->m_Common.m_sView.m_nPointSize;
-}
-ECharWidthCacheMode CEditWnd::GetLogfontCacheMode()
-{
-	if( GetDocument()->m_blfCurTemp ){
-		return CWM_CACHE_LOCAL;
-	}
-	if (const auto bUseTypeFont = GetDocument()->m_cDocType.GetDocumentAttribute().m_bUseTypeFont) {
-		return CWM_CACHE_LOCAL;
-	}
-	return CWM_CACHE_SHARE;
-}
-
-/*!
-	@brief ç¾åœ¨ã®ã‚ºãƒ¼ãƒ å€çŽ‡ã‚’å–å¾—
-	@return 1.0ã‚’ç­‰å€ã¨ã™ã‚‹ã‚ºãƒ¼ãƒ å€çŽ‡
-*/
-double CEditWnd::GetFontZoom()
-{
-	if( GetDocument()->m_blfCurTemp ){
-		return GetDocument()->m_nCurrentZoom;
-	}else{
-		return 1.0;
-	}
-}
-
-void CEditWnd::ClearViewCaretPosInfo()
-{
-	for( int v = 0; v < GetAllViewCount(); ++v ){
-		GetView(v).GetCaret().ClearCaretPosInfoCache();
-	}
-}
+YªçŠx-®éÜj×¢ëiºÚ+Š§j[h‘éÜ¢éí×M¹ãDèµ©hºÚn¶X§zÍ{îïËÊˆBPš[B‚PœšYYˆ9íê:fá¸à©¸à¨øàìøàâxà©»ï"9i%¹§¨;ï"yë¨yä!¸à«øàêxà®B‚‚P]]Üˆ›Üš[È˜ZØ][šBŠ‹Â‹Ê‚‚PÛÜ\šYÚ
+ÊHNNNLŒK›Üš[È˜ZØ][šB‚PÛÜ\šYÚ
+ÊHŒLŒKÙ[K™\›Ë[Â‚PÛÜ\šYÚ
+ÊHŒKRRËÝÛ™YKZ\ØZØKÜ‹PVRÒB‚PÛÜ\šYÚ
+ÊHŒ‹PVRÒKÙ[KÜ‹\›ÚØKZ[™K:k/RRËZB‚PÛÜ\šYÚ
+ÊHŒËÙ[KRRË[ØØKÛ[Kž[ÚšKÑRUB‚PÛÜ\šYÚ
+ÊHŒÙ[K[ØØKX\ÝKRRË›ÝšXÙKØ^šZØB‚PÛÜ\šYÚ
+ÊHŒKÙ[KRRË[ØØK\›ÚØKž[ÚšB‚PÛÜ\šYÚ
+ÊHŒ‹Ù[Kž[ÚšK\›ÚØK›Û‹]ZÚZ[™B‚PÛÜ\šYÚ
+ÊHŒËž[ÚšB‚PÛÜ\šYÚ
+ÊHŒž[ÚšK˜\ÝZÛÚšB‚PÛÜ\šYÚ
+ÊHŒKž[ÚšK˜\ÝZÛÚšKY]ZØHØZØZB‚PÛÜ\šYÚ
+ÊHŒLž[ÚšK[ØØxà UXÚB‚PÛÜ\šYÚ
+ÊHŒLKž[ÚšB‚PÛÜ\šYÚ
+ÊHŒLËXÚB‚PÛÜ\šYÚ
+ÊHŒNLŒ‹ØZÝ\˜HY]ÜˆÜ™Ø[š^˜][Û‚‚‚TÔSXÙ[œÙKRY[YšY\Žˆ›X‚Š‹Â‚ˆÚ[˜ÛYH”ÝYžš‚ˆÚ[˜ÛYHÚØš‹š‚ˆÚ[˜ÛYH[ÛÜš]O‚ˆÚ[˜ÛYHÚ›Û›Ï‚ˆÚ[˜ÛYHÝØÝ\O‚ˆÚ[˜ÛYH[Z]Ï‚ˆÚ[˜ÛYHÝš[™×ÝšY]Ï‚‚ˆÚ[˜ÛYHÚ[™ÝËÐÑY]Û™š‚ˆÚ[˜ÛYHÚ[™ÝËÑ[š[˜Ù[Y[ÛÛ˜\”Ù][™ÜËš‚ˆÚ[˜ÛYHœ\œÙKÐÔÕ•X›TÙ][™ÜËš‚ˆÚ[˜ÛYHœ\œÙKÐÔÕ•X›TÛ˜\ÚÝÚ[šËš‚ˆÚ[˜ÛYHœ\œÙKÐÔÕ”Ý]\ÝXÜËš‚ˆÚ[˜ÛYH—ÛXZ[‹ÐÐÛÛ›Û˜^Kš‚ˆÚ[˜ÛYH—ÛXZ[‹ÐÐÛÛ[X[™[™Kš‚KËËÈŒËÌKÌˆ\›ÚØBˆÚ[˜ÛYH—ÛXZ[‹ÐÐ\[ÙKš‚ˆÚ[˜ÛYH˜˜\Ú\ËÐÑ\œ›Ü’[™›Ëš‚ˆÚ[˜ÛYH™ËÐÑÐX›Ý]š‚ˆÚ[˜ÛYH™ËÐÑÒ[œ]Kš‚ˆÚ[˜ÛYH™ËÐÑÔš[Ù][™Ëš‚ˆÚ[˜ÛYH™[‹ÐÔÚ\™Q]Kš‚ˆÚ[˜ÛYH™[‹ÐÐ\›ÙSX[˜YÙ\‹š‚ˆÚ[˜ÛYH™[‹ÐÔØZÝ\˜Q[š\›Û›Y[š‚ˆÚ[˜ÛYH˜Ú\œÙ]ÐÐÛÙQ˜XÝÜžKš‚ˆÚ[˜ÛYH˜Ú\œÙ]ÐÐÛÙP˜\ÙKš‚ˆÚ[˜ÛYHÑY]\š‚ˆÚ[˜ÛYHœ™XÙ[ÐÓT•Qš[Kš‚ˆÚ[˜ÛYHœ™XÙ[ÐÓT•Q›Û\‹š‚ˆÚ[˜ÛYH][Û[Ù[Kš‚ˆÚ[˜ÛYH][ÛÜËš‚BKËÕÓWÓSÕTÑUÒQSÓWÕSQPÒS‘ÑQˆÚ[˜ÛYH][ÝÚ[™ÝËš‚ˆÚ[˜ÛYH][ÜÚ[š‚ˆÚ[˜ÛYH][ÜÝš[™×Ù^‹š‚ˆÚ[˜ÛYHœYÚ[‹ÐÒ˜XÚÓX[˜YÙ\‹š‚ˆÚ[˜ÛYH˜YÙ[ÐÑÜ™\YÙ[š‚ˆÚ[˜ÛYH™[‹ÐÓX\šÓYÜ‹š‚ˆÚ[˜ÛYH™ØÜ\ËÐÐ›ÛÚÛX\šÓX[˜YÙ\‹š‚ˆÚ[˜ÛYH™ØËÛ^[Ý]ÐÓ^[Ý]š‚ˆÚ[˜ÛYH™ØËÐÑY]ØËš‚ˆÚ[˜ÛYH™ØËÛÙÚXËÐÑØÓ[™Kš‚ˆÚ[˜ÛYHšY]ËØÛÛÜœËÐÕÛÜ™X\šÙ\‹š‚ˆÚ[˜ÛYH˜ÛÛ™šYËÜÞ\Ý[WØÛÛœÝ[Ëš‚ˆÚ[˜ÛYH™XYËÐÔ[›š[™Õ[Y\‹š‚ˆÚ[˜ÛYH˜\]Ü˜\ÔÝ\Kš‚ˆÚ[˜ÛYH˜\]Ü˜\ÐÛÛ[[ÛÛÛ›Ûš‚ˆÚ[˜ÛYHœØZÝ\˜WÜ˜Ëš‚ˆÚ[˜ÛYH˜ÛÛ™šYËØ\ØÛÛœÝ[Ëš‚ˆÚ[˜ÛYHœ™XÙ[ÐÔ™XÙ[Y]›ÙKš‚ˆÚ[˜ÛYHœ™XÙ[ÐÔ™XÙ[š[Kš‚ˆÚ[˜ÛYHœ™XÙ[ÐÔ™XÙ[›Û\‹š‚ˆÚ[˜ÛYH˜\]Ü˜\Ñ\šÓ[ÙKš‚‚ˆÚ[˜ÛYH›XXÜ›ËÐÓXXÜ›Ñ˜XÝÜžKš‚ˆÚ[˜ÛYHšY]ËØÛÛÜœËÐÐÛÛÜ”Ý˜]YÞKš‚ˆÚ[˜ÛYHšY]ËÙšYÝ\™\ËÐÑšYÝ\™SX[˜YÙ\‹š‚‚‹ËÐŒ‹ŒKŒMPVRÒH9cl9b-øàåøàë8àäøàéxàï8à¤Ôš[™]šY]øàjùâë9êâøàexàføàgøàk¸àiÂ‹ËÂyk¦¹ïªxà¤¹bbºfi‚ˆÙYš[™BBVSÒRÕWÖBMBKÊˆ8à©¸à¨øàìøàâxà©¹a¡xàk¹§¨8àj9í&xàkºf¦ze¤ù§ 9l#ù`)
+‹ÂˆÙYš[™BBVSÒRÕWÖBBMBKÊˆ8à©¸à¨øàìøàâxà©¹a¡xàk¹§¨8àj9í&xàkºf¦ze¤ù§ 9l#ù`)
+‹Â‚‹ËÈ8à¯øà©8àâ8àêøàä8àï8àk¸à­øà®xàá¸àè8àèxàâøàéxàï8àbøà¢xàåxà¨xà©8àêùd#xàîøàäxà®xà¤¸à¬øàå8àï8àfxà¢øà¬øàç¸àìøàâBœÝ]XÈÛÛœÝ^ˆRS•Ð×ÐÓÔWÑÐÕSQS•Ñ’SSSQHHQŒÂœÝ]XÈÛÛœÝ^ˆRS•Ð×ÐÓÔWÑÐÕSQS•Ñ•SÔUHQŒLÂ‚œÝ]XÈ›ÚY[œÝ\™U]P˜\ÛÜSY[JÓ‘Û™›ÛÛ\Ñš[T]
+BžÂ‚RQS•HÞ\Ý[SY[HHŽ‘Ù]Þ\Ý[SY[JÛ™SÑJNÂ‚ZYˆ
+ZÞ\Ý[SY[JH™]\›ŽÂ‚ZYˆ
+Ž‘Ù]Y[TÝ]JÞ\Ý[SY[KÐ×ÐÓÔWÑÐÕSQS•Ñ’SSSQKQ—Ð–PÓÓSPS‘
+HOHLJHÂ‚BNŽ\[™Y[UÊÞ\Ý[SY[KQ—ÔÑTTUÔ‹[ŠNÂ‚BNŽ\[™Y[UÊÞ\Ý[SY[KQ—ÔÕ’S‘ËÐ×ÐÓÔWÑÐÕSQS•Ñ’SSSQK¸àåxà¨xà©8àêùd#xà¤¸à¬øàå8àïŠNÂ‚BNŽ\[™Y[UÊÞ\Ý[SY[KQ—ÔÕ’S‘ËÐ×ÐÓÔWÑÐÕSQS•Ñ•SÔU¸àåxàêøàäxà®xà¤¸à¬øàå8àïŠNÂ‚_B‚XÛÛœÝRS•]][TÝ]HHQ—Ð–PÓÓSPS‘
+\Ñš[T]ÈQ—ÑSP“QˆQ—ÑÔVQQ
+NÂ‚NŽ‘[˜X›SY[R][JÞ\Ý[SY[KÐ×ÐÓÔWÑÐÕSQS•Ñ’SSSQK]][TÝ]JNÂ‚NŽ‘[˜X›SY[R][JÞ\Ý[SY[KÐ×ÐÓÔWÑÐÕSQS•Ñ•SÔU]][TÝ]JNÂŸB‚œÝ]XÈÛÛœÝ^ˆÝŽœÚ^™WÝÔÕ—ÐUÒÑQUÓPVÔÓÕTÑWÐÒT”ÈHH
+ˆLH
+ˆLNÂœÝ]XÈÛÛœÝ^ˆÝŽœÚ^™WÝÔÕ—ÐUÒÑQUÓPVÔ‘PÓÔ‘ÈHLNÂœÝ]XÈS•ÔˆÐSPÒÈ™X[[YQš[\‘X[ÙÔ›ØÊÓ‘Û™RS•Y\ÜØYÙKÔTSHÔ\˜[KTSH\˜[JBžÂ‚RÓ‘ÝÛ™\ˆH™Z[\œ™]ØØ\ÝÓ‘ŠŽ‘Ù]Ú[™ÝÓÛ™Ô•ÊÛ™ÕÓÕTÑT‘UJJNÂ‚ZYˆ
+Y\ÜØYÙHOHÓWÒS’UPSÑÊHÂ‚B[ÝÛ™\ˆH™Z[\œ™]ØØ\ÝÓ‘Š\˜[JNÂ‚BNŽ”Ù]Ú[™ÝÓÛ™Ô•ÊÛ™ÕÓÕTÑT‘UK™Z[\œ™]ØØ\ÝÓ‘×ÔŠÝÛ™\ŠJNÂ‚B\™]\›ˆ•QNÂ‚_B‚ZYˆ
+Y\ÜØYÙHOHÓWÐÓÓSPS‘	‰ˆÝÛ™\ŠHÂ‚BNŽ”Ù[™Y\ÜØYÙUÊÝÛ™\‹Y\ÜØYÙKÔ\˜[K\˜[JNÂ‚B\™]\›ˆ•QNÂ‚_B‚ZYˆ
+Y\ÜØYÙHOHÓWÐÓÔÑH
+Y\ÜØYÙHOHÓWÔÖTÐÓÓSPS‘	‰ˆ
+Ô\˜[H	ˆ‘‘Œ
+HOHÐ×ÐÓÔÑJJHÂ‚BKËÈYH\È[Ù[\ÜÈÚ[™ÝÈ[[YYX][K[ˆ™]\›ˆ›ØÝ\ÈÈHXÝ]™B‚BKËÈY]ÜˆšY]ÈÚ[HÙY\[™ÈHš[\™Y™\Ý[\YY‚‚BNŽ”ÚÝÕÚ[™ÝÊÛ™Õ×ÒQJNÂ‚BZYˆ
+ÝÛ™\ˆ	‰ˆŽ’\ÕÚ[™ÝÊÝÛ™\ŠJB‚BBNŽ”Ù[™Y\ÜØYÙUÊÝÛ™\‹ÓWÐÓÓSPS‘PRÑUÔTSJQ×Ô‘PSSQWÑ’ST—ÐÓÔÑJK
+NÂ‚B\™]\›ˆ•QNÂ‚_B‚\™]\›ˆSÑNÂŸB‚œÝ]XÈÝŽœÚ^™WÝÙ]™X[[YQš[\ÛÛ^›ÝÜÊÓ‘ÛÛX›ÊBžÂ‚]ØÚ\—Ý^ÌÌ—^ßNÂ‚XÛÛœÝ‘TÕSÙ[XÝ[ÛˆHŽ”Ù[™Y\ÜØYÙUÊÛÛX›ËÐ—ÑÑUÕT”ÑS
+NÂ‚ZYˆ
+Ù[XÝ[ÛˆÙ[XÝ[ÛˆHŽ”Ù[™Y\ÜØYÙUÊÛÛX›ËÐ—ÑÑUÓÕS•
+JH™]\›ˆÂ‚ZYˆ
+Ž”Ù[™Y\ÜØYÙUÊÛÛX›ËÐ—ÑÑU•VÙ[XÝ[Û‹™Z[\œ™]ØØ\ÝTSOŠ^
+JHOHÐ—ÑT”ŠH™]\›ˆÂ‚]ØÚ\—Ý
+ˆ[™H[ŽÂ‚XÛÛœÝ[œÚYÛ™YÛ™ÈÛ™È˜[YHHÝŽØÜÝÝ[
+^	™[™L
+NÂ‚ZYˆ
+Y[™[™OH^
+™[™OH	×	ÊH™]\›ˆÂ‚\™]\›ˆÝ]X×ØØ\ÝÝŽœÚ^™WÝŠÝŽ›Z[[œÚYÛ™YÛ™ÈÛ™ÏŠ˜[YKL[
+JNÂŸB‹ËÐŒ‹ŒKŒMPVRÒH9cl9b-øàåøàë8àäøàéxàï8à¤Ôš[™]šY]øàjùâë9êâøàexàføàgøàk¸àiÂ‹ËÂyk¦¹ïªxà¤¹bbºfi‚‹ËÂyâ­¹¬àxàjøà¢8à¢¸àèxàâøàéxàï8àkº(j9é.¸à¤¹i"xàb8à¢øà¬øàç¸àìøàâxàê¸à®xàâ
+Ù]Y[Q[˜ÔÙ[8àiù/oùå*
+B‹ËÂBLŒLÍKÌNBUXÚB‹ËÂBLŒL‹ÌLÌNB\ÞX]yd!9fïz*§¹kï¹oç8àk¸àgøà yk¦¹¥l9c%‚œÝXÝÑ[˜ÓY[S˜[YHÂ‚QQ[˜Ý[ÛÛÙBYQ[˜ÎÂ‚Z[BBB[“˜[YRYÌ—NÂBKËÈ:`n9¢§¹¥¡ùkeùb%ÒQŸNÂ‚œÝ]XÈÛÛœÝÑ[˜ÓY[S˜[YB\Ñ[˜ÓY[S˜[YV×HHÂ‚^Ñ—Ô‘PÒÑVSPPÔ“ËBB^Ñ—Ô‘PÒÑVSPPÔ“×Ô‘PËBBBQ—Ô‘PÒÑVSPPÔ“×ÐT__K‚^Ñ—ÔÐU‘RÑVSPPÔ“ËB^Ñ—ÔÐU‘RÑVSPPÔ“×Ô‘PËBBQ—ÔÐU‘RÑVSPPÔ“×ÐT__K‚^Ñ—ÓÐQÑVSPPÔ“ËB^Ñ—ÓÐQÑVSPPÔ“×Ô‘PËBBQ—ÓÐQÑVSPPÔ“×ÐT__K‚^Ñ—ÑVPÒÑVSPPÔ“ËB^Ñ—ÑVPÒÑVSPPÔ“×Ô‘PËBBQ—ÑVPÒÑVSPPÔ“×ÐT__K‚^Ñ—ÔÔUÕ‹BBB^Ñ—ÔÔUÕ—ÓÓ‹BBBBQ—ÔÔUÕ—ÓÑ‘Ÿ_K‚^Ñ—ÔÔUÒBBB^Ñ—ÔÔUÒÓÓ‹BBBBQ—ÔÔUÒÓÑ‘Ÿ_K‚^Ñ—ÔÔUÕ’BB^Ñ—ÔÔUÕ’ÓÓ‹BBBBQ—ÔÔUÕ’ÓÑ‘Ÿ_K‚^Ñ—ÕP—ÐÓÔÑSÕT‹B^Ñ—ÕP—ÐÓÔÑSÕT—ÕP‹BBQ—ÕP—ÐÓÔÑSÕT—ÕÒS‘Õß_K‚^Ñ—ÕÔSÔÕBBB^Ñ—ÕÔSÔÕÔÑUBBBBQ—ÕÔSÔÕÔ‘S_K‚^Ñ—Ð’S‘ÕÒS‘ÕËBB^Ñ—ÕP—ÑÔ“ÕTV‘KBBBQ—ÕP—ÑÔ“ÕTS_K‚^Ñ—ÔÒÕÕÓÓT‹BB^Ñ—ÔÒÕÕÓÓT—ÓÓ‹BBBQ—ÔÒÕÕÓÓT—ÓÑ‘Ÿ_K‚^Ñ—ÔÒÕÑ•SÒÑVKBB^Ñ—ÔÒÕÑ•SÒÑVWÓÓ‹BBBQ—ÔÒÕÑ•SÒÑVWÓÑ‘Ÿ_K‚^Ñ—ÔÒÕÕP‹BBB^Ñ—ÔÒÕÕP—ÓÓ‹BBBBQ—ÔÒÕÕP—ÓÑ‘Ÿ_K‚^Ñ—ÔÒÕÔÕUTÐT‹B^Ñ—ÔÒÕÔÕUTÐT—ÓÓ‹BBQ—ÔÒÕÔÕUTÐT—ÓÑ‘Ÿ_K‚^Ñ—ÔÒÕÓRS’SPTBB^Ñ—ÔÒÕÓRS’SPTÓÓ‹BBBQ—ÔÒÕÓRS’SPTÓÑ‘Ÿ_K‚^Ñ—ÕÑÑÓWÒÑVWÔÑPTÒ^Ñ—ÕÑÑÓWÒÑVWÔÑPTÒÓÓ‹BQ—ÕÑÑÓWÒÑVWÔÑPTÒÓÑ‘Ÿ_KŸNÂ‚œÝ]XÈ›ÚYÚÝÐÛÙP›Þ
+Ó‘Û™ÑY]ØÊˆÑY]ØÈ
+BžÂ‚KËÈ8àªøàï8à¯xàêù/cyïk¸àk¹¥¡ùkeùb%øà¤¹cå¹o¥Â‚XÛÛœÝÓ^[Ý]
+‚\Ó^[Ý]Â‚PÓÙÚXÒ[B[“[™S[ŽÂ‚XÛÛœÝÑY]šY]ÊˆÕšY]ÈH	‘Ù]Y]Û™
+
+K‘Ù]XÝ]™UšY]Ê
+NÂ‚XÛÛœÝÐØ\™]
+ˆÐØ\™]H	œÕšY]ËO‘Ù]Ø\™]
+
+NÂ‚XÛÛœÝÓ^[Ý]YÜŠˆ^[Ý]YÜˆH	œÑY]ØËO›WØÓ^[Ý]YÜŽÂ‚XÛÛœÝØÚ\—Ý
+‚\[™HH^[Ý]YÜ‹O‘Ù][™TÝŠÐØ\™]O‘Ù]Ø\™]^[Ý]ÜÊ
+K‘Ù]LŠ
+K	›“[™S[‹	œÓ^[Ý]
+NÂ‚‚KËÈKHKHKHKH8à«xàèøàë8ààøàâ9/cyïk¸àk¹¥¡ùkeù áyh,HOˆÞØ\™]Ú\ˆKHKHKHKHËÂ‚KËÂ‚ZYŠ[™H
+^Â‚BKËÈ9£!ùk¦¸àexà£8àgù¨`xàjùkï¹oç8àfxà¢ú(c8àk¸àáøàï8à¯ùa¡xàk¹/cyïk¸à¤º*¯øànxà¢Â‚BPÓÙÚXÒ[’YHÕšY]ËO“[™PÛÛ[[•Ò[™^
+Ó^[Ý]ÐØ\™]O‘Ù]Ø\™]^[Ý]ÜÊ
+K‘Ù]Š
+H
+NÂ‚BZYŠ’Y“[™S[ˆ
+^Â‚BBZYŠ’Y“[™S[ˆH
+Ó^[Ý]O‘Ù]^[Ý][Û
+
+K‘Ù][Š
+OÌNŒ
+H
+^Â‚BBBKËÈ9. 9¦`¹æ¡8àjú(j9é.¹¥®y¬åxàkº*+yk¦¸à¤¹i"y¦í8àfxà¢Â‚BBBPÛÛ[[Û”Ù][™×ÔÝ]\Ø˜\ˆÔÝ]\Ø˜\ŽÂ‚BBB\ÔÝ]\Ø˜\‹›WØ‘\Ü[šR[”Úš\ÂBOH˜[ÙNÂ‚BBB\ÔÝ]\Ø˜\‹›WØ‘\Ü[šR[’š\ÂBOH˜[ÙNÂ‚BBB\ÔÝ]\Ø˜\‹›WØ‘\Ü[šR[‘]XÂBOH˜[ÙNÂ‚BBB\ÔÝ]\Ø˜\‹›WØ‘\Ü]ŽÛÙ\Ú[OH˜[ÙNÂ‚BBB\ÔÝ]\Ø˜\‹›WØ‘\ÜÔÛÙ\Ú[OH˜[ÙNÂ‚‚BBBUÐÒTˆÞ“\ÙÖÌLŽNÂ‚BBBUÐÒTˆÞÛÙVÐÓÑWÐÓÑSPVVÌÌ—NÂ‚BBB]ØÚ\—ÝÞÚ\–Ì×NÂ‚BBBZ[Ú\Ú\œÈHÓ˜]]™UÎŽ‘Ù]Ú^™SÙÚ\Š[™K“[™S[‹’Y
+NÂ‚BBB[Y[XÜJÞÚ\‹	œ[™VÛ’YKÚ\Ú\œÈ
+ˆÚ^™[ÙŠØÚ\—Ý
+JNÂ‚BBB\ÞÚ\–ÛÚ\Ú\œ×HH	×	ÎÂ‚BBBY›ÜŠ[HHÈHÓÑWÐÓÑSPVÈJÊÈ
+^Â‚BBBBZYŠHOHÓÑWÔÒ’TÈHOHÓÑWÒ’TÈHOHÓÑWÑUPÈHOHÓÑWÓUSŒHHOHÓÑWÕS’PÓÑHHOHÓÑWÕUŽHOHÓÑWÐÑTÕN
+^Â‚BBBBBKËØ]]×ÜÜš[ŠÞØ\™]Ú\‹‰L‹
+NÂ‚BBBBBKËù.îù¡#øàk¹¥¡ùkeøà¬øàï8àâxàbøà¢U[šXÛÙxàn9i"y£æøàfxà¢ÂBLŒÍ‹ÎHXÚB‚BBBBBPÐÛÙP˜\ÙJˆÛÙHHÐÛÙQ˜XÝÜžNŽÜ™X]PÛÙP˜\ÙJ
+PÛÙU\JZK˜[ÙJNÂ‚BBBBBQPÛÛ™\™\Ý[™]HÛÙKO•[šXÛÙUÒ^
+	œ[™VÛ’YK“[™S[ˆH’YÞÛÙVÚWK	œÔÝ]\Ø˜\ŠNÂ‚BBBBBY[]HÛÙNÂ‚BBBBBZYˆ
+™]OH‘TÕSÐÓÓTUJHÂ‚BBBBBBKËÈ8àa¸ào¸àcøà¬øàï8àâxàc9cå¸à£8àj¸àbøàhøàgÂ‚BBBBBB]ØÜØÜJÞÛÙVÚWK‹HŠNÂ‚BBBBB_B‚BBBB_B‚BBB_B‚BBBKËÈ8à¬øàï8àâxàçxà©8àìøàâ:`ê;ï"8à­xàëxà¬¸àï8àâ8àæ¸à¨¸à »ï"B‚BBBUÐÒTˆÞÛÙPÔÌÌ—NÂ‚BBB\ÔÝ]\Ø˜\‹›WØ‘\ÜÔÛÙ\Ú[HYNÂ‚BBBPÐÛÙP˜\ÙJˆÛÙHHÐÛÙQ˜XÝÜžNŽÜ™X]PÛÙP˜\ÙJÓÑWÕS’PÓÑK˜[ÙJNÂ‚BBBQPÛÛ™\™\Ý[™]HÛÙKO•[šXÛÙUÒ^
+	œ[™VÛ’YK“[™S[ˆH’YÞÛÙPÔ	œÔÝ]\Ø˜\ŠNÂ‚BBBY[]HÛÙNÂ‚BBBZYˆ
+™]OH‘TÕSÐÓÓTUJHÂ‚BBBBKËÈ8àa¸ào¸àcøà¬øàï8àâxàc9cå¸à£8àj¸àbøàhøàgÂ‚BBBB]ØÜØÜJÞÛÙPÔ‹HŠNÂ‚BBB_B‚‚BBBKËÈ8àèxààøà®øàï8à®8àç8ààøà«øà®z(j9é.‚‚BBBX]]×ÜÜš[ŠÞ“\ÙËÊÕ—ÑT”—ÑÑQUÓ‘LÊK‚BBBB\ÞÚ\‹ÞÛÙPÔÞÛÙVÐÓÑWÔÒ’T×KÞÛÙVÐÓÑWÒ’T×KÞÛÙVÐÓÑWÑUP×KÞÛÙVÐÓÑWÓUSŒWKÞÛÙVÐÓÑWÕS’PÓÑWKÞÛÙVÐÓÑWÕUŽKÞÛÙVÐÓÑWÐÑTÕNJNÂ‚BBBNŽ“Y\ÜØYÙP›Þ
+Û™Þ“\ÙËÔÕ—ÐTSQKP—ÓÒÈ
+NÂ‚BB_B‚B_B‚_BŸB‚‹ÊˆBˆ
+ˆ9íê:fá¸à©¸à©8àìøàâxà©¸àk¸à¨¸àâxàë8à®xà¤¹cå¹o¥øàeøào¸àfxà ‚ˆ
+‹ÂÑY]Û™
+ˆÙ]Y]Û™Š
+H›Ù^Ù\žÂ‚\™]\›ˆÑY]Û™Ž™Ù][œÝ[˜ÙJ
+NÂŸB‚‹ÊˆBˆ
+ˆ9íê:fá¸à©¸à©8àìøàâxà©¸àk¹cà¹áiøà¤¹cå¹o¥øàeøào¸àfxà ‚ˆ
+‚ˆ
+ˆ9íê:fá¸à©¸à©8àìøàâxà©¸àk¹å'ùkf9§'úe¤øàkøàkøàª8àáøà¨øà¯øàåøàëxà®øà®xàj9d#8àf8àj¸àk¸àiøà Bˆ
+ˆ8ànøàj8à¤øàjxàk¹h-9d"8à xàdøàk¸à¬8àëxàï8àä8àêúe¨¹¥l8à¤¹/oøàhøài¸à¨¸à«øà®øà®xàiøàcxào¸àfxà ‚ˆ
+‚ˆ
+ˆ›ÝÜÈÑY]Û™8àc9å'ù¢$8àexà£8ài¸àa8àj¸àaˆ
+‹ÂÑY]Û™	ˆÙ]Y]Û™
+
+BžÂ‚X]]ÈÑY]Û™HÙ]Y]Û™Š
+NÂ‚ZYˆ
+\ÑY]Û™
+HÂ‚B]›ÝÈÝŽ™ÛXZ[—Ù\œ›ÜŠÑY]Û™\È›Ý[š]X[^™YŠNÂ‚_B‚\™]\›ˆ
+œÑY]Û™ÂŸB‚ÕšY]Ñ›Û
+ˆÙ]šY]Ñ›Û
+›ÛÛ\ÓZ[šSX\
+BžÂ‚\™]\›ˆÙ]Y]Û™
+
+K‘Ù]šY]Ñ›Û
+\ÓZ[šSX\
+NÂŸB‚‹ËÂKÊˆ8àèxààøà®øàï8à®8àêøàï8àåÈ
+‹Â‹ËÂQÓÔ‘Y\ÜØYÙSÛÜÕ™XY
+ÓÔ‘ÑY]Û™Øš™XÝ
+NÂ‚“‘TÕSÐSPÒÈÑY]Û™›ØÊ‚RÓ‘ZÛ™KËÈ[™HÙˆÚ[™ÝÂ‚URS•]S\ÙËKËÈY\ÜØYÙHY[YšY\‚‚UÔTSB]Ô\˜[KKËÈš\œÝY\ÜØYÙH\˜[Y]\‚‚STSB[\˜[HKËÈÙXÛÛ™Y\ÜØYÙH\˜[Y]\‚ŠBžÂ‚PÑY]Û™
+ˆÕÛ™H
+ÑY]Û™
+ˆ
+NŽ‘Ù]Ú[™ÝÓÛ™ÔŠÛ™ÕÓÕTÑT‘UH
+NÂ‚ZYŠÕÛ™
+^Â‚B\™]\›ˆÕÛ™O‘\Ü]Ú]™[
+Û™S\ÙËÔ\˜[K\˜[H
+NÂ‚_B‚\™]\›ˆŽ‘Y•Ú[™ÝÔ›ØÊÛ™S\ÙËÔ\˜[K\˜[H
+NÂŸB‚ÑY]Û™ŽÑY]Û™
+
+BžÂ‚[WØÝ\›Þ[^[[YQ[˜X›YHÝ\›Þ[^Ž’\Ô™X[[YQ[˜X›Y
+
+NÂ‚XÛÛœÝ]]ÉˆÜÝ”Ù][™ÜÈHÜÝX›NŽ‘Ù]\Ù\”Ù][™ÜÊ
+NÂ‚[WØÚÔÕ‘[[Z]\ˆHÜÝ”Ù][™ÜË™[[Z]\ŽÂ‚[WØÔÕ]]Ñ]XÝ[[Z]\ˆHÜÝ”Ù][™ÜË˜]]Ñ]XÝ[[Z]\ŽÂ‚[WØÔÕ’\ÒXY\ˆHÜÝ”Ù][™ÜËš\ÒXY\ŽÂ‚[WÛÝ\›Þ[^\œ›Ü“\ÝZYÚHÝ\›Þ[^Ž‘Ù]\œ›Ü“\ÝZYÚ
+
+NÂ‚XÛÛœÝ]]ÉˆÕ\PÛÛ™šYÈHÙ]Y]ØÊ
+K›WØÑØÕ\K‘Ù]ØÝ[Y[]šX]J
+NÂ‚X]]ÉˆÓ^[Ý]YÜˆHÙ]Y]ØÊ
+K›WØÓ^[Ý]YÜŽÂ‚XÓ^[Ý]YÜ‹”Ù]^[Ý][™›ÊYK˜[ÙKÕ\PÛÛ™šYË‚BXÓ^[Ý]YÜ‹‘Ù]X”ÜXÙRÙ]\Ê
+KÓ^[Ý]YÜ‹›WÝÝ’[™›Ë›WÛ•Ý“[ÙK‚BXÓ^[Ý]YÜ‹‘Ù]X^[™RÙ]\Ê
+KÓ^[Ý][
+LJK	‘Ù]ÙÙ›Û
+
+H
+NÂ‚‚KËÈÌHHÌ×H8ào¸àiù/g9¢$8àîùb'y§'ùc%¸àeøài¸àa8àgøà ¸àk¸à¤–Ìxàh8àdy/g8à¢øà ¸ànøàbøàkùb!¹bl¸àexà£8à¢øào¸àiù/exà ¸àeøàj¸àa‚[WÜÑY]šY]Ð\œ–ÌHHÝŽ›XZÙWÝ[š\]YOÑY]šY]ÏŠ
+NÂ‚[WÜÑY]šY]ÈHWÜÑY]šY]Ð\œ–ÌK™Ù]
+
+NÂŸB‚ÑY]Û™ŽŸÑY]Û™
+
+BžÂ‚NŽ’Ú[[Y\ŠWÚÛ™QÐÔÕ—ÕP“WÔÓTÒÕ
+NÂ‚[WÜÔÕ•X›TÛ˜\ÚÝØØ[“[™HH[ŽÂ‚[WÛÔÕ•X›TÛ˜\ÚÝ[™SÙ™œÙ]HÂ‚[WÜÝÔÕ•X›TÛ˜\ÚÝ^˜ÛX\Š
+NÂ‚NŽ’Ú[[Y\ŠWÚÛ™QÔ‘PSSQWÑ’ST—ÔÐÐSŠNÂ‚ZYˆ
+WÜ™X[[YQš[\”Ù\šXÙJHÂ‚B[WÜ™X[[YQš[\”Ù\šXÙKOØ[˜Ù[
+
+NÂ‚B[WÜ™X[[YQš[\”Ù\šXÙKœ™\Ù]
+
+NÂ‚_B‚ZYˆ
+WÚÛ™™X[[YQš[\˜\ŠHÂ‚BNŽ‘\Ý›ÞUÚ[™ÝÊWÚÛ™™X[[YQš[\˜\ŠNÂ‚B[WÚÛ™™X[[YQš[\˜\ˆH[ŽÂ‚_B‚ZYˆ
+WÚÛ™Ý\›Þ[^ÛÛ\
+HŽ‘\Ý›ÞUÚ[™ÝÊWÚÛ™Ý\›Þ[^ÛÛ\
+NÂ‚NŽ’Ú[[Y\ŠWÚÛ™QÐÕT“ÔÖS•V
+NÂ‚ZYˆ
+WÜÝ\›Þ[^ÚXÚÔÙ\šXÙJHWÜÝ\›Þ[^ÚXÚÔÙ\šXÙKOØ[˜Ù[
+
+NÂ‚ZYˆ
+WÜÔÕ•X›T\œÙTÙ\šXÙJHÂ‚B[WÜÔÕ•X›T\œÙTÙ\šXÙKOØ[˜Ù[
+
+NÂ‚B[WÜÔÕ•X›T\œÙTÙ\šXÙKœ™\Ù]
+
+NÈËÈ›Ú[ˆ™Y›Ü™H\Ý›ÞZ[™ÈH™\Ý[XZ[›Þ‚‚_B‚ZYˆ
+WÜÔÕ•X›T]Y\žTÙ\šXÙJHÂ‚B[WÜÔÕ•X›T]Y\žTÙ\šXÙKOØ[˜Ù[
+
+NÂ‚B[WÜÔÕ•X›T]Y\žTÙ\šXÙKœ™\Ù]
+
+NÂ‚_B‚ZYˆ
+WÜÔÕ•˜[Y][Û”Ù\šXÙJHÂ‚B[WÜÔÕ•˜[Y][Û”Ù\šXÙKOØ[˜Ù[
+
+NÂ‚B[WÜÔÕ•˜[Y][Û”Ù\šXÙKœ™\Ù]
+
+NÂ‚_B‚^Â‚B\ÝŽ›ØÚ×ÙÝX\™ÝŽ›]]^ˆØÚÊWØÝ\›Þ[^XZ[›Þ]]^
+NÂ‚B[WØÝ\›Þ[^XZ[›Þœ™\Ù]
+
+NÂ‚_B‚^Â‚B\ÝŽ›ØÚ×ÙÝX\™ÝŽ›]]^ˆØÚÊWØÜÝ•X›SXZ[›Þ]]^
+NÂ‚B[WØÜÝ•X›SXZ[›Þœ™\Ù]
+
+NÂ‚_B‚^Â‚B\ÝŽ›ØÚ×ÙÝX\™ÝŽ›]]^ˆØÚÊWØÜÝ•X›T]Y\žSXZ[›Þ]]^
+NÂ‚B[WØÜÝ•X›T]Y\žSXZ[›Þœ™\Ù]
+
+NÂ‚_B‚^Â‚B\ÝŽ›ØÚ×ÙÝX\™ÝŽ›]]^ˆØÚÊWØÜÝ•˜[Y][Û“XZ[›Þ]]^
+NÂ‚B[WØÜÝ•˜[Y][Û“XZ[›Þœ™\Ù]
+
+NÂ‚_B‚PÓXXÜ›Ñ˜XÝÜžNŽœ™\Ù][œÝ[˜ÙJ
+NÂ‚PÐÛÛÜ”Ý˜]YÞTÛÛŽœ™\Ù][œÝ[˜ÙJ
+NÂ‚PÑšYÝ\™SX[˜YÙ\ŽŽœ™\Ù][œÝ[˜ÙJ
+NÂ‚‚Y[]V×HWÜÞ“\ÝØ\[ÛŽÂ‚‚[WÚÛ™H[ŽÂŸB‚˜›ÛÛÑY]Û™Ž’\ÐÝ\›Þ[^ØÝ[Y[
+
+HÛÛœÝžÂ‚XÛÛœÝÑY]ØÊˆØÝ[Y[HÙ]ØÝ[Y[
+
+NÂ‚ZYˆ
+YØÝ[Y[
+H™]\›ˆ˜[ÙNÂ‚\ÝŽÜÝš[™È\S˜[YHHØÝ[Y[O›WØÑØÕ\K‘Ù]ØÝ[Y[]šX]J
+K›WÜÞ•\S˜[YNÂ‚\ÝŽ˜[œÙ›Ü›J\S˜[YK˜™YÚ[Š
+K\S˜[YK™[™
+
+K\S˜[YK˜™YÚ[Š
+K×JØÚ\—ÝÚ
+HÈ™]\›ˆÝ]X×ØØ\ÝØÚ\—ÝŠÝŽÝÛÝÙ\ŠÚ
+JNÈJNÂ‚ZYˆ
+\S˜[YK™š[™
+˜Ý\›ŠHOHÝŽÜÝš[™ÎŽ›œÜÊH™]\›ˆYNÂ‚XÛÛœÝÕÔÕˆ^[œÚ[ÛˆHØÝ[Y[O›WØÑØÑš[K‘Ù]š[T]Û\ÜÊ
+K‘Ù]^
+YJNÂ‚\™]\›ˆ^[œÚ[Ûˆ	‰ˆ
+ÝØÜÚXÛ\
+^[œÚ[Û‹œØÝ\›ŠHOH‚B_ÝØÜÚXÛ\
+^[œÚ[Û‹™Ý\›ŠHOH‚B_ÝØÜÚXÛ\
+^[œÚ[Û‹˜Ý\›ŠHOH‚B_ÝØÜÚXÛ\
+^[œÚ[Û‹›XÝ\›ŠHOH‚B_ÝØÜÚXÛ\
+^[œÚ[Û‹žÝ\›ŠHOH
+NÂŸB‚›ÚYÑY]Û™Ž“›ÝYžPÝ\›Þ[^ÛÛ[Ú[™ÙY
+ÑY]ØÊˆØÝ[Y[
+BžÂ‚ZYˆ
+YØÝ[Y[
+H™]\›ŽÂ‚JÊÙØÝ[Y[O›WÝPÝ\›Þ[^™\œÚ[ÛŽÂ‚JÊÙØÝ[Y[O›WÝPÝ\›Þ[^XYÛ›ÜÝXÜÑÙ[™\˜][ÛŽÂ‚YØÝ[Y[O›WØÝ\›Þ[^™\Ý[Ý[HHYNÂ‚YØÝ[Y[O›WÝÝ\›Þ[^XYÛ›ÜÝXÜË˜ÛX\Š
+NÂ‚ZYˆ
+ØÝ[Y[OHÙ]ØÝ[Y[
+
+H	‰ˆ
+WØÔÕ•˜[Y][Û“\ÝXÝ]™HWØÔÕ•˜[Y][Û’\Ô™\Ý[
+JHÂ‚B[WØÔÕ•˜[Y][Û”Ý[HHYNÂ‚B[WÝPÔÕ•˜[Y][Û”[™[™ÓÙ™œÙ]HÝ]X×ØØ\ÝÝŽœÚ^™WÝŠLJNÂ‚BZYˆ
+WÜÔÕ•˜[Y][Û”Ù\šXÙJHWÜÔÕ•˜[Y][Û”Ù\šXÙKOØ[˜Ù[
+
+NÂ‚_B‚T™Yœ™\ÚÝ\›Þ[^\œ›Ü“\Ý
+
+NÂ‚ZYˆ
+ØÝ[Y[OHÙ]ØÝ[Y[
+
+JH™]\›ŽÂ‚ZYˆ
+WØÔÕ•X›S[ÙJHØÚY[PÔÕ•X›T\œÙJ
+NÂ‚ZYˆ
+WØ”™X[[YQš[\“[ÙH	‰ˆ[WØ”™X[[YQš[\‘ØÝ[Y[ØY[™ÊH[˜[Y]T™X[[YQš[\”™\Ý[Ê
+NÂ‚RYPÝ\›Þ[^ÛÛ\
+
+NÂ‚NŽ’Ú[[Y\ŠÙ]Û™
+
+KQÐÕT“ÔÖS•V
+NÂ‚ZYˆ
+WÜÝ\›Þ[^ÚXÚÔÙ\šXÙJHWÜÝ\›Þ[^ÚXÚÔÙ\šXÙKOØ[˜Ù[
+
+NÂ‚ZYˆ
+Ý\›Þ[^Ž’\Ô™X[[YQ[˜X›Y
+
+H	‰ˆ\ÐÝ\›Þ[^ØÝ[Y[
+
+H	‰ˆÙ]Û™
+
+JHÂ‚BNŽ”Ù][Y\ŠÙ]Û™
+
+KQÐÕT“ÔÖS•VL[ŠNÂ‚_BŸB‚›ÚYÑY]Û™Ž•ÙÙÛT™X[[YQš[\Š
+BžÂ‚ZYˆ
+WØ”™X[[YQš[\“[ÙJHÂ‚BKËÈ™[Ü[š[™ÈHÜš]\šXHÚ[™ÝÈ]\Ý™\Ù\™H›ÝHÝ\œ™[Üš]\šXB‚BKËÈ[™H[™XYKX\YYÛÝ\˜ÙHšY]Ë‚‚BZYˆ
+WÚÛ™™X[[YQš[\˜\ˆ	‰ˆŽ’\ÕÚ[™ÝÊWÚÛ™™X[[YQš[\˜\ŠJHÂ‚BBNŽ”ÚÝÕÚ[™ÝÊWÚÛ™™X[[YQš[\˜\‹Õ×ÔÒÕÊNÂ‚BBNŽ”Ù]Ú[™ÝÔÜÊWÚÛ™™X[[YQš[\˜\‹Ó‘ÕÔ‚BBBTÕÔÓ“ÓSÕ‘HÕÔÓ“ÔÒV‘HÕÔÔÒÕÕÒS‘ÕÊNÂ‚BBNŽ”Ù]›ØÝ\ÊWÚÛ™™X[[YQš[\’[˜ÛYJNÂ‚BB[WØÕÛÛ˜\‹•\]UÛÛ˜\Š
+NÂ‚B_B‚B\™]\›ŽÂ‚_B‚ZYˆ
+WØÔÕ•X›S[ÙJHÂ‚BTÙ[™Ý]\ÓY\ÜØYÙJÔÕˆ8àá¸àï8àå¸àêú(j9é.¸à¤¹í`¹.¡¸àeøài¸àbøà¢xàåxà¨øàêøà¯øàï8à¤ºe¢øàa8ài¸àcøàh8àexàa8à ˆŠNÂ‚B\™]\›ŽÂ‚_B‚ZYˆ
+Y[š[˜Ù[Y[ÛÛ˜\ŽŽ’\Ñ[˜X›Y
+[š[˜Ù[Y[ÛÛ˜\ŽŽ‘Ü›Ý\Ž”™X[[YQš[\ŠJH™]\›ŽÂ‚ZYˆ
+QÙ]ØÝ[Y[
+
+H[WØÔÜ]\•Û™‘Ù]Û™
+
+JH™]\›ŽÂ‚ZYˆ
+[WÚÛ™™X[[YQš[\˜\ŠHÂ‚BX]]È\Ý›ÞQš[\ÛÛ›ÛÈHÝ\×J
+HÂ‚BBZYˆ
+WÚÛ™™X[[YQš[\˜\ŠHŽ‘\Ý›ÞUÚ[™ÝÊWÚÛ™™X[[YQš[\˜\ŠNÂ‚BB[WÚÛ™™X[[YQš[\˜\ˆH[ŽÂ‚BB[WÚÛ™™X[[YQš[\’[˜ÛYHHWÚÛ™™X[[YQš[\‘^ÛYHH[ŽÂ‚BB[WÚÛ™™X[[YQš[\“ÙÚXÈHWÚÛ™™X[[YQš[\Ø\ÙHHWÚÛ™™X[[YQš[\”™YÙ^H[ŽÂ‚BB[WÚÛ™™X[[YQš[\ÛÛ^HWÚÛ™™X[[YQš[\”Ý]ÈHWÚÛ™™X[[YQš[\]]ÔØÜ›ÛH[ŽÂ‚BB[WÚÛ™™X[[YQš[\Ø[˜Ù[HWÚÛ™™X[[YQš[\”[ˆH[ŽÂ‚B_NÂ‚BRS”ÕSÑH[œÝ[˜ÙHHÑY]\Ž™Ù][œÝ[˜ÙJ
+KO‘Ù]\[œÝ[˜ÙJ
+NÂ‚B[WÚÛ™™X[[YQš[\˜\ˆHŽÜ™X]QX[ÙÔ\˜[UÊ[œÝ[˜ÙKPRÑRS•‘TÓÕTÑUÊQÔ‘PSSQWÑ’STŠK‚BBQÙ]Û™
+
+K™X[[YQš[\‘X[ÙÔ›ØË™Z[\œ™]ØØ\ÝTSOŠÙ]Û™
+
+JJNÂ‚BZYˆ
+[WÚÛ™™X[[YQš[\˜\ŠHÂ‚BBTÙ[™Ý]\ÓY\ÜØYÙJ¸àåxà¨øàêøà¯øàï9å.úgh¸à¤¹/g9¢$8àiøàcxào¸àføà¤øàiøàeøàgøà ˆŠNÂ‚BB\™]\›ŽÂ‚B_B‚B[WÚÛ™™X[[YQš[\’[˜ÛYHHŽ‘Ù]Ò][JWÚÛ™™X[[YQš[\˜\‹Q×Ô‘PSSQWÑ’ST—ÒSÓQJNÂ‚B[WÚÛ™™X[[YQš[\‘^ÛYHHŽ‘Ù]Ò][JWÚÛ™™X[[YQš[\˜\‹Q×Ô‘PSSQWÑ’ST—ÑVÓQJNÂ‚B[WÚÛ™™X[[YQš[\“ÙÚXÈHŽ‘Ù]Ò][JWÚÛ™™X[[YQš[\˜\‹Q×Ô‘PSSQWÑ’ST—ÓÑÒPÊNÂ‚B[WÚÛ™™X[[YQš[\Ø\ÙHHŽ‘Ù]Ò][JWÚÛ™™X[[YQš[\˜\‹Q×Ô‘PSSQWÑ’ST—ÐÐTÑJNÂ‚B[WÚÛ™™X[[YQš[\”™YÙ^HŽ‘Ù]Ò][JWÚÛ™™X[[YQš[\˜\‹Q×Ô‘PSSQWÑ’ST—Ô‘QÑV
+NÂ‚B[WÚÛ™™X[[YQš[\ÛÛ^HŽ‘Ù]Ò][JWÚÛ™™X[[YQš[\˜\‹Q×Ô‘PSSQWÑ’ST—ÐÓÓ•V
+NÂ‚B[WÚÛ™™X[[YQš[\”Ý]ÈHŽ‘Ù]Ò][JWÚÛ™™X[[YQš[\˜\‹Q×Ô‘PSSQWÑ’ST—ÔÕUÊNÂ‚B[WÚÛ™™X[[YQš[\]]ÔØÜ›ÛHŽ‘Ù]Ò][JWÚÛ™™X[[YQš[\˜\‹Q×Ô‘PSSQWÑ’ST—ÐUUÔÐÔ“Ó
+NÂ‚B[WÚÛ™™X[[YQš[\Ø[˜Ù[HŽ‘Ù]Ò][JWÚÛ™™X[[YQš[\˜\‹Q×Ô‘PSSQWÑ’ST—ÐÐSÑS
+NÂ‚B[WÚÛ™™X[[YQš[\”[ˆHŽ‘Ù]Ò][JWÚÛ™™X[[YQš[\˜\‹Q×Ô‘PSSQWÑ’ST—Ô•SŠNÂ‚BZYˆ
+[WÚÛ™™X[[YQš[\’[˜ÛYH[WÚÛ™™X[[YQš[\‘^ÛYH‚BBH[WÚÛ™™X[[YQš[\“ÙÚXÈ[WÚÛ™™X[[YQš[\Ø\ÙH[WÚÛ™™X[[YQš[\”™YÙ^‚BBH[WÚÛ™™X[[YQš[\ÛÛ^[WÚÛ™™X[[YQš[\”Ý]È[WÚÛ™™X[[YQš[\]]ÔØÜ›Û‚BBH[WÚÛ™™X[[YQš[\Ø[˜Ù[[WÚÛ™™X[[YQš[\”[ˆ‚BBHNŽ‘Ù]Ò][JWÚÛ™™X[[YQš[\˜\‹Q×Ô‘PSSQWÑ’ST—ÐÓPTŠH‚BBHNŽ‘Ù]Ò][JWÚÛ™™X[[YQš[\˜\‹Q×Ô‘PSSQWÑ’ST—ÓPT’ÊH‚BBHNŽ‘Ù]Ò][JWÚÛ™™X[[YQš[\˜\‹Q×Ô‘PSSQWÑ’ST—ÐÓÔÑJJHÂ‚BBY\Ý›ÞQš[\ÛÛ›ÛÊ
+NÂ‚BBTÙ[™Ý]\ÓY\ÜØYÙJ¸àê¸à¨¸àêøà¯øà©8àè8àåxà¨øàêøà¯øàï8àk¹å.úgh¸à¤¹/g9¢$8àiøàcxào¸àføà¤øàiøàeøàgøà ˆŠNÂ‚BB\™]\›ŽÂ‚B_B‚BNŽ”Ù[™Y\ÜØYÙUÊWÚÛ™™X[[YQš[\’[˜ÛYKSWÔÑUÕQPS“‘T‹•QK‚BB\™Z[\œ™]ØØ\ÝTSOŠº)!ù¥l:*§¹céxàkÈ9c.¹b!øà¢¸àiùaiyb¦ÈŠJNÂ‚BNŽ”Ù[™Y\ÜØYÙUÊWÚÛ™™X[[YQš[\‘^ÛYKSWÔÑUÕQPS“‘T‹•QK‚BB\™Z[\œ™]ØØ\ÝTSOŠºfi9i%º*§¹céxà ¸à#8à#xàiùc.¹b!øàhøài¹aiyb¦ÈŠJNÂ‚BNŽ”Ù[™Y\ÜØYÙUÊWÚÛ™™X[[YQš[\“ÙÚXËÐ—ÐQÕ’S‘Ë™Z[\œ™]ØØ\ÝTSOŠ¸àfxànxài¸àkº*§¹céxàjù. :!íŠJNÂ‚BNŽ”Ù[™Y\ÜØYÙUÊWÚÛ™™X[[YQš[\“ÙÚXËÐ—ÐQÕ’S‘Ë™Z[\œ™]ØØ\ÝTSOŠ¸àa8àf¸à£8àbøàkº*§¹céxàjù. :!íŠJNÂ‚BNŽ”Ù[™Y\ÜØYÙUÊWÚÛ™™X[[YQš[\“ÙÚXËÐ—ÔÑUÕT”ÑS
+NÂ‚BY›Üˆ
+ÛÛœÝØÚ\—Ý
+ˆ˜[YHˆÈŒ‹ŒÈ‹H‹ŒLˆJHÂ‚BBNŽ”Ù[™Y\ÜØYÙUÊWÚÛ™™X[[YQš[\ÛÛ^Ð—ÐQÕ’S‘Ë™Z[\œ™]ØØ\ÝTSOŠ˜[YJJNÂ‚B_B‚BNŽ”Ù[™Y\ÜØYÙUÊWÚÛ™™X[[YQš[\ÛÛ^Ð—ÔÑUÕT”ÑS
+NÂ‚BNŽ”Ù]Ú[™ÝÕ^ÊWÚÛ™™X[[YQš[\”Ý]Ë‚BBSº)!ù¥l:*§¹céxàkÈ9c.¹b!øà¢¸àiùaiyb¦øà »ï.ù©'9í(¹k§ú(c;ï/xàiùíg¸à¢º/¯8àoøào¸àfxà ˆŠNÂ‚BRS’UÓÓSSÓÓÓ•“ÓÑVÛÛ›ÛÞÈÚ^™[ÙŠÛÛ›ÛÊKPÐ×ÓTÕ’QU×ÐÓTÔÑTÈNÂ‚BNŽ’[š]ÛÛ[[ÛÛÛ›ÛÑ^
+	˜ÛÛ›ÛÊNÂ‚B[WÚÛ™™X[[YQš[\“\ÝHŽÜ™X]UÚ[™ÝÑ^ÊÔ×ÑVÐÓQS•QÑKÐ×ÓTÕ’QUÕËˆ‹‚BBUÔ×ÐÒSÔ×ÐÓTÒP“S‘ÔÈ”×Ô‘TÔ•”×ÓÕÓ‘T‘UH”×Ó“ÐÓÓSS’PQTˆ”×ÔÒÕÔÑSSÐVTË‚BBLÙ]Û™
+
+K[‹[œÝ[˜ÙK[ŠNÂ‚BZYˆ
+[WÚÛ™™X[[YQš[\“\Ý
+HÂ‚BBY\Ý›ÞQš[\ÛÛ›ÛÊ
+NÂ‚BBTÙ[™Ý]\ÓY\ÜØYÙJ¸àåxà¨øàêøà¯øàï9íd9§§9. :)©øà¤¹/g9¢$8àiøàcxào¸àføà¤øàiøàeøàgøà ˆŠNÂ‚BB\™]\›ŽÂ‚B_B‚BS\ÝšY]×ÔÙ]^[™Y\ÝšY]ÔÝ[JWÚÛ™™X[[YQš[\“\Ý‚BBS”×ÑVÑÕP“P•Q‘‘Tˆ”×ÑVÓP‘ST”×ÑVÑ•S“ÕÔÑSPÕ
+NÂ‚BSÓÓSS•ÈÛÛ[[žßNÂ‚BXÛÛ[[‹›X\ÚÈHÑ—ÕVÑ—ÕÒQÂ‚BXÛÛ[[‹œÞ•^HÛÛœÝØØ\ÝÔÕŠ¸àåxà¨øàêøà¯øàï9íd9§§ŠNÂ‚BXÛÛ[[‹˜ÞHTØØ[V
+LŒ
+NÂ‚BS\ÝšY]×Ò[œÙ\ÛÛ[[ŠWÚÛ™™X[[YQš[\“\Ý	˜ÛÛ[[ŠNÂ‚BNŽ”Ù[™Y\ÜØYÙUÊWÚÛ™™X[[YQš[\“\ÝÓWÔÑU“Ó•‚BB\™Z[\œ™]ØØ\ÝÔTSOŠŽ‘Ù]ÝØÚÓØš™XÝ
+QUSÑÕRWÑ“Ó•
+JKSÑJNÂ‚BQ\šÓ[ÙNŽœÙ]Ú[Ý›Õ[YJWÚÛ™™X[[YQš[\˜\ŠNÂ‚BQ\šÓ[ÙNŽœÙ]Ú[Ý›ÔÝX˜Û\ÜÐ[™[YJWÚÛ™™X[[YQš[\˜\ŠNÂ‚_B‚[WØ”™X[[YQš[\“[ÙHHYNÂ‚[WØ”™X[[YQš[\]Û“ÛˆHYNÂ‚NŽ”ÚÝÕÚ[™ÝÊWÚÛ™™X[[YQš[\˜\‹Õ×ÔÒÕÊNÂ‚ZYˆ
+WÚÛ™™X[[YQš[\“\Ý
+HŽ”ÚÝÕÚ[™ÝÊWÚÛ™™X[[YQš[\“\ÝÕ×ÒQJNÂ‚Y›Üˆ
+[YHQ×Ô‘PSSQWÑ’ST—ÒSÓQWÓP‘SÈYHQ×Ô‘PSSQWÑ’ST—ÓPT’ÎÈ
+ÊÚY
+HÂ‚BZYˆ
+Ó‘ÛÛ›ÛHŽ‘Ù]Ò][JWÚÛ™™X[[YQš[\˜\‹Y
+JHŽ”ÚÝÕÚ[™ÝÊÛÛ›ÛÕ×ÔÒÕÊNÂ‚_B‚ZYˆ
+WÚÛ™™X[[YQš[\Ø[˜Ù[
+HŽ”ÚÝÕÚ[™ÝÊWÚÛ™™X[[YQš[\Ø[˜Ù[Õ×ÒQJNÂ‚T‘PÕÝÛ™\”™XÝßNÂ‚NŽ‘Ù]Ú[™ÝÔ™XÝ
+Ù]Û™
+
+K	›ÝÛ™\”™XÝ
+NÂ‚T‘PÕX[ÙÔ™XÝßNÂ‚NŽ‘Ù]Ú[™ÝÔ™XÝ
+WÚÛ™™X[[YQš[\˜\‹	™X[ÙÔ™XÝ
+NÂ‚XÛÛœÝ[X[ÙÕÚYHX[ÙÔ™XÝœšYÚHX[ÙÔ™XÝ›YÂ‚XÛÛœÝ[X[ÙÒZYÚHX[ÙÔ™XÝ˜›ÝÛHHX[ÙÔ™XÝÜÂ‚Z[HÝÛ™\”™XÝ›Y
+ÈTØØ[V
+
+NÂ‚Z[HHÝÛ™\”™XÝÜ
+ÈTØØ[VJ
+NÂ‚ZYˆ
+Ó‘š[™X[ÙÈHWØÑÑš[™‘Ù]Û™
+
+NÈš[™X[ÙÈ	‰ˆŽ’\ÕÚ[™ÝÊš[™X[ÙÊJHÂ‚BT‘PÕš[™™XÝßNÂ‚BZYˆ
+Ž‘Ù]Ú[™ÝÔ™XÝ
+š[™X[ÙË	™š[™™XÝ
+JHÈHš[™™XÝ›YÈHHš[™™XÝÜÈB‚_B‚XÛÛœÝ[ÝÛ™\“YHÝ]X×ØØ\Ý[ŠÝÛ™\”™XÝ›Y
+NÂ‚XÛÛœÝ[ÝÛ™\”šYÚHÝ]X×ØØ\Ý[ŠÝÛ™\”™XÝœšYÚ
+NÂ‚XÛÛœÝ[ÝÛ™\•ÜHÝ]X×ØØ\Ý[ŠÝÛ™\”™XÝÜ
+NÂ‚XÛÛœÝ[ÝÛ™\›ÝÛHHÝ]X×ØØ\Ý[ŠÝÛ™\”™XÝ˜›ÝÛJNÂ‚^HÝŽ›X^
+ÝÛ™\“YÝŽ›Z[ŠÝÛ™\”šYÚHX[ÙÕÚY
+JNÂ‚^HHÝŽ›X^
+ÝÛ™\•ÜÝŽ›Z[ŠÝÛ™\›ÝÛHHX[ÙÒZYÚJJNÂ‚NŽ”Ù]Ú[™ÝÔÜÊWÚÛ™™X[[YQš[\˜\‹Ó‘ÕÔKX[ÙÕÚYX[ÙÒZYÚÕÔÔÒÕÕÒS‘ÕÊNÂ‚NŽ”Ù]›ØÝ\ÊWÚÛ™™X[[YQš[\’[˜ÛYJNÂ‚R[˜[Y]T™X[[YQš[\”™\Ý[Ê
+NÂ‚[WØÕÛÛ˜\‹•\]UÛÛ˜\Š
+NÂŸB‚˜›ÛÛÑY]Û™Ž’\Ô™X[[YQš[\‘[˜X›Y
+
+HÛÛœÝ›Ù^Ù\žÂ‚\™]\›ˆWØ”™X[[YQš[\]Û“ÛŽÂŸB‚›ÚYÑY]Û™Ž“›ÝYžT™X[[YQš[\‘ØÝ[Y[ØY[™ÊÑY]ØÊˆØÝ[Y[
+BžÂ‚ZYˆ
+ØÝ[Y[OHÙ]ØÝ[Y[
+
+JH™]\›ŽÂ‚ZYˆ
+WØÔÕ•X›S[ÙJHÂ‚BNŽ’Ú[[Y\ŠÙ]Û™
+
+KQÐÔÕ—ÕP“WÔÓTÒÕ
+NÂ‚B[WÜÔÕ•X›TÛ˜\ÚÝØØ[“[™HH[ŽÂ‚B[WÛÔÕ•X›TÛ˜\ÚÝ[™SÙ™œÙ]HÂ‚B[WÜÝÔÕ•X›TÛ˜\ÚÝ^˜ÛX\Š
+NÂ‚BQš[š\ÚÔÕÙ[Y]
+˜[ÙJNÂ‚BJÊÛWÝPÔÕ”]Y\žQÙ[™\˜][ÛŽÂ‚B[WÛÔÕ”[™[™ÑY]›ÝÈHWÛÔÕ”[™[™ÑY]ÛÛ[[ˆHLNÂ‚B[WÛÔÕ”ÛÜ[™[™ÔÛÝ\˜ÙT›ÝÈHLNÂ‚B[WÝPÔÕ•˜[Y][Û”[™[™ÓÙ™œÙ]HÝ]X×ØØ\ÝÝŽœÚ^™WÝŠLJNÂ‚BZYˆ
+WÜÔÕ•X›T\œÙTÙ\šXÙJHWÜÔÕ•X›T\œÙTÙ\šXÙKOØ[˜Ù[
+
+NÂ‚BZYˆ
+WÜÔÕ•X›T]Y\žTÙ\šXÙJHWÜÔÕ•X›T]Y\žTÙ\šXÙKOØ[˜Ù[
+
+NÂ‚BZYˆ
+WÜÔÕ•˜[Y][Û”Ù\šXÙJHWÜÔÕ•˜[Y][Û”Ù\šXÙKOØ[˜Ù[
+
+NÂ‚B[WØÜÝ•X›S[Ù[œ™\Ù]
+
+NÂ‚B[WØÜÝ•X›TÛ˜\ÚÝœ™\Ù]
+
+NÂ‚B[WÝÔÕ•X›UšY]Ô›ÝÜË˜ÛX\Š
+NÂ‚B[WØÔÕ•X›UšY]ÓÜ™\’Y[]HHYNÂ‚B[WØÔÕ•˜[Y][Û”Ý[HHYNÂ‚B[WØÔÕ•˜[Y][Û’\Ô™\Ý[H˜[ÙNÂ‚B[WÝÔÕ•˜[Y][Û‘XYÛ›ÜÝXÜË˜ÛX\Š
+NÂ‚BZYˆ
+WÚÛ™ÔÕ•X›JHÂ‚BBS\ÝšY]×ÔÙ]][PÛÝ[^
+WÚÛ™ÔÕ•X›K”ÒPÑ—Ó“ÒS•SQUPS”ÒPÑ—Ó“ÔÐÔ“Ó
+NÂ‚BBNŽ’[˜[Y]T™XÝ
+WÚÛ™ÔÕ•X›K[‹•QJNÂ‚B_B‚BT™Yœ™\ÚÝ\›Þ[^\œ›Ü“\Ý
+
+NÂ‚_B‚ZYˆ
+[WØ”™X[[YQš[\“[ÙJH™]\›ŽÂ‚[WØ”™X[[YQš[\‘ØÝ[Y[ØY[™ÈHYNÂ‚NŽ’Ú[[Y\ŠÙ]Û™
+
+KQÔ‘PSSQWÑ’ST—ÔÐÐSŠNÂ‚ZYˆ
+WÜ™X[[YQš[\”Ù\šXÙJHWÜ™X[[YQš[\”Ù\šXÙKOØ[˜Ù[
+
+NÂ‚JÊÛWÝT™X[[YQš[\•ÚÙ[ŽÂ‚[WØ”™X[[YQš[\\[™ØXÚT[™[™ÈHWØ”™X[[YQš[\”ØØ[ÛÛ\]H	‰‚‚BYØÝ[Y[O›WÝPÝ\›Þ[^™\œÚ[ÛˆOHWÝT™X[[YQš[\‘ØÝ[Y[™\œÚ[Ûˆ	‰‚‚B[WÝ”™X[[YQš[\“[™Qš[™Ù\œš[ËœÚ^™J
+HOHWÝ”™X[[YQš[\“[™R[™^œÚ^™J
+NÂ‚ZYˆ
+WØ”™X[[YQš[\\[™ØXÚT[™[™ÊHÂ‚B[WÝ”™X[[YQš[\\[™ØXÚQš[™Ù\œš[ÈHÝŽ›[Ý™JWÝ”™X[[YQš[\“[™Qš[™Ù\œš[ÊNÂ‚B[WÝ”™X[[YQš[\\[™ØXÚSX]Ú\ÈHÝŽ›[Ý™JWÝ”™X[[YQš[\“X]Ú\ÊNÂ‚_H[ÙHÂ‚B[WÝ”™X[[YQš[\\[™ØXÚQš[™Ù\œš[Ë˜ÛX\Š
+NÂ‚B[WÝ”™X[[YQš[\\[™ØXÚSX]Ú\Ë˜ÛX\Š
+NÂ‚_B‚[WØ”™X[[YQš[\˜]Ú[‘›YÚH˜[ÙNÂ‚[WØ”™X[[YQš[\’\Ô[™[™Ð˜]ÚH˜[ÙNÂ‚[WØ”™X[[YQš[\”ØØ[ÛÛ\]HH˜[ÙNÂ‚[WØ”™X[[YQš[\”ØØ[XÝ]™HH˜[ÙNÂ‚ZYˆ
+WÚÛ™™X[[YQš[\”[ŠHÂ‚BNŽ‘[˜X›UÚ[™ÝÊWÚÛ™™X[[YQš[\”[‹SÑJNÂ‚BNŽ”ÚÝÕÚ[™ÝÊWÚÛ™™X[[YQš[\”[‹Õ×ÔÒÕÊNÂ‚_B‚ZYˆ
+WÚÛ™™X[[YQš[\Ø[˜Ù[
+HŽ”ÚÝÕÚ[™ÝÊWÚÛ™™X[[YQš[\Ø[˜Ù[Õ×ÒQJNÂ‚[WØ”™X[[YQš[\\[™ØXÚPXÝ]™HH˜[ÙNÂ‚[WÜ™X[[YQš[\”ØØ[“[™HH[ŽÂ‚[WÝ”™X[[YQš[\”[™[™Ð˜]Ú˜ÛX\Š
+NÂ‚[WÝ”™X[[YQš[\“[™R[™^˜ÛX\Š
+NÂ‚[WÝ”™X[[YQš[\“[™Qš[™Ù\œš[Ë˜ÛX\Š
+NÂ‚[WÝ”™X[[YQš[\“X]Ú\Ë˜ÛX\Š
+NÂ‚[WÝ”™X[[YQš[\•š\ÚX›T˜[™Ù\Ë˜ÛX\Š
+NÂ‚XÛÛœÝ›ÛÛØ\Ñš[\™YHÙ]ØÝ[Y[
+
+H	‰ˆÙ]ØÝ[Y[
+
+KO›WØÓ^[Ý]YÜ‹’\Ô™X[[YQš[\XÝ]™J
+NÂ‚ZYˆ
+Ù]ØÝ[Y[
+
+JHÙ]ØÝ[Y[
+
+KO›WØÓ^[Ý]YÜ‹”Ù]™X[[YQš[\•š\ÚX›T˜[™Ù\ÊßK˜[ÙJNÂ‚ZYˆ
+Ø\Ñš[\™Y
+HÂ‚BQÙ]XÝ]™UšY]Ê
+K”™Y˜]Ê
+NÂ‚BQÙ]XÝ]™UšY]Ê
+KY\ÝØÜ›Û˜\œÊ
+NÂ‚_B‚ZYˆ
+WÚÛ™™X[[YQš[\“\Ý
+HÂ‚BS\ÝšY]×ÔÙ]][PÛÝ[^
+WÚÛ™™X[[YQš[\“\Ý”ÒPÑ—Ó“ÒS•SQUPS”ÒPÑ—Ó“ÔÐÔ“Ó
+NÂ‚BNŽ’[˜[Y]T™XÝ
+WÚÛ™™X[[YQš[\“\Ý[‹•QJNÂ‚_B‚ZYˆ
+WÚÛ™™X[[YQš[\”Ý]ÊHŽ”Ù]Ú[™ÝÕ^ÊWÚÛ™™X[[YQš[\”Ý]Ë¹¥¡ù¦î8à¤º*«xàoú/¯8àoù.+x )ˆŠNÂŸB‚›ÚYÑY]Û™Ž“›ÝYžT™X[[YQš[\‘ØÝ[Y[ØYš[š\ÚY
+ÑY]ØÊˆØÝ[Y[
+BžÂ‚ZYˆ
+ØÝ[Y[OHÙ]ØÝ[Y[
+
+JH™]\›ŽÂ‚ZYˆ
+WØÔÕ•X›S[ÙJHØÚY[PÔÕ•X›T\œÙJ
+NÂ‚[WØ”™X[[YQš[\‘ØÝ[Y[ØY[™ÈH˜[ÙNÂ‚R[˜[Y]T™X[[YQš[\”™\Ý[ÊWØ”™X[[YQš[\\[™ØXÚT[™[™ÊNÂŸB‚›ÚYÑY]Û™ŽÛÜÙT™X[[YQš[\Š›ÛÛ™Yœ™\Ú^[Ý]
+BžÂ‚ZYˆ
+[WØ”™X[[YQš[\“[ÙJH™]\›ŽÂ‚[WØ”™X[[YQš[\“[ÙHH˜[ÙNÂ‚[WØ”™X[[YQš[\]Û“ÛˆH˜[ÙNÂ‚[WØ”™X[[YQš[\‘ØÝ[Y[ØY[™ÈH˜[ÙNÂ‚[WØ”™X[[YQš[\”ØØ[XÝ]™HH˜[ÙNÂ‚NŽ’Ú[[Y\ŠÙ]Û™
+
+KQÔ‘PSSQWÑ’ST—ÔÐÐSŠNÂ‚ZYˆ
+WÜ™X[[YQš[\”Ù\šXÙJHWÜ™X[[YQš[\”Ù\šXÙKOØ[˜Ù[
+
+NÂ‚JÊÛWÝT™X[[YQš[\•ÚÙ[ŽÂ‚[WØ”™X[[YQš[\˜]Ú[‘›YÚH˜[ÙNÂ‚[WØ”™X[[YQš[\’\Ô[™[™Ð˜]ÚH˜[ÙNÂ‚[WÜ™X[[YQš[\”ØØ[“[™HH[ŽÂ‚[WÝ”™X[[YQš[\”[™[™Ð˜]Ú˜ÛX\Š
+NÂ‚[WÝ”™X[[YQš[\“[™R[™^˜ÛX\Š
+NÂ‚[WÝ”™X[[YQš[\“[™Qš[™Ù\œš[Ë˜ÛX\Š
+NÂ‚[WÝ”™X[[YQš[\“X]Ú\Ë˜ÛX\Š
+NÂ‚[WÝ”™X[[YQš[\•š\ÚX›T˜[™Ù\Ë˜ÛX\Š
+NÂ‚ZYˆ
+Ù]ØÝ[Y[
+
+JHÙ]ØÝ[Y[
+
+KO›WØÓ^[Ý]YÜ‹”Ù]™X[[YQš[\•š\ÚX›T˜[™Ù\ÊßK˜[ÙJNÂ‚[WÝ”™X[[YQš[\\[™ØXÚQš[™Ù\œš[Ë˜ÛX\Š
+NÂ‚[WÝ”™X[[YQš[\\[™ØXÚSX]Ú\Ë˜ÛX\Š
+NÂ‚[WØ”™X[[YQš[\\[™ØXÚT[™[™ÈH˜[ÙNÂ‚[WØ”™X[[YQš[\\[™ØXÚPXÝ]™HH˜[ÙNÂ‚ZYˆ
+WÚÛ™™X[[YQš[\˜\ŠHŽ”ÚÝÕÚ[™ÝÊWÚÛ™™X[[YQš[\˜\‹Õ×ÒQJNÂ‚Y›Üˆ
+[YHQ×Ô‘PSSQWÑ’ST—ÒSÓQWÓP‘SÈYHQ×Ô‘PSSQWÑ’ST—ÓPT’ÎÈ
+ÊÚY
+HÂ‚BZYˆ
+Ó‘ÛÛ›ÛHŽ‘Ù]Ò][JWÚÛ™™X[[YQš[\˜\‹Y
+JHŽ”ÚÝÕÚ[™ÝÊÛÛ›ÛÕ×ÒQJNÂ‚_B‚ZYˆ
+WÚÛ™™X[[YQš[\“\Ý
+HÂ‚BS\ÝšY]×ÔÙ]][PÛÝ[^
+WÚÛ™™X[[YQš[\“\Ý”ÒPÑ—Ó“ÒS•SQUPS”ÒPÑ—Ó“ÔÐÔ“Ó
+NÂ‚BNŽ”ÚÝÕÚ[™ÝÊWÚÛ™™X[[YQš[\“\ÝÕ×ÒQJNÂ‚_B‚ZYˆ
+WØÔÜ]\•Û™‘Ù]Û™
+
+JHŽ”ÚÝÕÚ[™ÝÊWØÔÜ]\•Û™‘Ù]Û™
+
+KÕ×ÔÒÕÊNÂ‚ZYˆ
+™Yœ™\Ú^[Ý]
+HÂ‚BT‘PÕÛY[ßNÂ‚BNŽ‘Ù]ÛY[™XÝ
+Ù]Û™
+
+K	˜ÛY[
+NÂ‚BSÛ”Ú^™JÒV‘WÔ‘TÕÔ‘QPRÑSTSJÛY[œšYÚÛY[˜›ÝÛJJNÂ‚BQÙ]XÝ]™UšY]Ê
+K”Ù]›ØÝ\Ê
+NÂ‚BQÙ]XÝ]™UšY]Ê
+KY\ÝØÜ›Û˜\œÊ
+NÂ‚_B‚[WØÕÛÛ˜\‹•\]UÛÛ˜\Š
+NÂŸB‚›ÚYÑY]Û™Ž’[˜[Y]T™X[[YQš[\”™\Ý[Ê›ÛÛÙY\\[™ØXÚJBžÂ‚ZYˆ
+[WØ”™X[[YQš[\“[ÙJH™]\›ŽÂ‚ZYˆ
+ZÙY\\[™ØXÚJHÂ‚B[WÝ”™X[[YQš[\\[™ØXÚQš[™Ù\œš[Ë˜ÛX\Š
+NÂ‚B[WÝ”™X[[YQš[\\[™ØXÚSX]Ú\Ë˜ÛX\Š
+NÂ‚B[WØ”™X[[YQš[\\[™ØXÚT[™[™ÈH˜[ÙNÂ‚B[WØ”™X[[YQš[\\[™ØXÚPXÝ]™HH˜[ÙNÂ‚_B‚NŽ’Ú[[Y\ŠÙ]Û™
+
+KQÔ‘PSSQWÑ’ST—ÔÐÐSŠNÂ‚ZYˆ
+WÜ™X[[YQš[\”Ù\šXÙJHWÜ™X[[YQš[\”Ù\šXÙKOØ[˜Ù[
+
+NÂ‚JÊÛWÝT™X[[YQš[\•ÚÙ[ŽÂ‚[WØ”™X[[YQš[\˜]Ú[‘›YÚH˜[ÙNÂ‚[WØ”™X[[YQš[\’\Ô[™[™Ð˜]ÚH˜[ÙNÂ‚[WØ”™X[[YQš[\”ØØ[ÛÛ\]HH˜[ÙNÂ‚[WÜ™X[[YQš[\”ØØ[“[™HH[ŽÂ‚[WÝ”™X[[YQš[\”[™[™Ð˜]Ú˜ÛX\Š
+NÂ‚[WÝ”™X[[YQš[\“[™R[™^˜ÛX\Š
+NÂ‚[WÝ”™X[[YQš[\“[™Qš[™Ù\œš[Ë˜ÛX\Š
+NÂ‚[WÝ”™X[[YQš[\“X]Ú\Ë˜ÛX\Š
+NÂ‚[WÝ”™X[[YQš[\•š\ÚX›T˜[™Ù\Ë˜ÛX\Š
+NÂ‚XÛÛœÝ›ÛÛØ\Ñš[\™YHÙ]ØÝ[Y[
+
+H	‰ˆÙ]ØÝ[Y[
+
+KO›WØÓ^[Ý]YÜ‹’\Ô™X[[YQš[\XÝ]™J
+NÂ‚ZYˆ
+Ù]ØÝ[Y[
+
+JHÙ]ØÝ[Y[
+
+KO›WØÓ^[Ý]YÜ‹”Ù]™X[[YQš[\•š\ÚX›T˜[™Ù\ÊßK˜[ÙJNÂ‚ZYˆ
+Ø\Ñš[\™Y
+HÂ‚BQÙ]XÝ]™UšY]Ê
+K”™Y˜]Ê
+NÂ‚BQÙ]XÝ]™UšY]Ê
+KY\ÝØÜ›Û˜\œÊ
+NÂ‚_B‚ZYˆ
+WÚÛ™™X[[YQš[\“\Ý
+HÂ‚BS\ÝšY]×ÔÙ]][PÛÝ[^
+WÚÛ™™X[[YQš[\“\Ý”ÒPÑ—Ó“ÒS•SQUPS”ÒPÑ—Ó“ÔÐÔ“Ó
+NÂ‚BNŽ’[˜[Y]T™XÝ
+WÚÛ™™X[[YQš[\“\Ý[‹•QJNÂ‚_B‚[WØ”™X[[YQš[\”ØØ[XÝ]™HH˜[ÙNÂ‚ZYˆ
+WÚÛ™™X[[YQš[\”[ŠHÂ‚BNŽ‘[˜X›UÚ[™ÝÊWÚÛ™™X[[YQš[\”[‹[WØ”™X[[YQš[\‘ØÝ[Y[ØY[™ÊNÂ‚BNŽ”ÚÝÕÚ[™ÝÊWÚÛ™™X[[YQš[\”[‹Õ×ÔÒÕÊNÂ‚_B‚ZYˆ
+WÚÛ™™X[[YQš[\Ø[˜Ù[
+HŽ”ÚÝÕÚ[™ÝÊWÚÛ™™X[[YQš[\Ø[˜Ù[Õ×ÒQJNÂ‚ZYˆ
+WÚÛ™™X[[YQš[\”Ý]ÊHÂ‚BNŽ”Ù]Ú[™ÝÕ^ÊWÚÛ™™X[[YQš[\”Ý]ËWØ”™X[[YQš[\‘ØÝ[Y[ØY[™Â‚BBOÈ¹¥¡ù¦î8à¤º*«xàoú/¯8àoù.+x )ˆˆˆ¹§hy.í¸à¤º*+yk¦¸àeøài»ï.ù©'9í(¹k§ú(c;ï/xà¤¹¢¯8àeøài¸àcøàh8àexàa8à ˆŠNÂ‚_B‚[WØÕÛÛ˜\‹•\]UÛÛ˜\Š
+NÂ‚KËÈš[\š[™È\È[X™\˜][HX[X[ˆY]ÈÛ›H[˜[Y]HH™\Ý[[™‚KËÈ™\ÝÜ™H[ÛÝ\˜ÙH›ÝÜËˆHÛÜšÙ\ˆÝ\Èœ›ÛHHÙX\˜Ú]ÛˆÛ›K‚ŸB‚›ÚYÑY]Û™ŽÛÛ[YT™X[[YQš[\”ØØ[Š
+BžÂ‚ZYˆ
+[WØ”™X[[YQš[\“[ÙHQÙ]ØÝ[Y[
+
+H[WÜ™X[[YQš[\”Ù\šXÙJH™]\›ŽÂ‚ZYˆ
+Ù]ØÝ[Y[
+
+KO›WÝPÝ\›Þ[^™\œÚ[ÛˆOHWÝT™X[[YQš[\‘ØÝ[Y[™\œÚ[ÛŠHÂ‚BR[˜[Y]T™X[[YQš[\”™\Ý[Ê
+NÂ‚B\™]\›ŽÂ‚_B‚ZYˆ
+WØ”™X[[YQš[\˜]Ú[‘›YÚ
+H™]\›ŽÂ‚ZYˆ
+[WØ”™X[[YQš[\’\Ô[™[™Ð˜]Ú
+HÂ‚B\ÝŽ™XÝÜ^š[\ŽŽ“[™Oˆ˜]ÚÂ‚BXÛÛœÝ]]ÈÝ\YHÝŽ˜Ú›Û›ÎŽœÝXYWØÛØÚÎŽ››ÝÊ
+NÂ‚B]žHÂ‚BB]Ú[H
+WÜ™X[[YQš[\”ØØ[“[™H	‰ˆ˜]ÚœÚ^™J
+HŒ	‰‚‚BBB\ÝŽ˜Ú›Û›ÎŽœÝXYWØÛØÚÎŽ››ÝÊ
+HHÝ\YÝŽ˜Ú›Û›ÎŽ›Z[\ÙXÛÛ™Ê
+JHÂ‚BBBXÛÛœÝÑØÓ[™Jˆ[™HHWÜ™X[[YQš[\”ØØ[“[™NÂ‚BBBXÛÛœÝÝŽœÚ^™WÝ[™S[X™\ˆHWÝ”™X[[YQš[\“[™R[™^œÚ^™J
+NÂ‚BBBXÛÛœÝÓÙÚXÒ[[™S[™ÝH[™KO‘Ù][™ÝÚ]Ý]SÓ
+
+NÂ‚BBBXÛÛœÝÝŽÜÝš[™×ÝšY]È[™U^
+[™KO‘Ù]Š
+K‚BBBB[[™S[™ÝˆÓÙÚXÒ[
+
+HÈÝ]X×ØØ\ÝÝŽœÚ^™WÝŠ[™S[™Ý
+HˆJNÂ‚BBBXÛÛœÝÝŽZ[Ýš[™Ù\œš[H^š[\ŽŽ‘š[™Ù\œš[[™J[™U^[™KO‘Ù][Û
+
+K’\Õ˜[Y
+
+JNÂ‚BBBZYˆ
+WØ”™X[[YQš[\\[™ØXÚPXÝ]™H	‰‚‚BBBB[[™S[X™\ˆWÝ”™X[[YQš[\\[™ØXÚQš[™Ù\œš[ËœÚ^™J
+H	‰‚‚BBBBYš[™Ù\œš[OHWÝ”™X[[YQš[\\[™ØXÚQš[™Ù\œš[ÖÛ[™S[X™\—JHÂ‚BBBBKËÈH™[ØYYØÝ[Y[Ø\ÈY]YÜˆ[˜Ø]Y›ÝY\™[H\[™Y‚‚BBBBKËÈ›È˜]ÚØ\ÈÙ[Ú[H˜[Y][™ÈHÛ™Yš^ÛÈ™\Ý\[™È]‚BBBBKËÈ[™H™\›È\ÈØY™H[™›ÙXÙ\ÈHÛÛ\]H™\Ý[Ù]‚‚BBBB[WØ”™X[[YQš[\\[™ØXÚPXÝ]™HH˜[ÙNÂ‚BBBB[WØ”™X[[YQš[\\[™ØXÚT[™[™ÈH˜[ÙNÂ‚BBBB[WÝ”™X[[YQš[\\[™ØXÚQš[™Ù\œš[Ë˜ÛX\Š
+NÂ‚BBBB[WÝ”™X[[YQš[\\[™ØXÚSX]Ú\Ë˜ÛX\Š
+NÂ‚BBBB[WÝ”™X[[YQš[\“[™R[™^˜ÛX\Š
+NÂ‚BBBB[WÝ”™X[[YQš[\“[™Qš[™Ù\œš[Ë˜ÛX\Š
+NÂ‚BBBB[WÝ”™X[[YQš[\“X]Ú\Ë˜ÛX\Š
+NÂ‚BBBB[WÛ”™X[[YQš[\”ØØ[›™Y[™\ÈHÂ‚BBBB[WÜ™X[[YQš[\”ØØ[“[™HHÙ]ØÝ[Y[
+
+KO›WØÑØÓ[™SYÜ‹‘Ù]ØÓ[™UÜ
+
+NÂ‚BBBBNŽ”Ù][Y\ŠÙ]Û™
+
+KQÔ‘PSSQWÑ’ST—ÔÐÐS‹K[ŠNÂ‚BBBB\™]\›ŽÂ‚BBB_B‚‚BBB[WÝ”™X[[YQš[\“[™R[™^œ\ÚØ˜XÚÊ[™JNÂ‚BBB[WÝ”™X[[YQš[\“[™Qš[™Ù\œš[Ëœ\ÚØ˜XÚÊš[™Ù\œš[
+NÂ‚BBB[WÜ™X[[YQš[\”ØØ[“[™HH[™KO‘Ù]™^[™J
+NÂ‚‚BBBZYˆ
+WØ”™X[[YQš[\\[™ØXÚPXÝ]™H	‰‚‚BBBB[[™S[X™\ˆWÝ”™X[[YQš[\\[™ØXÚQš[™Ù\œš[ËœÚ^™J
+JHÂ‚BBBBKËÈ™Yš^[™H[™XYH˜[Y]YÈ™]\ÙH]È™]š[Ý\ÈX]Ú™\Ý[‚‚BBBBJÊÛWÛ”™X[[YQš[\”ØØ[›™Y[™\ÎÂ‚BBBBXÛÛ[YNÂ‚BBB_B‚BBBZYˆ
+WØ”™X[[YQš[\\[™ØXÚPXÝ]™JHÂ‚BBBBKËÈH[\™HÛØÝ[Y[X]ÚYžHš[™Ù\œš[ˆÙY\]ÈX]Ú\Ë‚BBBBKËÈ[ˆÙ[™Û›H™]ÛH\[™Y[™\ÈÈHÛÜšÙ\‹‚‚BBBB[WÝ”™X[[YQš[\“X]Ú\ÈHÝŽ›[Ý™JWÝ”™X[[YQš[\\[™ØXÚSX]Ú\ÊNÂ‚BBBB[WÝ”™X[[YQš[\\[™ØXÚQš[™Ù\œš[Ë˜ÛX\Š
+NÂ‚BBBB[WÝ”™X[[YQš[\\[™ØXÚSX]Ú\Ë˜ÛX\Š
+NÂ‚BBBB[WØ”™X[[YQš[\\[™ØXÚPXÝ]™HH˜[ÙNÂ‚BBBB[WØ”™X[[YQš[\\[™ØXÚT[™[™ÈH˜[ÙNÂ‚BBB_B‚BBBX˜]Úœ\ÚØ˜XÚÊÈ[™S[X™\‹ÝŽÜÝš[™Ê[™U^
+HJNÂ‚BB_B‚B_HØ]Ú
+‹‹ŠHÂ‚BBNŽ’Ú[[Y\ŠÙ]Û™
+
+KQÔ‘PSSQWÑ’ST—ÔÐÐSŠNÂ‚BB[WÜ™X[[YQš[\”Ù\šXÙKOØ[˜Ù[
+
+NÂ‚BB[WØ”™X[[YQš[\”ØØ[XÝ]™HH˜[ÙNÂ‚BB[WØ”™X[[YQš[\”ØØ[ÛÛ\]HH˜[ÙNÂ‚BB[WØ”™X[[YQš[\˜]Ú[‘›YÚH˜[ÙNÂ‚BB[WØ”™X[[YQš[\’\Ô[™[™Ð˜]ÚH˜[ÙNÂ‚BBZYˆ
+WÚÛ™™X[[YQš[\Ø[˜Ù[
+HŽ”ÚÝÕÚ[™ÝÊWÚÛ™™X[[YQš[\Ø[˜Ù[Õ×ÒQJNÂ‚BBZYˆ
+WÚÛ™™X[[YQš[\”[ŠHÂ‚BBBNŽ‘[˜X›UÚ[™ÝÊWÚÛ™™X[[YQš[\”[‹•QJNÂ‚BBBNŽ”ÚÝÕÚ[™ÝÊWÚÛ™™X[[YQš[\”[‹Õ×ÔÒÕÊNÂ‚BB_B‚BBZYˆ
+WÚÛ™™X[[YQš[\”Ý]ÊHŽ”Ù]Ú[™ÝÕ^ÊWÚÛ™™X[[YQš[\”Ý]Ë¸àèxàè¸àê¹.#z-¬øàiøàåxà¨øàêøà¯øàï8à¤¹.+y¥«xàeøào¸àeøàgøà ˆŠNÂ‚BBTÙ[™Ý]\ÓY\ÜØYÙJ¸àèxàè¸àê¹.#z-¬øàiøàåxà¨øàêøà¯øàï8à¤¹.+y¥«xàeøào¸àeøàgøà ˆŠNÂ‚BB\™]\›ŽÂ‚B_B‚BZYˆ
+WØ”™X[[YQš[\\[™ØXÚPXÝ]™H	‰ˆ[WÜ™X[[YQš[\”ØØ[“[™JHÂ‚BBZYˆ
+WÝ”™X[[YQš[\“[™R[™^œÚ^™J
+HWÝ”™X[[YQš[\\[™ØXÚQš[™Ù\œš[ËœÚ^™J
+JHÂ‚BBBKËÈHÚÜ\ˆ™[ØY\È›Ý[ˆ\[™ˆ™\Ý\Ú]H[ØØ[‹‚‚BBB[WØ”™X[[YQš[\\[™ØXÚPXÝ]™HH˜[ÙNÂ‚BBB[WØ”™X[[YQš[\\[™ØXÚT[™[™ÈH˜[ÙNÂ‚BBB[WÝ”™X[[YQš[\\[™ØXÚQš[™Ù\œš[Ë˜ÛX\Š
+NÂ‚BBB[WÝ”™X[[YQš[\\[™ØXÚSX]Ú\Ë˜ÛX\Š
+NÂ‚BBB[WÝ”™X[[YQš[\“[™R[™^˜ÛX\Š
+NÂ‚BBB[WÝ”™X[[YQš[\“[™Qš[™Ù\œš[Ë˜ÛX\Š
+NÂ‚BBB[WÝ”™X[[YQš[\“X]Ú\Ë˜ÛX\Š
+NÂ‚BBB[WÛ”™X[[YQš[\”ØØ[›™Y[™\ÈHÂ‚BBB[WÜ™X[[YQš[\”ØØ[“[™HHÙ]ØÝ[Y[
+
+KO›WØÑØÓ[™SYÜ‹‘Ù]ØÓ[™UÜ
+
+NÂ‚BBBNŽ”Ù][Y\ŠÙ]Û™
+
+KQÔ‘PSSQWÑ’ST—ÔÐÐS‹K[ŠNÂ‚BBB\™]\›ŽÂ‚BB_B‚BBKËÈ^XÝØ[YHÛÛ[Y\ˆ™[ØYˆ™]\ÙH]™\žHX]Ú[™X›\Ú[‚‚BBKËÈ[\Hš[˜[˜]ÚÛÈHRHØ[ˆš[š\Ú›Ü›X[K‚‚BB[WÝ”™X[[YQš[\“X]Ú\ÈHÝŽ›[Ý™JWÝ”™X[[YQš[\\[™ØXÚSX]Ú\ÊNÂ‚BB[WÝ”™X[[YQš[\\[™ØXÚQš[™Ù\œš[Ë˜ÛX\Š
+NÂ‚BB[WÝ”™X[[YQš[\\[™ØXÚSX]Ú\Ë˜ÛX\Š
+NÂ‚BB[WØ”™X[[YQš[\\[™ØXÚPXÝ]™HH˜[ÙNÂ‚BB[WØ”™X[[YQš[\\[™ØXÚT[™[™ÈH˜[ÙNÂ‚B_B‚BZYˆ
+˜]Ú™[\J
+H	‰ˆWÜ™X[[YQš[\”ØØ[“[™H	‰ˆWØ”™X[[YQš[\\[™ØXÚPXÝ]™JHÂ‚BBXÛÛœÝÝŽÜÝš[™È›ÙÜ™\ÜÈH¹. :!íˆ
+ÈÝŽ×ÝÜÝš[™ÊWÝ”™X[[YQš[\\[™ØXÚSX]Ú\ËœÚ^™J
+JH
+Â‚BBBSˆ:(cÈ9è®º*£y®"8àoÈˆ
+ÈÝŽ×ÝÜÝš[™ÊWÛ”™X[[YQš[\”ØØ[›™Y[™\ÊH
+ÈˆÈ9ajˆ
+Â‚BBB\ÝŽ×ÝÜÝš[™ÊWÛ”™X[[YQš[\•Ý[[™\ÊH
+Èˆ:(cŽÂ‚BBZYˆ
+WÚÛ™™X[[YQš[\”Ý]ÊHŽ”Ù]Ú[™ÝÕ^ÊWÚÛ™™X[[YQš[\”Ý]Ë›ÙÜ™\ÜË˜×ÜÝŠ
+JNÂ‚BBNŽ”Ù][Y\ŠÙ]Û™
+
+KQÔ‘PSSQWÑ’ST—ÔÐÐS‹K[ŠNÂ‚BB\™]\›ŽÂ‚B_B‚B[WÝ”™X[[YQš[\”[™[™Ð˜]ÚHÝŽ›[Ý™J˜]Ú
+NÂ‚B[WØ”™X[[YQš[\”[™[™Ð˜]Úš[˜[HWÜ™X[[YQš[\”ØØ[“[™HOH[ŽÂ‚B[WØ”™X[[YQš[\’\Ô[™[™Ð˜]ÚHYNÂ‚_B‚ZYˆ
+WÜ™X[[YQš[\”Ù\šXÙKO”ÝX›Z]
+WÝT™X[[YQš[\•ÚÙ[‹‚B\ÝŽ›[Ý™JWÝ”™X[[YQš[\”[™[™Ð˜]Ú
+KWØ”™X[[YQš[\”[™[™Ð˜]Úš[˜[
+JHÂ‚B[WÝ”™X[[YQš[\”[™[™Ð˜]Ú˜ÛX\Š
+NÂ‚B[WØ”™X[[YQš[\’\Ô[™[™Ð˜]ÚH˜[ÙNÂ‚B[WØ”™X[[YQš[\˜]Ú[‘›YÚHYNÂ‚BZYˆ
+WØ”™X[[YQš[\”[™[™Ð˜]Úš[˜[
+HŽ’Ú[[Y\ŠÙ]Û™
+
+KQÔ‘PSSQWÑ’ST—ÔÐÐSŠNÂ‚_H[ÙHÂ‚BNŽ”Ù][Y\ŠÙ]Û™
+
+KQÔ‘PSSQWÑ’ST—ÔÐÐS‹L[ŠNÂ‚_BŸB‚›ÚYÑY]Û™ŽXØÙ\™X[[YQš[\”™\Ý[
+
+BžÂ‚\ÝŽ›Ü[Û˜[^š[\ŽŽ˜]Ú™\Ý[ˆ™\Ý[Â‚^Â‚B\ÝŽ›ØÚ×ÙÝX\™ÝŽ›]]^ˆØÚÊWÜ™X[[YQš[\“XZ[›Þ]]^
+NÂ‚B\™\Ý[œÝØ\
+WÜ™X[[YQš[\“XZ[›Þ
+NÂ‚_B‚ZYˆ
+\™\Ý[[WØ”™X[[YQš[\“[ÙHQÙ]ØÝ[Y[
+
+H‚B\™\Ý[Oœ™\]Y\ÝÚÙ[ˆOHWÝT™X[[YQš[\•ÚÙ[ˆ‚B\™\Ý[O™ØÝ[Y[™\œÚ[ÛˆOHÙ]ØÝ[Y[
+
+KO›WÝPÝ\›Þ[^™\œÚ[ÛŠH™]\›ŽÂ‚[WØ”™X[[YQš[\˜]Ú[‘›YÚH˜[ÙNÂ‚ZYˆ
+™\Ý[O™˜Z[Y
+HÂ‚B[WØ”™X[[YQš[\”ØØ[ÛÛ\]HH˜[ÙNÂ‚B[WØ”™X[[YQš[\”ØØ[XÝ]™HH˜[ÙNÂ‚BZYˆ
+WÚÛ™™X[[YQš[\Ø[˜Ù[
+HŽ”ÚÝÕÚ[™ÝÊWÚÛ™™X[[YQš[\Ø[˜Ù[Õ×ÒQJNÂ‚BZYˆ
+WÚÛ™™X[[YQš[\”[ŠHŽ”ÚÝÕÚ[™ÝÊWÚÛ™™X[[YQš[\”[‹Õ×ÔÒÕÊNÂ‚BNŽ’Ú[[Y\ŠÙ]Û™
+
+KQÔ‘PSSQWÑ’ST—ÔÐÐSŠNÂ‚BZYˆ
+WÚÛ™™X[[YQš[\”Ý]ÊHŽ”Ù]Ú[™ÝÕ^ÊWÚÛ™™X[[YQš[\”Ý]Ë™\Ý[O™\œ›Ü‹˜×ÜÝŠ
+JNÂ‚BTÙ[™Ý]\ÓY\ÜØYÙJ™\Ý[O™\œ›Ü‹˜×ÜÝŠ
+JNÂ‚B\™]\›ŽÂ‚_B‚XÛÛœÝÝŽœÚ^™WÝ™]š[Ý\ÛTØØ[›™Y[™\ÈHWÛ”™X[[YQš[\”ØØ[›™Y[™\ÎÂ‚[WÛ”™X[[YQš[\”ØØ[›™Y[™\È
+ÏH™\Ý[OœØØ[›™Y[™\ÎÂ‚]žHÂ‚B[WÝ”™X[[YQš[\“X]Ú\Ëš[œÙ\
+WÝ”™X[[YQš[\“X]Ú\Ë™[™
+
+K‚BB\™\Ý[O›X]Ú[™Ó[™\Ë˜™YÚ[Š
+K™\Ý[O›X]Ú[™Ó[™\Ë™[™
+
+JNÂ‚_HØ]Ú
+‹‹ŠHÂ‚B[WØ”™X[[YQš[\”ØØ[ÛÛ\]HH˜[ÙNÂ‚B[WØ”™X[[YQš[\”ØØ[XÝ]™HH˜[ÙNÂ‚BZYˆ
+WÚÛ™™X[[YQš[\Ø[˜Ù[
+HŽ”ÚÝÕÚ[™ÝÊWÚÛ™™X[[YQš[\Ø[˜Ù[Õ×ÒQJNÂ‚BZYˆ
+WÚÛ™™X[[YQš[\”[ŠHŽ”ÚÝÕÚ[™ÝÊWÚÛ™™X[[YQš[\”[‹Õ×ÔÒÕÊNÂ‚BNŽ’Ú[[Y\ŠÙ]Û™
+
+KQÔ‘PSSQWÑ’ST—ÔÐÐSŠNÂ‚BZYˆ
+WÜ™X[[YQš[\”Ù\šXÙJHWÜ™X[[YQš[\”Ù\šXÙKOØ[˜Ù[
+
+NÂ‚BZYˆ
+WÚÛ™™X[[YQš[\”Ý]ÊHŽ”Ù]Ú[™ÝÕ^ÊWÚÛ™™X[[YQš[\”Ý]Ë¹íd9§§8à¤¹/çykf8àiøàcxà¢øàèxàè¸àê¸àc8à`¸à¢¸ào¸àføà¤øà ˆŠNÂ‚BTÙ[™Ý]\ÓY\ÜØYÙJ¹íd9§§8à¤¹/çykf8àiøàcxà¢øàèxàè¸àê¸àc8à`¸à¢¸ào¸àføà¤øà ˆŠNÂ‚B\™]\›ŽÂ‚_B‚[WØ”™X[[YQš[\”ØØ[ÛÛ\]HH™\Ý[O™š[˜[˜]ÚÂ‚[WØ”™X[[YQš[\”ØØ[XÝ]™HH\™\Ý[O™š[˜[˜]ÚÂ‚ZYˆ
+WØ”™X[[YQš[\”ØØ[XÝ]™JHÂ‚BZYˆ
+WÚÛ™™X[[YQš[\”[ŠHŽ”ÚÝÕÚ[™ÝÊWÚÛ™™X[[YQš[\”[‹Õ×ÒQJNÂ‚BZYˆ
+WÚÛ™™X[[YQš[\Ø[˜Ù[
+HŽ”ÚÝÕÚ[™ÝÊWÚÛ™™X[[YQš[\Ø[˜Ù[Õ×ÔÒÕÊNÂ‚_H[ÙHÂ‚BZYˆ
+WÚÛ™™X[[YQš[\Ø[˜Ù[
+HŽ”ÚÝÕÚ[™ÝÊWÚÛ™™X[[YQš[\Ø[˜Ù[Õ×ÒQJNÂ‚BZYˆ
+WÚÛ™™X[[YQš[\”[ŠHŽ”ÚÝÕÚ[™ÝÊWÚÛ™™X[[YQš[\”[‹Õ×ÔÒÕÊNÂ‚BKËÈ™\ÝÜ™H›ØÝ\ÈY\ˆY[™ÈH›ØÝ\ÙYØ[˜Ù[]ÛˆÛÈHÜš]\šXB‚BKËÈ™[XZ[ˆY]X›H[™Ø[ˆ™H[ˆYØZ[ˆ[[YYX][K‚‚BZYˆ
+WÚÛ™™X[[YQš[\˜\ˆ	‰ˆŽ’\ÕÚ[™ÝÕš\ÚX›JWÚÛ™™X[[YQš[\˜\ŠH	‰‚‚BB[WÚÛ™™X[[YQš[\’[˜ÛYH	‰ˆŽ’\ÕÚ[™ÝÑ[˜X›Y
+WÚÛ™™X[[YQš[\’[˜ÛYJJHÂ‚BBNŽ”Ù]›ØÝ\ÊWÚÛ™™X[[YQš[\’[˜ÛYJNÂ‚B_B‚_B‚]žHÂ‚BXÛÛœÝÝŽœÚ^™WÝÛÛ^›ÝÜÈHÙ]™X[[YQš[\ÛÛ^›ÝÜÊWÚÛ™™X[[YQš[\ÛÛ^
+NÂ‚B[WÝ”™X[[YQš[\•š\ÚX›T˜[™Ù\ÈH^š[\ŽŽZ[š\ÚX›T˜[™Ù\ÊWÝ”™X[[YQš[\“X]Ú\Ë‚BB[WÛ”™X[[YQš[\•Ý[[™\ËÛÛ^›ÝÜÊNÂ‚_HØ]Ú
+‹‹ŠHÂ‚B[WÝ”™X[[YQš[\•š\ÚX›T˜[™Ù\Ë˜ÛX\Š
+NÂ‚B[WØ”™X[[YQš[\”ØØ[ÛÛ\]HH˜[ÙNÂ‚B[WØ”™X[[YQš[\”ØØ[XÝ]™HH˜[ÙNÂ‚BZYˆ
+WÚÛ™™X[[YQš[\Ø[˜Ù[
+HŽ”ÚÝÕÚ[™ÝÊWÚÛ™™X[[YQš[\Ø[˜Ù[Õ×ÒQJNÂ‚BZYˆ
+WÚÛ™™X[[YQš[\”[ŠHŽ”ÚÝÕÚ[™ÝÊWÚÛ™™X[[YQš[\”[‹Õ×ÔÒÕÊNÂ‚BNŽ’Ú[[Y\ŠÙ]Û™
+
+KQÔ‘PSSQWÑ’ST—ÔÐÐSŠNÂ‚BZYˆ
+WÜ™X[[YQš[\”Ù\šXÙJHWÜ™X[[YQš[\”Ù\šXÙKOØ[˜Ù[
+
+NÂ‚BS\ÝšY]×ÔÙ]][PÛÝ[^
+WÚÛ™™X[[YQš[\“\Ý”ÒPÑ—Ó“ÒS•SQUPS”ÒPÑ—Ó“ÔÐÔ“Ó
+NÂ‚BNŽ’[˜[Y]T™XÝ
+WÚÛ™™X[[YQš[\“\Ý[‹•QJNÂ‚BZYˆ
+WÚÛ™™X[[YQš[\”Ý]ÊHŽ”Ù]Ú[™ÝÕ^ÊWÚÛ™™X[[YQš[\”Ý]Ëº(j9é.¹ëá9fì¸à¤¹/g9¢$8àiøàcxà¢øàèxàè¸àê¸àc8à`¸à¢¸ào¸àføà¤øà ˆŠNÂ‚BTÙ[™Ý]\ÓY\ÜØYÙJº(j9é.¹ëá9fì¸à¤¹/g9¢$8àiøàcxà¢øàèxàè¸àê¸àc8à`¸à¢¸ào¸àføà¤øà ˆŠNÂ‚B\™]\›ŽÂ‚_B‚XÛÛœÝÝŽœÚ^™WÝš\ÚX›HH^š[\ŽŽÛÝ[š\ÚX›S[™\ÊWÝ”™X[[YQš[\•š\ÚX›T˜[™Ù\ÊNÂ‚XÛÛœÝÝŽœÚ^™WÝX›\Ú]X[[HHÝŽ›X^ÝŽœÚ^™WÝŠLWÛ”™X[[YQš[\•Ý[[™\ÈÈL
+NÂ‚XÛÛœÝ›ÛÛX›\ÚÛÝ\˜ÙUšY]ÈH™\Ý[O™š[˜[˜]Ú‚B[WÛ”™X[[YQš[\”ØØ[›™Y[™\ÈÈX›\Ú]X[[Hˆ™]š[Ý\ÛTØØ[›™Y[™\ÈÈX›\Ú]X[[NÂ‚ZYˆ
+X›\ÚÛÝ\˜ÙUšY]ÊHÂ‚B\ÝŽ™XÝÜÝŽœZ\ÝŽœÚ^™WÝÝŽœÚ^™WÝˆ\Ü^T˜[™Ù\ÎÂ‚B]žHÂ‚BBY\Ü^T˜[™Ù\Ëœ™\Ù\™JWÝ”™X[[YQš[\•š\ÚX›T˜[™Ù\ËœÚ^™J
+JNÂ‚BBY›Üˆ
+ÛÛœÝ]]Éˆ˜[™ÙHˆWÝ”™X[[YQš[\•š\ÚX›T˜[™Ù\ÊH\Ü^T˜[™Ù\Ë™[\XÙWØ˜XÚÊ˜[™ÙK™š\œÝ˜[™ÙK›\Ý
+NÂ‚BBQÙ]ØÝ[Y[
+
+KO›WØÓ^[Ý]YÜ‹”Ù]™X[[YQš[\•š\ÚX›T˜[™Ù\Ê\Ü^T˜[™Ù\ËYJNÂ‚B_HØ]Ú
+‹‹ŠHÂ‚BBQÙ]ØÝ[Y[
+
+KO›WØÓ^[Ý]YÜ‹”Ù]™X[[YQš[\•š\ÚX›T˜[™Ù\ÊßK˜[ÙJNÂ‚BBTÙ[™Ý]\ÓY\ÜØYÙJ¸àåxà¨øàêøà¯øàï:(j9é.¹ëá9fì¸à¤º`jyå*8àiøàcxà¢øàèxàè¸àê¸àc8à`¸à¢¸ào¸àføà¤øà ˆŠNÂ‚B_B‚B[WØÕÛÛ˜\‹•\]UÛÛ˜\Š
+NÂ‚BQÙ]XÝ]™UšY]Ê
+K”™Y˜]Ê
+NÂ‚BQÙ]XÝ]™UšY]Ê
+KY\ÝØÜ›Û˜\œÊ
+NÂ‚_B‚S\ÝšY]×ÔÙ]][PÛÝ[^
+WÚÛ™™X[[YQš[\“\Ý‚B\Ý]X×ØØ\Ý[ŠÝŽ›Z[ÝŽœÚ^™WÝŠš\ÚX›KÝ]X×ØØ\ÝÝŽœÚ^™WÝŠÝŽ›[Y\šX×Û[Z]Ï[ŽŽ›X^
+
+JJJK‚BS”ÒPÑ—Ó“ÒS•SQUPS”ÒPÑ—Ó“ÔÐÔ“Ó
+NÂ‚NŽ’[˜[Y]T™XÝ
+WÚÛ™™X[[YQš[\“\Ý[‹•QJNÂ‚ZYˆ
+™\Ý[O™š[˜[˜]Ú	‰ˆWØ”™X[[YQš[\]]ÔØÜ›Û	‰‚‚BH[WÝ”™X[[YQš[\“X]Ú\Ë™[\J
+H	‰ˆš\ÚX›Hˆ
+HÂ‚BKËÈ˜]šYØ]HHY]Üˆ]Ù[ŽÈHYØXÞH™\Ý[\ÝšY]È\È[[[Û˜[B‚BKËÈY[ˆ[™\™Y›Ü™HØ[››Ý›ÝšYHš\ÚX›H]]Ë\ØÜ›Û™Z]š[Ü‹‚‚BXÛÛœÝÝŽœÚ^™WÝ\™Ù][™HHWÝ”™X[[YQš[\“X]Ú\Ë˜˜XÚÊ
+NÂ‚BZYˆ
+\™Ù][™HWÝ”™X[[YQš[\“[™R[™^œÚ^™J
+H	‰‚‚BB]\™Ù][™HHÝ]X×ØØ\ÝÝŽœÚ^™WÝŠÝŽ›[Y\šX×Û[Z]Ï[ŽŽ›X^
+
+JJHÂ‚BBPÓ^[Ý]Ú[\™Ù]ÜÚ][ÛŽÂ‚BBQÙ]ØÝ[Y[
+
+KO›WØÓ^[Ý]YÜ‹“ÙÚXÕÓ^[Ý]
+‚BBBPÓÙÚXÔÚ[
+ÓÙÚXÒ[
+
+KÓÙÚXÒ[
+Ý]X×ØØ\Ý[Š\™Ù][™JJJK‚BBBI\™Ù]ÜÚ][Û‹Ó^[Ý][
+
+K˜[ÙJNÂ‚BBQÙ]XÝ]™UšY]Ê
+K”ØÜ›Û]Š\™Ù]ÜÚ][Û‹žJNÂ‚B_B‚_B‚ZYˆ
+™\Ý[O™š[˜[˜]Ú
+HÂ‚BXÛÛœÝÝŽÜÝš[™ÈÝ]ÈH¹. :!íˆ
+ÈÝŽ×ÝÜÝš[™ÊWÝ”™X[[YQš[\“X]Ú\ËœÚ^™J
+JH
+Â‚BBSˆ:(cÈ:(j9é.ˆˆ
+ÈÝŽ×ÝÜÝš[™Êš\ÚX›JH
+Èˆ:(cÈ9ajˆ
+Â‚BB\ÝŽ×ÝÜÝš[™ÊWÝ”™X[[YQš[\“[™R[™^œÚ^™J
+JH
+Èˆ:(cŽÂ‚BZYˆ
+WÚÛ™™X[[YQš[\”Ý]ÊHŽ”Ù]Ú[™ÝÕ^ÊWÚÛ™™X[[YQš[\”Ý]ËÝ]Ë˜×ÜÝŠ
+JNÂ‚_H[ÙHÂ‚BXÛÛœÝÝŽÜÝš[™È›ÙÜ™\ÜÈH¹. :!íˆ
+ÈÝŽ×ÝÜÝš[™ÊWÝ”™X[[YQš[\“X]Ú\ËœÚ^™J
+JH
+Â‚BBSˆ:(cÈ:(j9é.ˆˆ
+ÈÝŽ×ÝÜÝš[™Êš\ÚX›JH
+Èˆ:(cÈ9è®º*£y®"8àoÈˆ
+Â‚BB\ÝŽ×ÝÜÝš[™ÊWÛ”™X[[YQš[\”ØØ[›™Y[™\ÊH
+ÈˆÈ9ajˆ
+Â‚BB\ÝŽ×ÝÜÝš[™ÊWÛ”™X[[YQš[\•Ý[[™\ÊH
+Èˆ:(cŽÂ‚BZYˆ
+WÚÛ™™X[[YQš[\”Ý]ÊHŽ”Ù]Ú[™ÝÕ^ÊWÚÛ™™X[[YQš[\”Ý]Ë›ÙÜ™\ÜË˜×ÜÝŠ
+JNÂ‚BNŽ”Ù][Y\ŠÙ]Û™
+
+KQÔ‘PSSQWÑ’ST—ÔÐÐS‹K[ŠNÂ‚_BŸB‚›ÚYÑY]Û™Ž•\]T™X[[YQš[\“^[Ý]
+
+BžÂ‚ZYˆ
+[WØ”™X[[YQš[\“[ÙH[WÚÛ™™X[[YQš[\“\Ý[WØÔÜ]\•Û™‘Ù]Û™
+
+JH™]\›ŽÂ‚NŽ”ÚÝÕÚ[™ÝÊWÚÛ™™X[[YQš[\“\ÝÕ×ÒQJNÂŸB‚›ÚYÑY]Û™ŽÛX\”™X[[YQš[\ÛÛ™][ÛœÊ
+BžÂ‚[WØ”™X[[YQš[\]Û“ÛˆH˜[ÙNÂ‚ZYˆ
+WÚÛ™™X[[YQš[\’[˜ÛYJHŽ”Ù]Ú[™ÝÕ^ÊWÚÛ™™X[[YQš[\’[˜ÛYKˆŠNÂ‚ZYˆ
+WÚÛ™™X[[YQš[\‘^ÛYJHŽ”Ù]Ú[™ÝÕ^ÊWÚÛ™™X[[YQš[\‘^ÛYKˆŠNÂ‚ZYˆ
+WÚÛ™™X[[YQš[\“ÙÚXÊHŽ”Ù[™Y\ÜØYÙUÊWÚÛ™™X[[YQš[\“ÙÚXËÐ—ÔÑUÕT”ÑS
+NÂ‚ZYˆ
+WÚÛ™™X[[YQš[\Ø\ÙJHŽ”Ù[™Y\ÜØYÙUÊWÚÛ™™X[[YQš[\Ø\ÙK“WÔÑUÒPÒË”ÕÕSÒPÒÑQ
+NÂ‚ZYˆ
+WÚÛ™™X[[YQš[\”™YÙ^
+HŽ”Ù[™Y\ÜØYÙUÊWÚÛ™™X[[YQš[\”™YÙ^“WÔÑUÒPÒË”ÕÕSÒPÒÑQ
+NÂ‚ZYˆ
+WÚÛ™™X[[YQš[\ÛÛ^
+HŽ”Ù[™Y\ÜØYÙUÊWÚÛ™™X[[YQš[\ÛÛ^Ð—ÔÑUÕT”ÑS
+NÂ‚R[˜[Y]T™X[[YQš[\”™\Ý[Ê
+NÂŸB‚›ÚYÑY]Û™Ž”Ý\™X[[YQš[\”ØØ[Š
+BžÂ‚ZYˆ
+[WØ”™X[[YQš[\“[ÙHWØ”™X[[YQš[\‘ØÝ[Y[ØY[™ÈQÙ]ØÝ[Y[
+
+HWØ”™X[[YQš[\”ØØ[XÝ]™JH™]\›ŽÂ‚[WØ”™X[[YQš[\”ØØ[XÝ]™HHYNÂ‚ZYˆ
+WÚÛ™™X[[YQš[\”[ŠHŽ”ÚÝÕÚ[™ÝÊWÚÛ™™X[[YQš[\”[‹Õ×ÒQJNÂ‚ZYˆ
+WÚÛ™™X[[YQš[\Ø[˜Ù[
+HŽ”ÚÝÕÚ[™ÝÊWÚÛ™™X[[YQš[\Ø[˜Ù[Õ×ÔÒÕÊNÂ‚ZYˆ
+WÚÛ™™X[[YQš[\”Ý]ÊHŽ”Ù]Ú[™ÝÕ^ÊWÚÛ™™X[[YQš[\”Ý]Ë¹©'9í(¹.+x )ˆŠNÂ‚]žHÂ‚BZYˆ
+[WÜ™X[[YQš[\”Ù\šXÙJHWÜ™X[[YQš[\”Ù\šXÙHHÝŽ›XZÙWÝ[š\]YO^š[\ŽŽ”Ù\šXÙOŠ
+NÂ‚B]^š[\ŽŽ“Ü[ÛœÈÜ[ÛœÎÂ‚BX]]È™XY\›\ÈH×JÓ‘Y]
+HÂ‚BBXÛÛœÝ[[™ÝHŽ‘Ù]Ú[™ÝÕ^[™ÝÊY]
+NÂ‚BB\ÝŽÜÝš[™È˜[YJÝ]X×ØØ\ÝÝŽœÚ^™WÝŠÝŽ›X^
+[™Ý
+JH
+ÈK	×	ÊNÂ‚BBNŽ‘Ù]Ú[™ÝÕ^ÊY]˜[YK™]J
+K[™Ý
+ÈJNÂ‚BB]˜[YKœ™\Ú^™JÝ]X×ØØ\ÝÝŽœÚ^™WÝŠÝŽ›X^
+[™Ý
+JJNÂ‚BB\™]\›ˆ^š[\ŽŽ”\œÙU\›\Ê˜[YJNÂ‚B_NÂ‚B[Ü[ÛœËš[˜ÛYU\›\ÈH™XY\›\ÊWÚÛ™™X[[YQš[\’[˜ÛYJNÂ‚B[Ü[ÛœË™^ÛYU\›\ÈH™XY\›\ÊWÚÛ™™X[[YQš[\‘^ÛYJNÂ‚BZYˆ
+Ü[ÛœËš[˜ÛYU\›\Ë™[\J
+H	‰ˆÜ[ÛœË™^ÛYU\›\Ë™[\J
+JHÂ‚BBPÛX\”™X[[YQš[\ÛÛ™][ÛœÊ
+NÂ‚BB\™]\›ŽÂ‚B_B‚B[WØ”™X[[YQš[\]Û“ÛˆHYNÂ‚B[WØÕÛÛ˜\‹•\]UÛÛ˜\Š
+NÂ‚B[Ü[ÛœË›ÙÚXÈHŽ”Ù[™Y\ÜØYÙUÊWÚÛ™™X[[YQš[\“ÙÚXËÐ—ÑÑUÕT”ÑS
+HOHB‚BBOÈ^š[\ŽŽ“ÙÚXÎŽ“Üˆˆ^š[\ŽŽ“ÙÚXÎŽ[™Â‚B[Ü[ÛœË˜Ø\ÙTÙ[œÚ]]™HHŽ”Ù[™Y\ÜØYÙUÊWÚÛ™™X[[YQš[\Ø\ÙK“WÑÑUÒPÒË
+HOH”ÕÐÒPÒÑQÂ‚B[Ü[ÛœËœ™YÝ[\‘^™\ÜÚ[ÛˆHŽ”Ù[™Y\ÜØYÙUÊWÚÛ™™X[[YQš[\”™YÙ^“WÑÑUÒPÒË
+HOH”ÕÐÒPÒÑQÂ‚B[Ü[ÛœËœ™YÙ^]HÙ]Ú\™Q]J
+K›WÐÛÛ[[Û‹›WÜÔÙX\˜Ú›WÜÞ”™YÙ^XŽÂ‚B[Ü[ÛœË˜ÛÛ^›ÝÜÈHÙ]™X[[YQš[\ÛÛ^›ÝÜÊWÚÛ™™X[[YQš[\ÛÛ^
+NÂ‚B[WÝT™X[[YQš[\‘ØÝ[Y[™\œÚ[ÛˆHÙ]ØÝ[Y[
+
+KO›WÝPÝ\›Þ[^™\œÚ[ÛŽÂ‚B[WÛ”™X[[YQš[\•Ý[[™\ÈHÝ]X×ØØ\ÝÝŽœÚ^™WÝŠÝŽ›X^ÓÙÚXÒ[ŠÙ]ØÝ[Y[
+
+KO›WØÑØÓ[™SYÜ‹‘Ù][™PÛÝ[
+
+JJNÂ‚B[WÛ”™X[[YQš[\”ØØ[›™Y[™\ÈHÂ‚B[WÜ™X[[YQš[\”ØØ[“[™HHÙ]ØÝ[Y[
+
+KO›WØÑØÓ[™SYÜ‹‘Ù]ØÓ[™UÜ
+
+NÂ‚B[WÝ”™X[[YQš[\“[™R[™^˜ÛX\Š
+NÂ‚B[WÝ”™X[[YQš[\“[™Qš[™Ù\œš[Ë˜ÛX\Š
+NÂ‚B[WÝ”™X[[YQš[\“X]Ú\Ë˜ÛX\Š
+NÂ‚B[WÝ”™X[[YQš[\•š\ÚX›T˜[™Ù\Ë˜ÛX\Š
+NÂ‚B[WØ”™X[[YQš[\\[™ØXÚPXÝ]™HHWØ”™X[[YQš[\\[™ØXÚT[™[™ÎÂ‚B[WØ”™X[[YQš[\˜]Ú[‘›YÚH˜[ÙNÂ‚B[WØ”™X[[YQš[\’\Ô[™[™Ð˜]ÚH˜[ÙNÂ‚B[WØ”™X[[YQš[\”ØØ[ÛÛ\]HH˜[ÙNÂ‚BXÛÛœÝÝŽZ[ÝÚÙ[ˆHWÝT™X[[YQš[\•ÚÙ[ŽÂ‚BXÛÛœÝÓ‘™\Ý[Ú[™ÝÈHÙ]Û™
+
+NÂ‚B[WÜ™X[[YQš[\”Ù\šXÙKO™YÚ[ŠÚÙ[‹WÝT™X[[YQš[\‘ØÝ[Y[™\œÚ[Û‹ÝŽ›[Ý™JÜ[ÛœÊK‚BBVÝ\Ë™\Ý[Ú[™Ý×J^š[\ŽŽ˜]Ú™\Ý[™\Ý[
+HÂ‚BBB^Â‚BBBB\ÝŽ›ØÚ×ÙÝX\™ÝŽ›]]^ˆØÚÊWÜ™X[[YQš[\“XZ[›Þ]]^
+NÂ‚BBBB[WÜ™X[[YQš[\“XZ[›ÞHÝŽ›[Ý™J™\Ý[
+NÂ‚BBB_B‚BBBZYˆ
+NŽ”ÜÝY\ÜØYÙJ™\Ý[Ú[™ÝËVUÓWÔ‘PSSQWÑ’ST—Ô‘TÕS
+JHÂ‚BBBB\ÝŽ›ØÚ×ÙÝX\™ÝŽ›]]^ˆØÚÊWÜ™X[[YQš[\“XZ[›Þ]]^
+NÂ‚BBBB[WÜ™X[[YQš[\“XZ[›Þœ™\Ù]
+
+NÂ‚BBB_B‚BB_JNÂ‚BNŽ”Ù][Y\ŠÙ]Û™
+
+KQÔ‘PSSQWÑ’ST—ÔÐÐS‹K[ŠNÂ‚_HØ]Ú
+‹‹ŠHÂ‚B[WØ”™X[[YQš[\”ØØ[XÝ]™HH˜[ÙNÂ‚BZYˆ
+WÚÛ™™X[[YQš[\Ø[˜Ù[
+HŽ”ÚÝÕÚ[™ÝÊWÚÛ™™X[[YQš[\Ø[˜Ù[Õ×ÒQJNÂ‚BZYˆ
+WÚÛ™™X[[YQš[\”[ŠHŽ”ÚÝÕÚ[™ÝÊWÚÛ™™X[[YQš[\”[‹Õ×ÔÒÕÊNÂ‚BZYˆ
+WÚÛ™™X[[YQš[\”Ý]ÊHŽ”Ù]Ú[™ÝÕ^ÊWÚÛ™™X[[YQš[\”Ý]Ë¸àåxà¨øàêøà¯øàï8à¤ºe¢ùiâøàiøàcxào¸àføà¤øàiøàeøàgøà ˆŠNÂ‚BTÙ[™Ý]\ÓY\ÜØYÙJ¸àåxà¨øàêøà¯øàï8à¤ºe¢ùiâøàiøàcxào¸àføà¤øàiøàeøàgøà ˆŠNÂ‚_BŸB‚›ÚYÑY]Û™Ž•ÙÙÛPÔÕ•X›S[ÙJ
+BžÂ‚ZYˆ
+WØÔÕ•X›S[ÙJHÂ‚BNŽ’Ú[[Y\ŠÙ]Û™
+
+KQÐÔÕ—ÕP“WÔÓTÒÕ
+NÂ‚B[WÜÔÕ•X›TÛ˜\ÚÝØØ[“[™HH[ŽÂ‚B[WÛÔÕ•X›TÛ˜\ÚÝ[™SÙ™œÙ]HÂ‚B[WÜÝÔÕ•X›TÛ˜\ÚÝ^˜ÛX\Š
+NÂ‚BQš[š\ÚÔÕÙ[Y]
+YJNÂ‚B[WÛÔÕ”[™[™ÑY]›ÝÈHWÛÔÕ”[™[™ÑY]ÛÛ[[ˆHLNÂ‚B[WÛÔÕ”ÛÜ[™[™ÔÛÝ\˜ÙT›ÝÈHLNÂ‚B[WÝPÔÕ•˜[Y][Û”[™[™ÓÙ™œÙ]HÝ]X×ØØ\ÝÝŽœÚ^™WÝŠLJNÂ‚BNŽ’Ú[[Y\ŠÙ]Û™
+
+KQÐÔÕ—ÔÑSPÕSÓ—ÔÕUÊNÂ‚B[WØÔÕ•X›S[ÙHH˜[ÙNÂ‚BJÊÛWÝPÔÕ”]Y\žQÙ[™\˜][ÛŽÂ‚BZYˆ
+WÜÔÕ•X›T\œÙTÙ\šXÙJHWÜÔÕ•X›T\œÙTÙ\šXÙKOØ[˜Ù[
+
+NÂ‚BZYˆ
+WÜÔÕ•X›T]Y\žTÙ\šXÙJHWÜÔÕ•X›T]Y\žTÙ\šXÙKOØ[˜Ù[
+
+NÂ‚BZYˆ
+WÜÔÕ•˜[Y][Û”Ù\šXÙJHWÜÔÕ•˜[Y][Û”Ù\šXÙKOØ[˜Ù[
+
+NÂ‚B[WØÔÕ•˜[Y][Û“\ÝXÝ]™HH˜[ÙNÂ‚B[WØÔÕ•˜[Y][Û”Ý[HH˜[ÙNÂ‚B[WØÔÕ•˜[Y][Û’\Ô™\Ý[H˜[ÙNÂ‚B[WÝÔÕ•˜[Y][Û‘XYÛ›ÜÝXÜË˜ÛX\Š
+NÂ‚BT™Yœ™\ÚÝ\›Þ[^\œ›Ü“\Ý
+
+NÂ‚BZYˆ
+WÚÛ™ÔÕ•X›JHŽ”ÚÝÕÚ[™ÝÊWÚÛ™ÔÕ•X›KÕ×ÒQJNÂ‚BZYˆ
+WØÔÜ]\•Û™‘Ù]Û™
+
+JHŽ”ÚÝÕÚ[™ÝÊWØÔÜ]\•Û™‘Ù]Û™
+
+KÕ×ÔÒÕÊNÂ‚B[WØÜÝ•X›S[Ù[œ™\Ù]
+
+NÂ‚B[WØÜÝ•X›TÛ˜\ÚÝœ™\Ù]
+
+NÂ‚B[WÝÔÕ•X›UšY]Ô›ÝÜË˜ÛX\Š
+NÂ‚B[WØÔÕ•X›UšY]ÓÜ™\’Y[]HHYNÂ‚BQÙ]XÝ]™UšY]Ê
+K”Ù]›ØÝ\Ê
+NÂ‚B[WØÕÛÛ˜\‹•\]UÛÛ˜\Š
+NÂ‚B\™]\›ŽÂ‚_B‚ZYˆ
+Y[š[˜Ù[Y[ÛÛ˜\ŽŽ’\Ñ[˜X›Y
+[š[˜Ù[Y[ÛÛ˜\ŽŽ‘Ü›Ý\ŽÔÕ•X›JJH™]\›ŽÂ‚ZYˆ
+QÙ]ØÝ[Y[
+
+H[WØÔÜ]\•Û™‘Ù]Û™
+
+JH™]\›ŽÂ‚ZYˆ
+[WÚÛ™ÔÕ•X›JHÂ‚BRS’UÓÓSSÓÓÓ•“ÓÑVÛÛ›ÛÞÈÚ^™[ÙŠÛÛ›ÛÊKPÐ×ÓTÕ’QU×ÐÓTÔÑTÈNÂ‚BNŽ’[š]ÛÛ[[ÛÛÛ›ÛÑ^
+	˜ÛÛ›ÛÊNÂ‚B[WÚÛ™ÔÕ•X›HHŽÜ™X]UÚ[™ÝÑ^ÊÔ×ÑVÐÓQS•QÑKÐ×ÓTÕ’QUÕËˆ‹‚BBUÔ×ÐÒSÔ×ÐÓTÒP“S‘ÔÈ”×Ô‘TÔ•”×ÓÕÓ‘T‘UH”×ÔÒÕÔÑSSÐVTË‚BBLÙ]Û™
+
+K[‹ÑY]\Ž™Ù][œÝ[˜ÙJ
+KO‘Ù]\[œÝ[˜ÙJ
+K[ŠNÂ‚BZYˆ
+[WÚÛ™ÔÕ•X›JHÂ‚BBTÙ[™Ý]\ÓY\ÜØYÙJÔÕ¸àá¸àï8àå¸àêøà¤¹/g9¢$8àiøàcxào¸àføà¤øàiøàeøàgøà ˆŠNÂ‚BB\™]\›ŽÂ‚B_B‚BS\ÝšY]×ÔÙ]^[™Y\ÝšY]ÔÝ[JWÚÛ™ÔÕ•X›K‚BBS”×ÑVÑ•S“ÕÔÑSPÕ”×ÑVÑÔ’QS‘TÈ”×ÑVÑÕP“P•Q‘‘Tˆ”×ÑVÓP‘ST
+NÂ‚BNŽ”Ù[™Y\ÜØYÙJWÚÛ™ÔÕ•X›KÓWÔÑU“Ó•‚BB\™Z[\œ™]ØØ\ÝÔTSOŠŽ‘Ù]ÝØÚÓØš™XÝ
+QUSÑÕRWÑ“Ó•
+JKSÑJNÂ‚_B‚[WØÔÕ•X›S[ÙHHYNÂ‚NŽ”ÚÝÕÚ[™ÝÊWØÔÜ]\•Û™‘Ù]Û™
+
+KÕ×ÒQJNÂ‚NŽ”ÚÝÕÚ[™ÝÊWÚÛ™ÔÕ•X›KÕ×ÔÒÕÊNÂ‚U\]PÔÕ•X›S^[Ý]
+
+NÂ‚NŽ”Ù]›ØÝ\ÊWÚÛ™ÔÕ•X›JNÂ‚TØÚY[PÔÕ•X›T\œÙJ
+NÂ‚[WØÕÛÛ˜\‹•\]UÛÛ˜\Š
+NÂŸB‚›ÚYÑY]Û™Ž”[ÔÕÚXÚÊ
+BžÂ‚ZYˆ
+Y[š[˜Ù[Y[ÛÛ˜\ŽŽ’\Ñ[˜X›Y
+[š[˜Ù[Y[ÛÛ˜\ŽŽ‘Ü›Ý\ŽÔÕ•X›JJH™]\›ŽÂ‚ZYˆ
+[WØÔÕ•X›S[ÙJHÂ‚BTÙ[™Ý]\ÓY\ÜØYÙJÔÕ¸àá¸àï8àå¸àêú(j9é.¸àjùb!øà¢¹¦ïøàb8ài¸àbøà¢HÔÕˆ8ààxà©øààøà«øà¤¹k§ú(c8àeøài¸àcøàh8àexàa8à ˆŠNÂ‚B\™]\›ŽÂ‚_B‚ZYˆ
+WØÔÕ•˜[Y][Û“\ÝXÝ]™H	‰ˆWØÝ\›Þ[^\œ›Ü“\Ýš\ÚX›H	‰ˆ[WØÔÕ•˜[Y][Û”Ý[JHÂ‚B[WØÔÕ•˜[Y][Û“\ÝXÝ]™HH˜[ÙNÂ‚B[WØÝ\›Þ[^\œ›Ü“\Ýš\ÚX›HH˜[ÙNÂ‚BZYˆ
+WÚÛ™Ý\›Þ[^\œ›Ü”Ý[[X\žJHŽ”ÚÝÕÚ[™ÝÊWÚÛ™Ý\›Þ[^\œ›Ü”Ý[[X\žKÕ×ÒQJNÂ‚BZYˆ
+WÚÛ™Ý\›Þ[^\œ›Ü“\Ý
+HŽ”ÚÝÕÚ[™ÝÊWÚÛ™Ý\›Þ[^\œ›Ü“\ÝÕ×ÒQJNÂ‚BT‘PÕÛY[ßNÂ‚BNŽ‘Ù]ÛY[™XÝ
+Ù]Û™
+
+K	˜ÛY[
+NÂ‚BSÛ”Ú^™JÒV‘WÔ‘TÕÔ‘QPRÑSTSJÛY[œšYÚÛY[˜›ÝÛJJNÂ‚B\™]\›ŽÂ‚_B‚XÛÛœÝÑY]ØÊˆÝ\œ™[ØÝ[Y[HÙ]ØÝ[Y[
+
+NÂ‚ZYˆ
+[WØÔÕ•˜[Y][Û“\ÝXÝ]™H	‰ˆWØÔÕ•˜[Y][Û’\Ô™\Ý[	‰ˆ[WØÔÕ•˜[Y][Û”Ý[H	‰‚‚BXÝ\œ™[ØÝ[Y[	‰ˆWÝPÔÕ•˜[Y][Û•™\œÚ[ÛˆOHÝ\œ™[ØÝ[Y[O›WÝPÝ\›Þ[^™\œÚ[ÛŠHÂ‚B[WØÔÕ•˜[Y][Û“\ÝXÝ]™HHYNÂ‚BPÜ™X]PÝ\›Þ[^\œ›Ü“\Ý
+
+NÂ‚BZYˆ
+[WÚÛ™Ý\›Þ[^\œ›Ü“\Ý
+H™]\›ŽÂ‚B[WØÝ\›Þ[^\œ›Ü“\Ýš\ÚX›HHYNÂ‚BZYˆ
+WÚÛ™Ý\›Þ[^\œ›Ü”Ý[[X\žJHŽ”ÚÝÕÚ[™ÝÊWÚÛ™Ý\›Þ[^\œ›Ü”Ý[[X\žKÕ×ÔÒÕÊNÂ‚BNŽ”ÚÝÕÚ[™ÝÊWÚÛ™Ý\›Þ[^\œ›Ü“\ÝÕ×ÔÒÕÊNÂ‚BT™Yœ™\ÚÝ\›Þ[^\œ›Ü“\Ý
+
+NÂ‚BT‘PÕÛY[ßNÂ‚BNŽ‘Ù]ÛY[™XÝ
+Ù]Û™
+
+K	˜ÛY[
+NÂ‚BSÛ”Ú^™JÒV‘WÔ‘TÕÔ‘QPRÑSTSJÛY[œšYÚÛY[˜›ÝÛJJNÂ‚B\™]\›ŽÂ‚_B‚ZYˆ
+[WØÜÝ•X›TÛ˜\ÚÝQÙ]ØÝ[Y[
+
+H‚B[WØÜÝ•X›TÛ˜\ÚÝO‘ØÝ[Y[™\œÚ[ÛŠ
+HOHÙ]ØÝ[Y[
+
+KO›WÝPÝ\›Þ[^™\œÚ[ÛŠHÂ‚BTÙ[™Ý]\ÓY\ÜØYÙJÔÕˆ8àá¸àï8àå¸àêøàkº)èù§¤8àc9k£9.¡¸àeøài¸àbøà¢yk§ú(c8àeøài¸àcøàh8àexàa8à ˆŠNÂ‚B\™]\›ŽÂ‚_B‚]žHÂ‚BZYˆ
+[WÜÔÕ•˜[Y][Û”Ù\šXÙJHWÜÔÕ•˜[Y][Û”Ù\šXÙHHÝŽ›XZÙWÝ[š\]YOÜÝX›NŽÔÕ•˜[Y][Û”Ù\šXÙOŠ
+NÂ‚_HØ]Ú
+‹‹ŠHÂ‚BTÙ[™Ý]\ÓY\ÜØYÙJÔÕˆ8ààxà©øààøà«øà¤ºe¢ùiâøàiøàcxào¸àføà¤øàiøàeøàgøà ˆŠNÂ‚B\™]\›ŽÂ‚_B‚[WØÔÕ•˜[Y][Û“\ÝXÝ]™HHYNÂ‚[WØÔÕ•˜[Y][Û”Ý[HHYNÂ‚PÜ™X]PÝ\›Þ[^\œ›Ü“\Ý
+
+NÂ‚ZYˆ
+[WÚÛ™Ý\›Þ[^\œ›Ü“\Ý
+H™]\›ŽÂ‚[WØÝ\›Þ[^\œ›Ü“\Ýš\ÚX›HHYNÂ‚ZYˆ
+WÚÛ™Ý\›Þ[^\œ›Ü”Ý[[X\žJHŽ”ÚÝÕÚ[™ÝÊWÚÛ™Ý\›Þ[^\œ›Ü”Ý[[X\žKÕ×ÔÒÕÊNÂ‚NŽ”ÚÝÕÚ[™ÝÊWÚÛ™Ý\›Þ[^\œ›Ü“\ÝÕ×ÔÒÕÊNÂ‚T™Yœ™\ÚÝ\›Þ[^\œ›Ü“\Ý
+
+NÂ‚T‘PÕÛY[ßNÂ‚NŽ‘Ù]ÛY[™XÝ
+Ù]Û™
+
+K	˜ÛY[
+NÂ‚SÛ”Ú^™JÒV‘WÔ‘TÕÔ‘QPRÑSTSJÛY[œšYÚÛY[˜›ÝÛJJNÂ‚PÑY]ØÊˆØÝ[Y[HÙ]ØÝ[Y[
+
+NÂ‚XÛÛœÝÝŽZ[ÝØÝ[Y[YHÝ]X×ØØ\ÝÝŽZ[ÝŠ™Z[\œ™]ØØ\ÝÝŽZ[—ÝŠØÝ[Y[
+JNÂ‚XÛÛœÝÓ‘™\Ý[Ú[™ÝÈHÙ]Û™
+
+NÂ‚]žHÂ‚BXÜÝX›NŽ•˜[Y][Û“Ü[ÛœÈÜ[ÛœÎÂ‚B[Ü[ÛœËš\ÒXY\ˆHWØÔÕ’\ÒXY\ŽÂ‚B[WÜÔÕ•˜[Y][Û”Ù\šXÙKO”ØÚY[JØÝ[Y[YWØÜÝ•X›TÛ˜\ÚÝÝŽ›[Ý™JÜ[ÛœÊK‚BBVÝ\Ë™\Ý[Ú[™Ý×JÜÝX›NŽ•˜[Y][Û”™\Ý[™\Ý[
+HÂ‚BBB^Â‚BBBB\ÝŽ›ØÚ×ÙÝX\™ÝŽ›]]^ˆØÚÊWØÜÝ•˜[Y][Û“XZ[›Þ]]^
+NÂ‚BBBB[WØÜÝ•˜[Y][Û“XZ[›ÞHÝŽ›[Ý™J™\Ý[
+NÂ‚BBB_B‚BBBZYˆ
+NŽ”ÜÝY\ÜØYÙJ™\Ý[Ú[™ÝËVUÓWÐÔÕ—ÕSQUSÓ—Ô‘TÕS
+JHÂ‚BBBB\ÝŽ›ØÚ×ÙÝX\™ÝŽ›]]^ˆØÚÊWØÜÝ•˜[Y][Û“XZ[›Þ]]^
+NÂ‚BBBB[WØÜÝ•˜[Y][Û“XZ[›Þœ™\Ù]
+
+NÂ‚BBB_B‚BB_JNÂ‚_HØ]Ú
+‹‹ŠHÂ‚B[WØÔÕ•˜[Y][Û”Ý[HH˜[ÙNÂ‚BTÙ[™Ý]\ÓY\ÜØYÙJÔÕˆ8ààxà©øààøà«ú) y¬`¸à¤¹/g9¢$8àiøàcxào¸àføà¤øàiøàeøàgøà ˆŠNÂ‚_BŸB‚›ÚYÑY]Û™ŽXØÙ\ÔÕ•˜[Y][Û”™\Ý[
+
+BžÂ‚\ÝŽ›Ü[Û˜[ÜÝX›NŽ•˜[Y][Û”™\Ý[ˆ™\Ý[Â‚^Â‚B\ÝŽ›ØÚ×ÙÝX\™ÝŽ›]]^ˆØÚÊWØÜÝ•˜[Y][Û“XZ[›Þ]]^
+NÂ‚B\™\Ý[œÝØ\
+WØÜÝ•˜[Y][Û“XZ[›Þ
+NÂ‚_B‚ZYˆ
+[WØÔÕ•X›S[ÙH[WØÔÕ•˜[Y][Û“\ÝXÝ]™H\™\Ý[
+H™]\›ŽÂ‚XÛÛœÝÑY]ØÊˆØÝ[Y[HÙ]ØÝ[Y[
+
+NÂ‚XÛÛœÝÝŽZ[ÝØÝ[Y[YHÝ]X×ØØ\ÝÝŽZ[ÝŠ™Z[\œ™]ØØ\ÝÝŽZ[—ÝŠØÝ[Y[
+JNÂ‚ZYˆ
+YØÝ[Y[™\Ý[O™ØÝ[Y[YOHØÝ[Y[Y‚B\™\Ý[O™ØÝ[Y[™\œÚ[ÛˆOHØÝ[Y[O›WÝPÝ\›Þ[^™\œÚ[Ûˆ[WØÜÝ•X›TÛ˜\ÚÝ‚B\™\Ý[O™ØÝ[Y[™\œÚ[ÛˆOHWØÜÝ•X›TÛ˜\ÚÝO‘ØÝ[Y[™\œÚ[ÛŠ
+JH™]\›ŽÂ‚ZYˆ
+™\Ý[O™˜Z[Y
+HÂ‚B[WØÔÕ•˜[Y][Û”Ý[HH˜[ÙNÂ‚B[WØÔÕ•˜[Y][Û’\Ô™\Ý[H˜[ÙNÂ‚B[WÝÔÕ•˜[Y][Û‘XYÛ›ÜÝXÜË˜ÛX\Š
+NÂ‚BTÙ[™Ý]\ÓY\ÜØYÙJÔÕˆ8ààxà©øààøà«øàjùi,y¥eøàeøào¸àeøàgøà ˆŠNÂ‚_H[ÙHÂ‚B[WØÔÕ•˜[Y][Û”Ý[HH˜[ÙNÂ‚B[WØÔÕ•˜[Y][Û’\Ô™\Ý[HYNÂ‚B[WÝPÔÕ•˜[Y][Û•™\œÚ[ÛˆH™\Ý[O™ØÝ[Y[™\œÚ[ÛŽÂ‚B[WÝÔÕ•˜[Y][Û‘XYÛ›ÜÝXÜÈHÝŽ›[Ý™J™\Ý[O™XYÛ›ÜÝXÜÊNÂ‚_B‚T™Yœ™\ÚÝ\›Þ[^\œ›Ü“\Ý
+
+NÂŸB‚›ÚYÑY]Û™Ž”Ù]ÔÕ‘[[Z]\ŠØÚ\—Ý[[Z]\‹›ÛÛ]]Ñ]XÝ
+BžÂ‚ZYˆ
+[[Z]\ˆOH	È‰È[[Z]\ˆOH	×‰È[[Z]\ˆOH	×‰È[[Z]\ˆOH	×	ÊH™]\›ŽÂ‚[WØÚÔÕ‘[[Z]\ˆH[[Z]\ŽÂ‚[WØÔÕ]]Ñ]XÝ[[Z]\ˆH]]Ñ]XÝÂ‚X]]ÉˆÙ][™ÜÈHÜÝX›NŽ‘Ù]\Ù\”Ù][™ÜÊ
+NÂ‚\Ù][™ÜË™[[Z]\ˆH[[Z]\ŽÂ‚\Ù][™ÜË˜]]Ñ]XÝ[[Z]\ˆH]]Ñ]XÝÂ‚ZYˆ
+WØÔÕ•˜[Y][Û“\ÝXÝ]™HWØÔÕ•˜[Y][Û’\Ô™\Ý[
+HÂ‚B[WØÔÕ•˜[Y][Û”Ý[HHYNÂ‚BZYˆ
+WÜÔÕ•˜[Y][Û”Ù\šXÙJHWÜÔÕ•˜[Y][Û”Ù\šXÙKOØ[˜Ù[
+
+NÂ‚BT™Yœ™\ÚÝ\›Þ[^\œ›Ü“\Ý
+
+NÂ‚_B‚ZYˆ
+WØÔÕ•X›S[ÙJHØÚY[PÔÕ•X›T\œÙJ
+NÂŸB‚›ÚYÑY]Û™Ž•ÙÙÛPÔÕ’XY\Š
+BžÂ‚[WØÔÕ’\ÒXY\ˆH[WØÔÕ’\ÒXY\ŽÂ‚XÜÝX›NŽ‘Ù]\Ù\”Ù][™ÜÊ
+Kš\ÒXY\ˆHWØÔÕ’\ÒXY\ŽÂ‚ZYˆ
+[WØÔÕ•X›S[ÙH[WØÜÝ•X›TÛ˜\ÚÝ
+H™]\›ŽÂ‚ZYˆ
+WØÔÕ•˜[Y][Û“\ÝXÝ]™HWØÔÕ•˜[Y][Û’\Ô™\Ý[
+HÂ‚B[WØÔÕ•˜[Y][Û”Ý[HHYNÂ‚BZYˆ
+WÜÔÕ•˜[Y][Û”Ù\šXÙJHWÜÔÕ•˜[Y][Û”Ù\šXÙKOØ[˜Ù[
+
+NÂ‚BT™Yœ™\ÚÝ\›Þ[^\œ›Ü“\Ý
+
+NÂ‚_B‚]žHÂ‚B[WØÜÝ•X›S[Ù[HÝŽ›XZÙWÝ[š\]YOÜÝX›NŽÔÕ•X›S[Ù[ŠWØÜÝ•X›TÛ˜\ÚÝWØÔÕ’\ÒXY\ŠNÂ‚_HØ]Ú
+‹‹ŠHÂ‚B[WØÔÕ’\ÒXY\ˆH[WØÔÕ’\ÒXY\ŽÂ‚BXÜÝX›NŽ‘Ù]\Ù\”Ù][™ÜÊ
+Kš\ÒXY\ˆHWØÔÕ’\ÒXY\ŽÂ‚BTÙ[™Ý]\ÓY\ÜØYÙJÔÕˆ8àk¸àæ8ààøàà8àï:*+yk¦¸à¤¹b!øà¢¹¦ïøàb8à¢xà£8ào¸àføà¤øàiøàeøàgøà ˆŠNÂ‚B\™]\›ŽÂ‚_B‚[WÛÔÕ”[™[™ÑY]›ÝÈHWÛÔÕ”[™[™ÑY]ÛÛ[[ˆHLNÂ‚TÜ[]PÔÕ•X›PÛÛ[[œÊ
+NÂ‚TØÚY[PÔÕ•X›T]Y\žJ
+NÂŸB‚›ÚYÑY]Û™Ž”ØÚY[PÔÕ•X›T\œÙJ
+BžÂ‚ZYˆ
+[WØÔÕ•X›S[ÙHQÙ]ØÝ[Y[
+
+JH™]\›ŽÂ‚NŽ’Ú[[Y\ŠÙ]Û™
+
+KQÐÔÕ—ÕP“WÔÓTÒÕ
+NÂ‚JÊÛWÝPÔÕ”]Y\žQÙ[™\˜][ÛŽÂ‚ZYˆ
+WÜÔÕ•X›T]Y\žTÙ\šXÙJHWÜÔÕ•X›T]Y\žTÙ\šXÙKOØ[˜Ù[
+
+NÂ‚ZYˆ
+WÜÔÕ•X›T\œÙTÙ\šXÙJHWÜÔÕ•X›T\œÙTÙ\šXÙKOØ[˜Ù[
+
+NÂ‚[WØÜÝ•X›S[Ù[œ™\Ù]
+
+NÂ‚[WØÜÝ•X›TÛ˜\ÚÝœ™\Ù]
+
+NÂ‚[WÝÔÕ•X›UšY]Ô›ÝÜË˜ÛX\Š
+NÂ‚[WØÔÕ•X›UšY]ÓÜ™\’Y[]HHYNÂ‚ZYˆ
+WÚÛ™ÔÕ•X›JH\ÝšY]×ÔÙ]][PÛÝ[^
+WÚÛ™ÔÕ•X›K”ÒPÑ—Ó“ÒS•SQUPS”ÒPÑ—Ó“ÔÐÔ“Ó
+NÂ‚XÛÛœÝÑY]ØÊˆØÝ[Y[HÙ]ØÝ[Y[
+
+NÂ‚[WÝPÔÕ•X›TÛ˜\ÚÝ™\œÚ[ÛˆHØÝ[Y[O›WÝPÝ\›Þ[^™\œÚ[ÛŽÂ‚[WÜÔÕ•X›TÛ˜\ÚÝØØ[“[™HHØÝ[Y[O›WØÑØÓ[™SYÜ‹‘Ù]ØÓ[™UÜ
+
+NÂ‚[WÛÔÕ•X›TÛ˜\ÚÝ[™SÙ™œÙ]HÂ‚[WÜÝÔÕ•X›TÛ˜\ÚÝ^˜ÛX\Š
+NÂ‚ZYˆ
+[WÜÔÕ•X›TÛ˜\ÚÝØØ[“[™JHÂ‚BTÝX›Z]ÔÕ•X›T\œÙTÛ˜\ÚÝ
+
+NÂ‚B\™]\›ŽÂ‚_B‚ZYˆ
+NŽ”Ù][Y\ŠÙ]Û™
+
+KQÐÔÕ—ÕP“WÔÓTÒÕK[ŠJHÂ‚B[WÜÔÕ•X›TÛ˜\ÚÝØØ[“[™HH[ŽÂ‚BTÙ[™Ý]\ÓY\ÜØYÙJÔÕˆ8àáøàï8à¯øàkº*«xàoú/¯8àoøà¤ºe¢ùiâøàiøàcxào¸àføà¤øàiøàeøàgøà ˆŠNÂ‚_BŸB‚›ÚYÑY]Û™ŽÛÛ[YPÔÕ•X›TÛ˜\ÚÝ
+
+BžÂ‚ZYˆ
+[WØÔÕ•X›S[ÙHQÙ]ØÝ[Y[
+
+JHÂ‚BNŽ’Ú[[Y\ŠÙ]Û™
+
+KQÐÔÕ—ÕP“WÔÓTÒÕ
+NÂ‚B[WÜÔÕ•X›TÛ˜\ÚÝØØ[“[™HH[ŽÂ‚B[WÛÔÕ•X›TÛ˜\ÚÝ[™SÙ™œÙ]HÂ‚B[WÜÝÔÕ•X›TÛ˜\ÚÝ^˜ÛX\Š
+NÂ‚B\™]\›ŽÂ‚_B‚ZYˆ
+Ù]ØÝ[Y[
+
+KO›WÝPÝ\›Þ[^™\œÚ[ÛˆOHWÝPÔÕ•X›TÛ˜\ÚÝ™\œÚ[ÛŠHÂ‚BTØÚY[PÔÕ•X›T\œÙJ
+NÂ‚B\™]\›ŽÂ‚_B‚XÛÛœÝ]]ÈÝ\YHÝŽ˜Ú›Û›ÎŽœÝXYWØÛØÚÎŽ››ÝÊ
+NÂ‚\ÝŽœÚ^™WÝ›ØÙ\ÜÙY[™\ÈHÂ‚]žHÂ‚B]Ú[H
+WÜÔÕ•X›TÛ˜\ÚÝØØ[“[™H	‰ˆ›ØÙ\ÜÙY[™\ÈŒ	‰‚‚BB\ÝŽ˜Ú›Û›ÎŽœÝXYWØÛØÚÎŽ››ÝÊ
+HHÝ\YÝŽ˜Ú›Û›ÎŽ›Z[\ÙXÛÛ™Ê
+JHÂ‚BBXÛÛœÝÑØÓ[™Jˆ[™HHWÜÔÕ•X›TÛ˜\ÚÝØØ[“[™NÂ‚BBXÛÛœÝ[[™S[™ÝHÝ]X×ØØ\Ý[Š[™KO‘Ù][™ÝÚ]SÓ
+
+JNÂ‚BBZYˆ
+[™S[™ÝXÜÝX›NŽœÛ˜\ÚÝŽ\[™™^Ú[šÊ‚BBB[WÜÝÔÕ•X›TÛ˜\ÚÝ^‚BBB[[™KO‘Ù]Š
+K‚BBB\Ý]X×ØØ\ÝÝŽœÚ^™WÝŠ[™S[™Ý
+K‚BBB[WÛÔÕ•X›TÛ˜\ÚÝ[™SÙ™œÙ]‚BBBLÌÍŽ‚BBB\Ý]X×ØØ\ÝÝŽœÚ^™WÝŠÝŽ›[Y\šX×Û[Z]Ï[ŽŽ›X^
+
+JJJHÂ‚BBBNŽ’Ú[[Y\ŠÙ]Û™
+
+KQÐÔÕ—ÕP“WÔÓTÒÕ
+NÂ‚BBB[WÜÔÕ•X›TÛ˜\ÚÝØØ[“[™HH[ŽÂ‚BBB[WÛÔÕ•X›TÛ˜\ÚÝ[™SÙ™œÙ]HÂ‚BBB[WÜÝÔÕ•X›TÛ˜\ÚÝ^˜ÛX\Š
+NÂ‚BBBZYˆ
+WÜÔÕ•X›T\œÙTÙ\šXÙJHWÜÔÕ•X›T\œÙTÙ\šXÙKOØ[˜Ù[
+
+NÂ‚BBBTÙ[™Ý]\ÓY\ÜØYÙJ¹¥¡ù¦î8àc9i)øàcxàfxàc¸à¢øàgøà HÔÕˆ8àá¸àï8àå¸àêú(j9é.¸àjøàiøàcxào¸àføà¤øà ˆŠNÂ‚BBB\™]\›ŽÂ‚BB_B‚BBXÛÛœÝÝŽœÚ^™WÝÝ[[™S[™ÝHÝ]X×ØØ\ÝÝŽœÚ^™WÝŠ[™S[™Ý
+NÂ‚BBZYˆ
+WÛÔÕ•X›TÛ˜\ÚÝ[™SÙ™œÙ]HÝ[[™S[™Ý
+HÂ‚BBB[WÜÔÕ•X›TÛ˜\ÚÝØØ[“[™HH[™KO‘Ù]™^[™J
+NÂ‚BBB[WÛÔÕ•X›TÛ˜\ÚÝ[™SÙ™œÙ]HÂ‚BBBJÊÜ›ØÙ\ÜÙY[™\ÎÂ‚BB_B‚B_B‚_HØ]Ú
+‹‹ŠHÂ‚BNŽ’Ú[[Y\ŠÙ]Û™
+
+KQÐÔÕ—ÕP“WÔÓTÒÕ
+NÂ‚B[WÜÔÕ•X›TÛ˜\ÚÝØØ[“[™HH[ŽÂ‚B[WÛÔÕ•X›TÛ˜\ÚÝ[™SÙ™œÙ]HÂ‚B[WÜÝÔÕ•X›TÛ˜\ÚÝ^˜ÛX\Š
+NÂ‚BZYˆ
+WÜÔÕ•X›T\œÙTÙ\šXÙJHWÜÔÕ•X›T\œÙTÙ\šXÙKOØ[˜Ù[
+
+NÂ‚BTÙ[™Ý]\ÓY\ÜØYÙJÔÕˆ8àá¸àï8àå¸àêùå*8àk¸àèxàè¸àê¸à¤¹è®¹/çxàiøàcxào¸àføà¤øàiøàeøàgøà ˆŠNÂ‚B\™]\›ŽÂ‚_B‚ZYˆ
+WÜÔÕ•X›TÛ˜\ÚÝØØ[“[™JHÂ‚BZYˆ
+NŽ”Ù][Y\ŠÙ]Û™
+
+KQÐÔÕ—ÕP“WÔÓTÒÕK[ŠJHÂ‚BB[WÜÔÕ•X›TÛ˜\ÚÝØØ[“[™HH[ŽÂ‚BB[WÛÔÕ•X›TÛ˜\ÚÝ[™SÙ™œÙ]HÂ‚BB[WÜÝÔÕ•X›TÛ˜\ÚÝ^˜ÛX\Š
+NÂ‚BBZYˆ
+WÜÔÕ•X›T\œÙTÙ\šXÙJHWÜÔÕ•X›T\œÙTÙ\šXÙKOØ[˜Ù[
+
+NÂ‚BBTÙ[™Ý]\ÓY\ÜØYÙJÔÕˆ8àáøàï8à¯øàkº*«xàoú/¯8àoøà¤¹í¦yí¦¸àiøàcxào¸àføà¤øàiøàeøàgøà ˆŠNÂ‚B_B‚B\™]\›ŽÂ‚_B‚NŽ’Ú[[Y\ŠÙ]Û™
+
+KQÐÔÕ—ÕP“WÔÓTÒÕ
+NÂ‚[WÛÔÕ•X›TÛ˜\ÚÝ[™SÙ™œÙ]HÂ‚TÝX›Z]ÔÕ•X›T\œÙTÛ˜\ÚÝ
+
+NÂŸB‚›ÚYÑY]Û™Ž”ÝX›Z]ÔÕ•X›T\œÙTÛ˜\ÚÝ
+
+BžÂ‚ZYˆ
+[WØÔÕ•X›S[ÙHQÙ]ØÝ[Y[
+
+JH™]\›ŽÂ‚ZYˆ
+Ù]ØÝ[Y[
+
+KO›WÝPÝ\›Þ[^™\œÚ[ÛˆOHWÝPÔÕ•X›TÛ˜\ÚÝ™\œÚ[ÛŠHÂ‚BTØÚY[PÔÕ•X›T\œÙJ
+NÂ‚B\™]\›ŽÂ‚_B‚]žHÂ‚BZYˆ
+[WÜÔÕ•X›T\œÙTÙ\šXÙJHWÜÔÕ•X›T\œÙTÙ\šXÙHHÝŽ›XZÙWÝ[š\]YOÜÝX›NŽÔÕ•X›T\œÙTÙ\šXÙOŠ
+NÂ‚_HØ]Ú
+‹‹ŠHÂ‚B[WÜÝÔÕ•X›TÛ˜\ÚÝ^˜ÛX\Š
+NÂ‚BTÙ[™Ý]\ÓY\ÜØYÙJÔÕˆ8àá¸àï8àå¸àêú)èù§¤8à¤ºe¢ùiâøàiøàcxào¸àføà¤øàiøàeøàgøà ˆŠNÂ‚B\™]\›ŽÂ‚_B‚\ÝŽÜÝš[™È^Â‚]^œÝØ\
+WÜÝÔÕ•X›TÛ˜\ÚÝ^
+NÂ‚XÜÝX›NŽ”\œÙSÜ[ÛœÈÜ[ÛœÎÂ‚[Ü[ÛœË™[[Z]\ˆHWØÚÔÕ‘[[Z]\ŽÂ‚[Ü[ÛœË˜]]Ñ]XÝ[[Z]\ˆHWØÔÕ]]Ñ]XÝ[[Z]\ŽÂ‚XÛÛœÝÝŽZ[ÝØÝ[Y[YHÝ]X×ØØ\ÝÝŽZ[ÝŠ™Z[\œ™]ØØ\ÝÝŽZ[—ÝŠÙ]ØÝ[Y[
+
+JJNÂ‚XÛÛœÝÝŽZ[Ý™\œÚ[ÛˆHWÝPÔÕ•X›TÛ˜\ÚÝ™\œÚ[ÛŽÂ‚XÛÛœÝÓ‘™\Ý[Ú[™ÝÈHÙ]Û™
+
+NÂ‚]žHÂ‚B[WÜÔÕ•X›T\œÙTÙ\šXÙKO”ØÚY[JØÝ[Y[Y™\œÚ[Û‹ÝŽ›[Ý™J^
+KÜ[ÛœË‚BBVÝ\Ë™\Ý[Ú[™Ý×JÜÝX›NŽ•X›T\œÙT™\Ý[™\Ý[
+HÂ‚BBB^Â‚BBBB\ÝŽ›ØÚ×ÙÝX\™ÝŽ›]]^ˆØÚÊWØÜÝ•X›SXZ[›Þ]]^
+NÂ‚BBBB[WØÜÝ•X›SXZ[›ÞHÝŽ›[Ý™J™\Ý[
+NÂ‚BBB_B‚BBBZYˆ
+NŽ”ÜÝY\ÜØYÙJ™\Ý[Ú[™ÝËVUÓWÐÔÕ—ÕP“WÔT”ÑWÔ‘TÕS
+JHÂ‚BBBB\ÝŽ›ØÚ×ÙÝX\™ÝŽ›]]^ˆØÚÊWØÜÝ•X›SXZ[›Þ]]^
+NÂ‚BBBB[WØÜÝ•X›SXZ[›Þœ™\Ù]
+
+NÂ‚BBB_B‚BB_KYJNÂ‚_HØ]Ú
+‹‹ŠHÂ‚BTÙ[™Ý]\ÓY\ÜØYÙJÔÕˆ8àá¸àï8àå¸àêú)èù§¤:) y¬`¸à¤¹/g9¢$8àiøàcxào¸àføà¤øàiøàeøàgøà ˆŠNÂ‚_BŸB‚›ÚYÑY]Û™ŽXØÙ\ÔÕ•X›T\œÙT™\Ý[
+
+BžÂ‚\ÝŽ›Ü[Û˜[ÜÝX›NŽ•X›T\œÙT™\Ý[ˆ™\Ý[Â‚^Â‚B\ÝŽ›ØÚ×ÙÝX\™ÝŽ›]]^ˆØÚÊWØÜÝ•X›SXZ[›Þ]]^
+NÂ‚B\™\Ý[œÝØ\
+WØÜÝ•X›SXZ[›Þ
+NÂ‚_B‚ZYˆ
+[WØÔÕ•X›S[ÙH\™\Ý[
+H™]\›ŽÂ‚XÛÛœÝÑY]ØÊˆØÝ[Y[HÙ]ØÝ[Y[
+
+NÂ‚XÛÛœÝÝŽZ[ÝØÝ[Y[YHÝ]X×ØØ\ÝÝŽZ[ÝŠ™Z[\œ™]ØØ\ÝÝŽZ[—ÝŠØÝ[Y[
+JNÂ‚ZYˆ
+YØÝ[Y[™\Ý[O™ØÝ[Y[YOHØÝ[Y[Y™\Ý[O™ØÝ[Y[™\œÚ[ÛˆOHØÝ[Y[O›WÝPÝ\›Þ[^™\œÚ[ÛŠHÂ‚BTØÚY[PÔÕ•X›T\œÙJ
+NÂ‚B\™]\›ŽÂ‚_B‚ZYˆ
+™\Ý[O™˜Z[Y\™\Ý[OœÛ˜\ÚÝ
+HÂ‚B[WØÜÝ•X›S[Ù[œ™\Ù]
+
+NÂ‚B[WØÜÝ•X›TÛ˜\ÚÝœ™\Ù]
+
+NÂ‚BZYˆ
+WÚÛ™ÔÕ•X›JH\ÝšY]×ÔÙ]][PÛÝ[^
+WÚÛ™ÔÕ•X›K”ÒPÑ—Ó“ÒS•SQUPS”ÒPÑ—Ó“ÔÐÔ“Ó
+NÂ‚BTÙ[™Ý]\ÓY\ÜØYÙJÔÕˆ8àá¸àï8àå¸àêøàkº)èù§¤8àjùi,y¥eøàeøào¸àeøàgøà ¸àá¸à«xà®xàâ:(j9é.¸àn9¢.øàeøài¸àcøàh8àexàa8à ˆŠNÂ‚B\™]\›ŽÂ‚_B‚]žHÂ‚B[WØÜÝ•X›TÛ˜\ÚÝHÝŽ›[Ý™J™\Ý[OœÛ˜\ÚÝ
+NÂ‚B[WØÜÝ•X›S[Ù[HÝŽ›XZÙWÝ[š\]YOÜÝX›NŽÔÕ•X›S[Ù[ŠWØÜÝ•X›TÛ˜\ÚÝWØÔÕ’\ÒXY\ŠNÂ‚BXÛÛœÝ]]È™]š[Ý\Ñš[\ÛÝ[HWÝÔÕ‘š[\œËœÚ^™J
+NÂ‚B[WÝÔÕ‘š[\œË™\˜\ÙJÝŽœ™[[Ý™WÚYŠWÝÔÕ‘š[\œË˜™YÚ[Š
+KWÝÔÕ‘š[\œË™[™
+
+K‚BBVÝ\×JÛÛœÝÜÝX›NŽ‘š[\‰ˆš[\ŠHÈ™]\›ˆš[\‹˜ÛÛ[[ˆHWØÜÝ•X›S[Ù[OÛÛ[[ÛÝ[
+
+NÈJK‚BB[WÝÔÕ‘š[\œË™[™
+
+JNÂ‚BZYˆ
+™]š[Ý\Ñš[\ÛÝ[OHWÝÔÕ‘š[\œËœÚ^™J
+JHÂ‚BBTÙ[™Ý]\ÓY\ÜØYÙJ¹b%ù©âù¢$8àc9i"xà£øàhøàgøàgøà xà y. :`ê8àkˆÔÕˆ8àåxà¨øàêøà¯øàï8à¤º)èúfi8àeøào¸àeøàgøà ˆŠNÂ‚B_B‚B[WÝÔÕ”ÛÜÙ^\Ë™\˜\ÙJÝŽœ™[[Ý™WÚYŠWÝÔÕ”ÛÜÙ^\Ë˜™YÚ[Š
+KWÝÔÕ”ÛÜÙ^\Ë™[™
+
+K‚BBVÝ\×JÛÛœÝÜÝX›NŽ”ÛÜÙ^IˆÙ^JHÈ™]\›ˆÙ^K˜ÛÛ[[ˆHWØÜÝ•X›S[Ù[OÛÛ[[ÛÝ[
+
+NÈJK‚BB[WÝÔÕ”ÛÜÙ^\Ë™[™
+
+JNÂ‚BTÜ[]PÔÕ•X›PÛÛ[[œÊ
+NÂ‚_HØ]Ú
+‹‹ŠHÂ‚B[WØÜÝ•X›S[Ù[œ™\Ù]
+
+NÂ‚B[WØÜÝ•X›TÛ˜\ÚÝœ™\Ù]
+
+NÂ‚BZYˆ
+WÚÛ™ÔÕ•X›JH\ÝšY]×ÔÙ]][PÛÝ[^
+WÚÛ™ÔÕ•X›K”ÒPÑ—Ó“ÒS•SQUPS”ÒPÑ—Ó“ÔÐÔ“Ó
+NÂ‚BTÙ[™Ý]\ÓY\ÜØYÙJÔÕˆ8àá¸àï8àå¸àêøàkº(j9é.¹å*8àèxàè¸àê¸à¤¹è®¹/çxàiøàcxào¸àføà¤øàiøàeøàgøà ¸àá¸à«xà®xàâ:(j9é.¸àn9¢.øàeøài¸àcøàh8àexàa8à ˆŠNÂ‚B\™]\›ŽÂ‚_B‚XÛÛœÝ]]È\œ›ÜÛÝ[HWØÜÝ•X›TÛ˜\ÚÝO”\œÙY
+
+K™\œ›ÜœËœÚ^™J
+NÂ‚ZYˆ
+\œ›ÜÛÝ[OH
+HÂ‚BXÛÛœÝÝŽÜÝš[™ÈY\ÜØYÙHHÔÕˆ9©âù¥¡øàª8àêxàïˆ
+ÈÝŽ×ÝÜÝš[™Ê\œ›ÜÛÝ[
+H
+Èˆ9.í¸à ¹c§ù¥¡øàkù/çy£ xàexà£8ài¸àa8ào¸àfxà ˆŽÂ‚BTÙ[™Ý]\ÓY\ÜØYÙJY\ÜØYÙK˜×ÜÝŠ
+JNÂ‚_B‚ZYˆ
+[WÝÔÕ”ÛÜÙ^\Ë™[\J
+H[WÝÔÕ‘š[\œË™[\J
+JHÂ‚BTØÚY[PÔÕ•X›T]Y\žJ
+NÂ‚_H[ÙHYˆ
+WÛÔÕ”[™[™ÑY]›ÝÈH	‰ˆWÛÔÕ”[™[™ÑY]ÛÛ[[ˆˆ
+HÂ‚BXÛÛœÝ[›ÝÈHWÛÔÕ”[™[™ÑY]›ÝÎÂ‚BXÛÛœÝ[ÛÛ[[ˆHWÛÔÕ”[™[™ÑY]ÛÛ[[ŽÂ‚B[WÛÔÕ”[™[™ÑY]›ÝÈHWÛÔÕ”[™[™ÑY]ÛÛ[[ˆHLNÂ‚BP™YÚ[ÔÕÙ[Y]
+›ÝËÛÛ[[ŠNÂ‚_BŸB‚›ÚYÑY]Û™Ž”ØÚY[PÔÕ•X›T]Y\žJ
+BžÂ‚ZYˆ
+[WØÔÕ•X›S[ÙH[WØÜÝ•X›S[Ù[[WØÜÝ•X›TÛ˜\ÚÝQÙ]ØÝ[Y[
+
+JH™]\›ŽÂ‚XÛÛœÝÝŽZ[Ý™\]Y\ÝÚÙ[ˆH
+ÊÛWÝPÔÕ”]Y\žQÙ[™\˜][ÛŽÂ‚ZYˆ
+WÝÔÕ”ÛÜÙ^\Ë™[\J
+H	‰ˆWÝÔÕ‘š[\œË™[\J
+JHÂ‚BZYˆ
+WÜÔÕ•X›T]Y\žTÙ\šXÙJHWÜÔÕ•X›T]Y\žTÙ\šXÙKOØ[˜Ù[
+
+NÂ‚B[WÝÔÕ•X›UšY]Ô›ÝÜË˜ÛX\Š
+NÂ‚B[WØÔÕ•X›UšY]ÓÜ™\’Y[]HHYNÂ‚BS\ÝšY]×ÔÙ]][PÛÝ[^
+WÚÛ™ÔÕ•X›KÝ]X×ØØ\Ý[ŠWØÜÝ•X›S[Ù[O”›ÝÐÛÝ[
+
+JK‚BBS”ÒPÑ—Ó“ÒS•SQUPS”ÒPÑ—Ó“ÔÐÔ“Ó
+NÂ‚BU\]PÔÕ”ÛÜ[™XØ]ÜŠ
+NÂ‚BNŽ’[˜[Y]T™XÝ
+WÚÛ™ÔÕ•X›K[‹•QJNÂ‚BTÙ[™Ý]\ÓY\ÜØYÙJ
+º(j9é.¹.í¹¥lˆ
+ÈÝŽ×ÝÜÝš[™ÊWØÜÝ•X›S[Ù[O”›ÝÐÛÝ[
+
+JH
+Â‚BBSˆ9.íˆÈ9aj9.í¹¥lˆ
+ÈÝŽ×ÝÜÝš[™ÊWØÜÝ•X›S[Ù[O”›ÝÐÛÝ[
+
+JH
+Èˆ9.íˆŠK˜×ÜÝŠ
+JNÂ‚BZYˆ
+WÛÔÕ”ÛÜ[™[™ÔÛÝ\˜ÙT›ÝÈH
+HÂ‚BBXÛÛœÝ[›ÝÈHWÛÔÕ”ÛÜ[™[™ÔÛÝ\˜ÙT›ÝÎÂ‚BB[WÛÔÕ”ÛÜ[™[™ÔÛÝ\˜ÙT›ÝÈHLNÂ‚BBS\ÝšY]×ÔÙ]][TÝ]JWÚÛ™ÔÕ•X›KLK’T×Ñ“ÐÕTÑQ’T×ÔÑSPÕQ
+NÂ‚BBZYˆ
+Ý]X×ØØ\ÝÝŽœÚ^™WÝŠ›ÝÊHWØÜÝ•X›S[Ù[O”›ÝÐÛÝ[
+
+JHÂ‚BBBS\ÝšY]×ÔÙ]][TÝ]JWÚÛ™ÔÕ•X›K›ÝË’T×Ñ“ÐÕTÑQ’T×ÔÑSPÕQ‚BBBBS’T×Ñ“ÐÕTÑQ’T×ÔÑSPÕQ
+NÂ‚BBBS\ÝšY]×Ñ[œÝ\™Uš\ÚX›JWÚÛ™ÔÕ•X›K›ÝËSÑJNÂ‚BB_B‚B_B‚BZYˆ
+WÛÔÕ”[™[™ÑY]›ÝÈH	‰ˆWÛÔÕ”[™[™ÑY]ÛÛ[[ˆˆ
+HÂ‚BBXÛÛœÝ[›ÝÈHWÛÔÕ”[™[™ÑY]›ÝÎÂ‚BBXÛÛœÝ[ÛÛ[[ˆHWÛÔÕ”[™[™ÑY]ÛÛ[[ŽÂ‚BB[WÛÔÕ”[™[™ÑY]›ÝÈHWÛÔÕ”[™[™ÑY]ÛÛ[[ˆHLNÂ‚BBP™YÚ[ÔÕÙ[Y]
+›ÝËÛÛ[[ŠNÂ‚B_B‚B\™]\›ŽÂ‚_B‚]žHÂ‚BZYˆ
+[WÜÔÕ•X›T]Y\žTÙ\šXÙJHWÜÔÕ•X›T]Y\žTÙ\šXÙHHÝŽ›XZÙWÝ[š\]YOÜÝX›NŽÔÕ•X›T]Y\žTÙ\šXÙOŠ
+NÂ‚_HØ]Ú
+‹‹ŠHÂ‚BTÙ[™Ý]\ÓY\ÜØYÙJÔÕˆ8àk¹.)¸àny¦ïøàb;ï#ùíg¸à¢º/¯8àoøà¤ºe¢ùiâøàiøàcxào¸àføà¤øàiøàeøàgøà ˆŠNÂ‚B\™]\›ŽÂ‚_B‚XÛÛœÝÝŽ™XÝÜÜÝX›NŽ”ÛÜÙ^OˆÛÜÙ^\ÈHWÝÔÕ”ÛÜÙ^\ÎÂ‚XÛÛœÝÑY]ØÊˆØÝ[Y[HÙ]ØÝ[Y[
+
+NÂ‚XÛÛœÝÝŽZ[ÝØÝ[Y[YHÝ]X×ØØ\ÝÝŽZ[ÝŠ™Z[\œ™]ØØ\ÝÝŽZ[—ÝŠØÝ[Y[
+JNÂ‚XÛÛœÝÝŽZ[Ý™\œÚ[ÛˆHWØÜÝ•X›S[Ù[O‘ØÝ[Y[™\œÚ[ÛŠ
+NÂ‚XÛÛœÝÓ‘™\Ý[Ú[™ÝÈHÙ]Û™
+
+NÂ‚]žHÂ‚B[WÜÔÕ•X›T]Y\žTÙ\šXÙKO”ØÚY[JØÝ[Y[Y™\œÚ[Û‹WØÜÝ•X›TÛ˜\ÚÝWØÔÕ’\ÒXY\‹‚BB[WÝÔÕ‘š[\œËWØÜÝ‘š[\“ÙÚXËÝŽ›[Ý™JÛÜÙ^\ÊK‚BBVÝ\Ë™\Ý[Ú[™ÝË™\]Y\ÝÚÙ[—JÜÝX›NŽ•X›T]Y\žT™\Ý[™\Ý[
+HÂ‚BBB\™\Ý[œ™\]Y\ÝÚÙ[ˆH™\]Y\ÝÚÙ[ŽÂ‚BBB^Â‚BBBB\ÝŽ›ØÚ×ÙÝX\™ÝŽ›]]^ˆØÚÊWØÜÝ•X›T]Y\žSXZ[›Þ]]^
+NÂ‚BBBB[WØÜÝ•X›T]Y\žSXZ[›ÞHÝŽ›[Ý™J™\Ý[
+NÂ‚BBB_B‚BBBZYˆ
+NŽ”ÜÝY\ÜØYÙJ™\Ý[Ú[™ÝËVUÓWÐÔÕ—ÕP“WÔUQT–WÔ‘TÕS
+JHÂ‚BBBB\ÝŽ›ØÚ×ÙÝX\™ÝŽ›]]^ˆØÚÊWØÜÝ•X›T]Y\žSXZ[›Þ]]^
+NÂ‚BBBB[WØÜÝ•X›T]Y\žSXZ[›Þœ™\Ù]
+
+NÂ‚BBB_B‚BB_JNÂ‚_HØ]Ú
+‹‹ŠHÂ‚BTÙ[™Ý]\ÓY\ÜØYÙJÔÕˆ8àk¹.)¸àny¦ïøàb;ï#ùíg¸à¢º/¯8àoú) y¬`¸à¤¹/g9¢$8àiøàcxào¸àføà¤øàiøàeøàgøà ˆŠNÂ‚_BŸB‚›ÚYÑY]Û™ŽXØÙ\ÔÕ•X›T]Y\žT™\Ý[
+
+BžÂ‚\ÝŽ›Ü[Û˜[ÜÝX›NŽ•X›T]Y\žT™\Ý[ˆ™\Ý[Â‚^Â‚B\ÝŽ›ØÚ×ÙÝX\™ÝŽ›]]^ˆØÚÊWØÜÝ•X›T]Y\žSXZ[›Þ]]^
+NÂ‚B\™\Ý[œÝØ\
+WØÜÝ•X›T]Y\žSXZ[›Þ
+NÂ‚_B‚ZYˆ
+[WØÔÕ•X›S[ÙH\™\Ý[
+H™]\›ŽÂ‚XÛÛœÝÑY]ØÊˆØÝ[Y[HÙ]ØÝ[Y[
+
+NÂ‚XÛÛœÝÝŽZ[ÝØÝ[Y[YHÝ]X×ØØ\ÝÝŽZ[ÝŠ™Z[\œ™]ØØ\ÝÝŽZ[—ÝŠØÝ[Y[
+JNÂ‚ZYˆ
+YØÝ[Y[™\Ý[Oœ™\]Y\ÝÚÙ[ˆOHWÝPÔÕ”]Y\žQÙ[™\˜][Ûˆ‚B\™\Ý[O™ØÝ[Y[YOHØÝ[Y[Y[WØÜÝ•X›S[Ù[‚B\™\Ý[O™ØÝ[Y[™\œÚ[ÛˆOHØÝ[Y[O›WÝPÝ\›Þ[^™\œÚ[Ûˆ‚B\™\Ý[O™ØÝ[Y[™\œÚ[ÛˆOHWØÜÝ•X›S[Ù[O‘ØÝ[Y[™\œÚ[ÛŠ
+JH™]\›ŽÂ‚ZYˆ
+™\Ý[O™˜Z[Y
+HÂ‚B[WÛÔÕ”ÛÜ[™[™ÔÛÝ\˜ÙT›ÝÈHLNÂ‚B[WÛÔÕ”[™[™ÑY]›ÝÈHWÛÔÕ”[™[™ÑY]ÛÛ[[ˆHLNÂ‚B[WÝPÔÕ•˜[Y][Û”[™[™ÓÙ™œÙ]HÝ]X×ØØ\ÝÝŽœÚ^™WÝŠLJNÂ‚BTÙ[™Ý]\ÓY\ÜØYÙJÔÕˆ8àk¹.)¸àny¦ïøàb8àjùi,y¥eøàeøào¸àeøàgøà º(j9é.ºh!¸àkùi"y¦í8àeøài¸àa8ào¸àføà¤øà ˆŠNÂ‚B\™]\›ŽÂ‚_B‚ZYˆ
+™\Ý[OšY]ÓÜ™\‹š[˜[Yš[\ˆOHÝ]X×ØØ\ÝÝŽœÚ^™WÝŠLJJHÂ‚B[WÛÔÕ”ÛÜ[™[™ÔÛÝ\˜ÙT›ÝÈHLNÂ‚B[WÛÔÕ”[™[™ÑY]›ÝÈHWÛÔÕ”[™[™ÑY]ÛÛ[[ˆHLNÂ‚B[WÝPÔÕ•˜[Y][Û”[™[™ÓÙ™œÙ]HÝ]X×ØØ\ÝÝŽœÚ^™WÝŠLJNÂ‚BTÙ[™Ý]\ÓY\ÜØYÙJÔÕˆ8àk¹«hú)£ú(j9ãï¸ào¸àgøàkù¥l9`)8àåxà¨øàêøà¯øàï9§hy.í¸à¤¹è®º*£xàeøài¸àcøàh8àexàa8à ˆŠNÂ‚B\™]\›ŽÂ‚_B‚[WØÔÕ•X›UšY]ÓÜ™\’Y[]HH™\Ý[OšY]ÓÜ™\‹šY[]NÂ‚[WÝÔÕ•X›UšY]Ô›ÝÜÈHÝŽ›[Ý™J™\Ý[OšY]ÓÜ™\‹œ›ÝÜÊNÂ‚X›ÛÛ[˜[Y›ÝÜÈH[WØÔÕ•X›UšY]ÓÜ™\’Y[]H	‰‚‚B[WÝÔÕ•X›UšY]Ô›ÝÜËœÚ^™J
+HˆWØÜÝ•X›S[Ù[O”›ÝÐÛÝ[
+
+NÂ‚ZYˆ
+[WØÔÕ•X›UšY]ÓÜ™\’Y[]H	‰ˆZ[˜[Y›ÝÜÊHÂ‚BZ[˜[Y›ÝÜÈHÝŽ˜[žWÛÙŠWÝÔÕ•X›UšY]Ô›ÝÜË˜™YÚ[Š
+KWÝÔÕ•X›UšY]Ô›ÝÜË™[™
+
+K‚BBVÝ\×JÝŽœÚ^™WÝ›ÝÊHÈ™]\›ˆ›ÝÈHWØÜÝ•X›S[Ù[O”›ÝÐÛÝ[
+
+NÈJNÂ‚_B‚ZYˆ
+[˜[Y›ÝÜÊHÂ‚B[WÝÔÕ•X›UšY]Ô›ÝÜË˜ÛX\Š
+NÂ‚B[WØÔÕ•X›UšY]ÓÜ™\’Y[]HHYNÂ‚BTÙ[™Ý]\ÓY\ÜØYÙJÔÕˆ8àkº(j9é.ºh!¸à¤º`jyå*8àiøàcxào¸àføà¤øàiøàeøàgøà ¹a`øàkºh!¹n£øà¤º(j9é.¸àeøào¸àfxà ˆŠNÂ‚_B‚XÛÛœÝÝŽœÚ^™WÝ\Ü^PÛÝ[HWØÔÕ•X›UšY]ÓÜ™\’Y[]B‚BOÈWØÜÝ•X›S[Ù[O”›ÝÐÛÝ[
+
+HˆWÝÔÕ•X›UšY]Ô›ÝÜËœÚ^™J
+NÂ‚S\ÝšY]×ÔÙ]][PÛÝ[^
+WÚÛ™ÔÕ•X›KÝ]X×ØØ\Ý[Š\Ü^PÛÝ[
+K‚BS”ÒPÑ—Ó“ÒS•SQUPS”ÒPÑ—Ó“ÔÐÔ“Ó
+NÂ‚U\]PÔÕ”ÛÜ[™XØ]ÜŠ
+NÂ‚NŽ’[˜[Y]T™XÝ
+WÚÛ™ÔÕ•X›K[‹•QJNÂ‚TÙ[™Ý]\ÓY\ÜØYÙJ
+º(j9é.¹.í¹¥lˆ
+ÈÝŽ×ÝÜÝš[™Ê\Ü^PÛÝ[
+H
+Èˆ9.íˆÈ9aj9.í¹¥lˆ
+Â‚B\ÝŽ×ÝÜÝš[™ÊWØÜÝ•X›S[Ù[O”›ÝÐÛÝ[
+
+JH
+Èˆ9.íˆŠK˜×ÜÝŠ
+JNÂ‚ZYˆ
+WÛÔÕ”ÛÜ[™[™ÔÛÝ\˜ÙT›ÝÈH
+HÂ‚BXÛÛœÝÝŽœÚ^™WÝÛÝ\˜ÙT›ÝÈHÝ]X×ØØ\ÝÝŽœÚ^™WÝŠWÛÔÕ”ÛÜ[™[™ÔÛÝ\˜ÙT›ÝÊNÂ‚B[WÛÔÕ”ÛÜ[™[™ÔÛÝ\˜ÙT›ÝÈHLNÂ‚BZ[\Ü^T›ÝÈHLNÂ‚BZYˆ
+WØÔÕ•X›UšY]ÓÜ™\’Y[]JHÂ‚BBY\Ü^T›ÝÈHÝ]X×ØØ\Ý[ŠÛÝ\˜ÙT›ÝÊNÂ‚B_H[ÙHÂ‚BBXÛÛœÝ]]È]HÝŽ™š[™
+WÝÔÕ•X›UšY]Ô›ÝÜË˜™YÚ[Š
+KWÝÔÕ•X›UšY]Ô›ÝÜË™[™
+
+KÛÝ\˜ÙT›ÝÊNÂ‚BBZYˆ
+]OHWÝÔÕ•X›UšY]Ô›ÝÜË™[™
+
+JH\Ü^T›ÝÈHÝ]X×ØØ\Ý[Š]HWÝÔÕ•X›UšY]Ô›ÝÜË˜™YÚ[Š
+JNÂ‚B_B‚BS\ÝšY]×ÔÙ]][TÝ]JWÚÛ™ÔÕ•X›KLK’T×Ñ“ÐÕTÑQ’T×ÔÑSPÕQ
+NÂ‚BZYˆ
+\Ü^T›ÝÈH
+HÂ‚BBS\ÝšY]×ÔÙ]][TÝ]JWÚÛ™ÔÕ•X›K\Ü^T›ÝË’T×Ñ“ÐÕTÑQ’T×ÔÑSPÕQ’T×Ñ“ÐÕTÑQ’T×ÔÑSPÕQ
+NÂ‚BBS\ÝšY]×Ñ[œÝ\™Uš\ÚX›JWÚÛ™ÔÕ•X›K\Ü^T›ÝËSÑJNÂ‚B_B‚_B‚ZYˆ
+WÛÔÕ”[™[™ÑY]›ÝÈH	‰ˆWÛÔÕ”[™[™ÑY]ÛÛ[[ˆˆ
+HÂ‚BXÛÛœÝÝŽœÚ^™WÝÛÝ\˜ÙT›ÝÈHÝ]X×ØØ\ÝÝŽœÚ^™WÝŠWÛÔÕ”[™[™ÑY]›ÝÊNÂ‚BZ[\Ü^T›ÝÈHLNÂ‚BZYˆ
+WØÔÕ•X›UšY]ÓÜ™\’Y[]JHÂ‚BBY\Ü^T›ÝÈHÝ]X×ØØ\Ý[ŠÛÝ\˜ÙT›ÝÊNÂ‚B_H[ÙHÂ‚BBXÛÛœÝ]]È]HÝŽ™š[™
+WÝÔÕ•X›UšY]Ô›ÝÜË˜™YÚ[Š
+KWÝÔÕ•X›UšY]Ô›ÝÜË™[™
+
+KÛÝ\˜ÙT›ÝÊNÂ‚BBZYˆ
+]OHWÝÔÕ•X›UšY]Ô›ÝÜË™[™
+
+JH\Ü^T›ÝÈHÝ]X×ØØ\Ý[Š]HWÝÔÕ•X›UšY]Ô›ÝÜË˜™YÚ[Š
+JNÂ‚B_B‚BXÛÛœÝ[ÛÛ[[ˆHWÛÔÕ”[™[™ÑY]ÛÛ[[ŽÂ‚B[WÛÔÕ”[™[™ÑY]›ÝÈHWÛÔÕ”[™[™ÑY]ÛÛ[[ˆHLNÂ‚BZYˆ
+\Ü^T›ÝÈH
+HÂ‚BBS\ÝšY]×ÔÙ]][TÝ]JWÚÛ™ÔÕ•X›K\Ü^T›ÝË’T×Ñ“ÐÕTÑQ’T×ÔÑSPÕQ’T×Ñ“ÐÕTÑQ’T×ÔÑSPÕQ
+NÂ‚BBS\ÝšY]×Ñ[œÝ\™Uš\ÚX›JWÚÛ™ÔÕ•X›K\Ü^T›ÝËSÑJNÂ‚BBP™YÚ[ÔÕÙ[Y]
+\Ü^T›ÝËÛÛ[[ŠNÂ‚B_B‚_B‚ZYˆ
+WÝPÔÕ•˜[Y][Û”[™[™ÓÙ™œÙ]OHÝ]X×ØØ\ÝÝŽœÚ^™WÝŠLJJHÂ‚BXÛÛœÝÝŽœÚ^™WÝ^Ù™œÙ]HWÝPÔÕ•˜[Y][Û”[™[™ÓÙ™œÙ]Â‚B[WÝPÔÕ•˜[Y][Û”[™[™ÓÙ™œÙ]HÝ]X×ØØ\ÝÝŽœÚ^™WÝŠLJNÂ‚BQÛÕÐÔÕ•˜[Y][Û‘XYÛ›ÜÝXÊ^Ù™œÙ]
+NÂ‚_BŸB‚›ÚYÑY]Û™Ž”ÚÝÐÔÕ‘š[\“Y[JÝŽœÚ^™WÝÛÛ[[‹ÒS•ØÜ™Y[”Ú[
+BžÂ‚ZYˆ
+[WØÔÕ•X›S[ÙH[WØÜÝ•X›S[Ù[ÛÛ[[ˆHWØÜÝ•X›S[Ù[OÛÛ[[ÛÝ[
+
+JH™]\›ŽÂ‚Y[[HˆRS•Â‚BQš[\ÛÛZ[œÈHKš[\“›ÝÛÛZ[œËš[\‘\]X[Ëš[\”Ý\Ëš[\‘[™Ë‚BQš[\”™YÙ^š[\“[X™\‘Ü™X]\‹š[\“[X™\“\ÜËš[\“[X™\‘\]X[‚BQš[\‘[\Kš[\“›Û‘[\Kš[\ÛX\ÛÛ[[‹š[\ÛX\[š[\•ÙÙÛSÙÚXË‚BTÛÜÝš[™ËÛÜ[Y\šXËÛÜ]KÛÜ˜]\˜[ÛÜ™[[Ý™PÛÛ[[‹ÛÜÛX\[‚_NÂ‚RQS•HY[HHŽÜ™X]TÜ\Y[J
+NÂ‚ZYˆ
+[Y[JH™]\›ŽÂ‚XÛÛœÝÝŽÜÝš[™È]HHWØÜÝ•X›S[Ù[OÛÛ[[•]JÛÛ[[ŠNÂ‚XÛÛœÝÝŽÜÝš[™È]S[™HH¹b%øà#ˆ
+È]H
+È¸à#HŽÂ‚NŽ\[™Y[UÊY[KQ—ÔÕ’S‘ÈQ—ÑÔVQQ]S[™K˜×ÜÝŠ
+JNÂ‚NŽ\[™Y[UÊY[KQ—ÔÑTTUÔ‹[ŠNÂ‚NŽ\[™Y[UÊY[KQ—ÔÕ’S‘Ëš[\ÛÛZ[œË¹«(xà¤¹d*øà ‹‹ˆŠNÂ‚NŽ\[™Y[UÊY[KQ—ÔÕ’S‘Ëš[\“›ÝÛÛZ[œË¹«(xà¤¹d*øào¸àj¸àa‹‹ˆŠNÂ‚NŽ\[™Y[UÊY[KQ—ÔÕ’S‘Ëš[\‘\]X[Ë¹k£9aj9. :!í‹‹ˆŠNÂ‚NŽ\[™Y[UÊY[KQ—ÔÕ’S‘Ëš[\”Ý\Ë¹«(xàiùiâøào¸à¢Ë‹‹ˆŠNÂ‚NŽ\[™Y[UÊY[KQ—ÔÕ’S‘Ëš[\‘[™Ë¹«(xàiùí`¸à£øà¢Ë‹‹ˆŠNÂ‚NŽ\[™Y[UÊY[KQ—ÔÕ’S‘Ëš[\”™YÙ^¹«hú)£ú(j9ãï‹‹‹ˆŠNÂ‚NŽ\[™Y[UÊY[KQ—ÔÑTTUÔ‹[ŠNÂ‚NŽ\[™Y[UÊY[KQ—ÔÕ’S‘Ëš[\“[X™\‘Ü™X]\‹¹¥l9`)8àc9«(xà¢8à¢¹i)øàcxàa‹‹ˆŠNÂ‚NŽ\[™Y[UÊY[KQ—ÔÕ’S‘Ëš[\“[X™\“\ÜË¹¥l9`)8àc9«(xà¢8à¢¹l#øàexàa‹‹ˆŠNÂ‚NŽ\[™Y[UÊY[KQ—ÔÕ’S‘Ëš[\“[X™\‘\]X[¹¥l9`)8àc9«(xàj9ëbxàeøàa‹‹ˆŠNÂ‚NŽ\[™Y[UÊY[KQ—ÔÕ’S‘Ëš[\‘[\K¹ên¹«!ŠNÂ‚NŽ\[™Y[UÊY[KQ—ÔÕ’S‘Ëš[\“›Û‘[\K¹ên¹«!9.éyi%ˆŠNÂ‚NŽ\[™Y[UÊY[KQ—ÔÑTTUÔ‹[ŠNÂ‚NŽ\[™Y[UÊY[KQ—ÔÕ’S‘Ëš[\ÛX\ÛÛ[[‹¸àdøàk¹b%øàk¹§hy.í¸à¤º)èúfiŠNÂ‚NŽ\[™Y[UÊY[KQ—ÔÕ’S‘Ëš[\ÛX\[¸àfxànxài¸àk¹§hy.í¸à¤º)èúfiŠNÂ‚NŽ\[™Y[UÊY[KQ—ÔÕ’S‘Ëš[\•ÙÙÛSÙÚXË‚B[WØÜÝ‘š[\“ÙÚXÈOHÜÝX›NŽ‘š[\“ÙÚXÎŽ“Ü‚‚BBOÈº)!ù¥l9§hy.í¸à¤ˆS‘8àiùíd9d"ˆˆº)!ù¥l9§hy.í¸à¤ˆÔˆ8àiùíd9d"ŠNÂ‚NŽ\[™Y[UÊY[KQ—ÔÑTTUÔ‹[ŠNÂ‚NŽ\[™Y[UÊY[KQ—ÔÕ’S‘ÈQ—ÑÔVQQ¹.)¸àny¦ïøàb;ï"ÚY
+øà«øàê¸ààøà«øàiú)!ù¥l9b%ûï"HŠNÂ‚NŽ\[™Y[UÊY[KQ—ÔÕ’S‘ËÛÜÝš[™Ë¹¥¡ùkeùb%øàk¹¦!úh!¸àiù.)¸àny¦ïøàbŠNÂ‚NŽ\[™Y[UÊY[KQ—ÔÕ’S‘ËÛÜ[Y\šXË¹¥l9`)8àk¹¦!úh!¸àiù.)¸àny¦ïøàbŠNÂ‚NŽ\[™Y[UÊY[KQ—ÔÕ’S‘ËÛÜ]K¹¥éy.æ8àk¹¦!úh!¸àiù.)¸àny¦ïøàbŠNÂ‚NŽ\[™Y[UÊY[KQ—ÔÕ’S‘ËÛÜ˜]\˜[º!ê¹á-ºh!¸àk¹¦!úh!¸àiù.)¸àny¦ïøàbŠNÂ‚NŽ\[™Y[UÊY[KQ—ÔÕ’S‘ËÛÜ™[[Ý™PÛÛ[[‹¸àdøàk¹b%øà¤¹.)¸àny¦ïøàb9§hy.í¸àbøà¢yi%¸àfHŠNÂ‚NŽ\[™Y[UÊY[KQ—ÔÕ’S‘ËÛÜÛX\[¹.)¸àny¦ïøàb8à¤º)èúfiŠNÂ‚XÛÛœÝ]]È^\Ý[™ÈHÝŽ™š[™ÚYŠWÝÔÕ‘š[\œË˜™YÚ[Š
+KWÝÔÕ‘š[\œË™[™
+
+K‚BVØÛÛ[[—JÛÛœÝÜÝX›NŽ‘š[\‰ˆš[\ŠHÈ™]\›ˆš[\‹˜ÛÛ[[ˆOHÛÛ[[ŽÈJNÂ‚NŽ‘[˜X›SY[R][JY[Kš[\ÛX\ÛÛ[[‹Q—Ð–PÓÓSPS‘‚BJ^\Ý[™ÈOHWÝÔÕ‘š[\œË™[™
+
+HÈQ—ÑÔVQQˆQ—ÑSP“Q
+JNÂ‚NŽ‘[˜X›SY[R][JY[Kš[\ÛX\[Q—Ð–PÓÓSPS‘‚BJWÝÔÕ‘š[\œË™[\J
+HÈQ—ÑÔVQQˆQ—ÑSP“Q
+JNÂ‚NŽÚXÚÓY[R][JY[Kš[\•ÙÙÛSÙÚXËQ—Ð–PÓÓSPS‘‚BJWØÜÝ‘š[\“ÙÚXÈOHÜÝX›NŽ‘š[\“ÙÚXÎŽ“ÜˆÈQ—ÐÒPÒÑQˆQ—ÕSÒPÒÑQ
+JNÂ‚XÛÛœÝRS•ÛÛ[X[™HŽ•˜XÚÔÜ\Y[JY[KWÔ‘UT“ÓQWÓ“Ó“ÕQ–HWÔ’QÒ•UÓ‹‚B\ØÜ™Y[”Ú[žØÜ™Y[”Ú[žKÙ]Û™
+
+K[ŠNÂ‚NŽ‘\Ý›ÞSY[JY[JNÂ‚ZYˆ
+ÛÛ[X[™HÛÜÝš[™È	‰ˆÛÛ[X[™HÛÜÛX\[
+HÂ‚BZYˆ
+ÛÛ[X[™OHÛÜÛX\[
+HÂ‚BB[WÝÔÕ”ÛÜÙ^\Ë˜ÛX\Š
+NÂ‚B_H[ÙHYˆ
+ÛÛ[X[™OHÛÜ™[[Ý™PÛÛ[[ŠHÂ‚BB[WÝÔÕ”ÛÜÙ^\Ë™\˜\ÙJÝŽœ™[[Ý™WÚYŠWÝÔÕ”ÛÜÙ^\Ë˜™YÚ[Š
+KWÝÔÕ”ÛÜÙ^\Ë™[™
+
+K‚BBBVØÛÛ[[—JÛÛœÝÜÝX›NŽ”ÛÜÙ^IˆÙ^JHÈ™]\›ˆÙ^K˜ÛÛ[[ˆOHÛÛ[[ŽÈJKWÝÔÕ”ÛÜÙ^\Ë™[™
+
+JNÂ‚B_H[ÙHÂ‚BBXÛÛœÝÜÝX›NŽ”ÛÜÚ[™Ú[™HÛÛ[X[™OHÛÜ[Y\šXÈÈÜÝX›NŽ”ÛÜÚ[™Ž“[Y\šXÂ‚BBBNˆÛÛ[X[™OHÛÜ]HÈÜÝX›NŽ”ÛÜÚ[™Ž‘]B‚BBBNˆÛÛ[X[™OHÛÜ˜]\˜[ÈÜÝX›NŽ”ÛÜÚ[™Ž“˜]\˜[ˆÜÝX›NŽ”ÛÜÚ[™Ž”Ýš[™ÎÂ‚BBX]]ÈÙ^HHÝŽ™š[™ÚYŠWÝÔÕ”ÛÜÙ^\Ë˜™YÚ[Š
+KWÝÔÕ”ÛÜÙ^\Ë™[™
+
+K‚BBBVØÛÛ[[—JÛÛœÝÜÝX›NŽ”ÛÜÙ^Iˆ][JHÈ™]\›ˆ][K˜ÛÛ[[ˆOHÛÛ[[ŽÈJNÂ‚BBZYˆ
+Ù^HOHWÝÔÕ”ÛÜÙ^\Ë™[™
+
+JHÂ‚BBB[WÝÔÕ”ÛÜÙ^\Ëš[œÙ\
+WÝÔÕ”ÛÜÙ^\Ë˜™YÚ[Š
+KÈÛÛ[[‹Ú[™˜[ÙHJNÂ‚BB_H[ÙHÂ‚BBBXÜÝX›NŽ”ÛÜÙ^H\]YH
+šÙ^NÂ‚BBB]\]YšÚ[™HÚ[™Â‚BBB]\]Y™\ØÙ[™[™ÈH˜[ÙNÂ‚BBB[WÝÔÕ”ÛÜÙ^\Ë™\˜\ÙJÙ^JNÂ‚BBB[WÝÔÕ”ÛÜÙ^\Ëš[œÙ\
+WÝÔÕ”ÛÜÙ^\Ë˜™YÚ[Š
+K\]Y
+NÂ‚BB_B‚B_B‚BXÛÛœÝ[›ØÝ\ÙY›ÝÈH\ÝšY]×ÑÙ]™^][JWÚÛ™ÔÕ•X›KLK“’WÑ“ÐÕTÑQ
+NÂ‚B[WÛÔÕ”ÛÜ[™[™ÔÛÝ\˜ÙT›ÝÈH›ØÝ\ÙY›ÝÈH‚BBOÈÝ]X×ØØ\Ý[ŠÔÕ”ÛÝ\˜ÙT›ÝÊÝ]X×ØØ\ÝÝŽœÚ^™WÝŠ›ØÝ\ÙY›ÝÊJJHˆLNÂ‚B[WÛÔÕ”[™[™ÑY]›ÝÈHWÛÔÕ”[™[™ÑY]ÛÛ[[ˆHLNÂ‚BU\]PÔÕ”ÛÜ[™XØ]ÜŠ
+NÂ‚BTØÚY[PÔÕ•X›T]Y\žJ
+NÂ‚B\™]\›ŽÂ‚_B‚‚XÜÝX›NŽ‘š[\ˆš[\ŽÂ‚Yš[\‹˜ÛÛ[[ˆHÛÛ[[ŽÂ‚X›ÛÛ™YYÕ˜[YHHYNÂ‚\ÝÚ]Ú
+ÛÛ[X[™
+HÂ‚XØ\ÙHš[\ÛÛZ[œÎˆš[\‹›ÜHÜÝX›NŽ‘š[\“Ü\˜]ÜŽŽÛÛZ[œÎÈœ™XZÎÂ‚XØ\ÙHš[\“›ÝÛÛZ[œÎˆš[\‹›ÜHÜÝX›NŽ‘š[\“Ü\˜]ÜŽŽ“›ÝÛÛZ[œÎÈœ™XZÎÂ‚XØ\ÙHš[\‘\]X[Îˆš[\‹›ÜHÜÝX›NŽ‘š[\“Ü\˜]ÜŽŽ‘\]X[ÎÈœ™XZÎÂ‚XØ\ÙHš[\”Ý\Îˆš[\‹›ÜHÜÝX›NŽ‘š[\“Ü\˜]ÜŽŽ”Ý\ÕÚ]Èœ™XZÎÂ‚XØ\ÙHš[\‘[™Îˆš[\‹›ÜHÜÝX›NŽ‘š[\“Ü\˜]ÜŽŽ‘[™ÕÚ]Èœ™XZÎÂ‚XØ\ÙHš[\”™YÙ^ˆš[\‹›ÜHÜÝX›NŽ‘š[\“Ü\˜]ÜŽŽ”™YÙ^Èœ™XZÎÂ‚XØ\ÙHš[\“[X™\‘Ü™X]\Žˆš[\‹›ÜHÜÝX›NŽ‘š[\“Ü\˜]ÜŽŽ“[X™\‘Ü™X]\ŽÈœ™XZÎÂ‚XØ\ÙHš[\“[X™\“\ÜÎˆš[\‹›ÜHÜÝX›NŽ‘š[\“Ü\˜]ÜŽŽ“[X™\“\ÜÎÈœ™XZÎÂ‚XØ\ÙHš[\“[X™\‘\]X[ˆš[\‹›ÜHÜÝX›NŽ‘š[\“Ü\˜]ÜŽŽ“[X™\‘\]X[Èœ™XZÎÂ‚XØ\ÙHš[\‘[\Nˆš[\‹›ÜHÜÝX›NŽ‘š[\“Ü\˜]ÜŽŽ‘[\NÈ™YYÕ˜[YHH˜[ÙNÈœ™XZÎÂ‚XØ\ÙHš[\“›Û‘[\Nˆš[\‹›ÜHÜÝX›NŽ‘š[\“Ü\˜]ÜŽŽ“›Û‘[\NÈ™YYÕ˜[YHH˜[ÙNÈœ™XZÎÂ‚XØ\ÙHš[\ÛX\ÛÛ[[Ž‚‚B[WÝÔÕ‘š[\œË™\˜\ÙJÝŽœ™[[Ý™WÚYŠWÝÔÕ‘š[\œË˜™YÚ[Š
+KWÝÔÕ‘š[\œË™[™
+
+K‚BBVØÛÛ[[—JÛÛœÝÜÝX›NŽ‘š[\‰ˆ][JHÈ™]\›ˆ][K˜ÛÛ[[ˆOHÛÛ[[ŽÈJKWÝÔÕ‘š[\œË™[™
+
+JNÂ‚BXœ™XZÎÂ‚XØ\ÙHš[\ÛX\[‚‚B[WÝÔÕ‘š[\œË˜ÛX\Š
+NÂ‚BXœ™XZÎÂ‚XØ\ÙHš[\•ÙÙÛSÙÚXÎ‚‚B[WØÜÝ‘š[\“ÙÚXÈHWØÜÝ‘š[\“ÙÚXÈOHÜÝX›NŽ‘š[\“ÙÚXÎŽ[™‚BBOÈÜÝX›NŽ‘š[\“ÙÚXÎŽ“ÜˆˆÜÝX›NŽ‘š[\“ÙÚXÎŽ[™Â‚BXœ™XZÎÂ‚YY˜][‚‚B\™]\›ŽÂ‚_B‚ZYˆ
+™YYÕ˜[YH	‰ˆÛÛ[X[™OHš[\ÛX\ÛÛ[[ˆ	‰ˆÛÛ[X[™OHš[\ÛX\[	‰‚‚BXÛÛ[X[™OHš[\•ÙÙÛSÙÚXÊHÂ‚BUÐÒTˆ˜[YVÍLL—^ßNÂ‚BZYˆ
+^\Ý[™ÈOHWÝÔÕ‘š[\œË™[™
+
+JHÂ‚BB]ØÜÛ˜ÜWÜÊ˜[YK^\Ý[™ËO˜[YK˜×ÜÝŠ
+KÕ•SÐUJNÂ‚B_B‚BPÑÒ[œ]HX[ÙÎÂ‚BZYˆ
+YX[ÙË‘Ó[Ù[
+ÑY]\Ž™Ù][œÝ[˜ÙJ
+KO‘Ù]\[œÝ[˜ÙJ
+KÙ]Û™
+
+K‚BBSÔÕ¸àåxà¨øàêøà¯øàï‹¸àåxà¨øàêøà¯øàï9`)8à¤¹aiyb¦øàeøài¸àcøàh8àexàa8à ˆ‹‚BBWØÛÝ[ÙŠ˜[YJHHK˜[YJJH™]\›ŽÂ‚BYš[\‹˜[YHH˜[YNÂ‚B[WÝÔÕ‘š[\œË™\˜\ÙJÝŽœ™[[Ý™WÚYŠWÝÔÕ‘š[\œË˜™YÚ[Š
+KWÝÔÕ‘š[\œË™[™
+
+K‚BBVØÛÛ[[—JÛÛœÝÜÝX›NŽ‘š[\‰ˆ][JHÈ™]\›ˆ][K˜ÛÛ[[ˆOHÛÛ[[ŽÈJKWÝÔÕ‘š[\œË™[™
+
+JNÂ‚B[WÝÔÕ‘š[\œËœ\ÚØ˜XÚÊÝŽ›[Ý™Jš[\ŠJNÂ‚_H[ÙHYˆ
+[™YYÕ˜[YJHÂ‚B[WÝÔÕ‘š[\œË™\˜\ÙJÝŽœ™[[Ý™WÚYŠWÝÔÕ‘š[\œË˜™YÚ[Š
+KWÝÔÕ‘š[\œË™[™
+
+K‚BBVØÛÛ[[—JÛÛœÝÜÝX›NŽ‘š[\‰ˆ][JHÈ™]\›ˆ][K˜ÛÛ[[ˆOHÛÛ[[ŽÈJKWÝÔÕ‘š[\œË™[™
+
+JNÂ‚B[WÝÔÕ‘š[\œËœ\ÚØ˜XÚÊÝŽ›[Ý™Jš[\ŠJNÂ‚_B‚XÛÛœÝ[›ØÝ\ÙY›ÝÈH\ÝšY]×ÑÙ]™^][JWÚÛ™ÔÕ•X›KLK“’WÑ“ÐÕTÑQ
+NÂ‚[WÛÔÕ”ÛÜ[™[™ÔÛÝ\˜ÙT›ÝÈH›ØÝ\ÙY›ÝÈH‚BOÈÝ]X×ØØ\Ý[ŠÔÕ”ÛÝ\˜ÙT›ÝÊÝ]X×ØØ\ÝÝŽœÚ^™WÝŠ›ØÝ\ÙY›ÝÊJJHˆLNÂ‚[WÛÔÕ”[™[™ÑY]›ÝÈHWÛÔÕ”[™[™ÑY]ÛÛ[[ˆHLNÂ‚TØÚY[PÔÕ•X›T]Y\žJ
+NÂ‚TÙ[™Ý]\ÓY\ÜØYÙJ
+ÔÕˆ8àåxà¨øàêøà¯øàïˆˆ
+ÈÝŽ×ÝÜÝš[™ÊWÝÔÕ‘š[\œËœÚ^™J
+JH
+Èˆ9b%ÈŠK˜×ÜÝŠ
+JNÂŸB‚›ÚYÑY]Û™Ž”ÚÝÐÔÕÛÛ[[“Y[Q›ÜÝ\œ™[ÛÛ[[Š
+BžÂ‚ZYˆ
+[WØÔÕ•X›S[ÙH[WØÜÝ•X›S[Ù[WØÜÝ•X›S[Ù[OÛÛ[[ÛÝ[
+
+HOH
+HÂ‚BTÙ[™Ý]\ÓY\ÜØYÙJÔÕˆ8àá¸àï8àå¸àêú(j9é.¸àjùb!øà¢¹¦ïøàb8ài¸àcøàh8àexàa8à ˆŠNÂ‚B\™]\›ŽÂ‚_B‚XÛÛœÝ[ÛÛ[[ˆHÝŽ˜Û[\
+WÛÔÕÝ\œ™[ÛÛ[[‹K‚B\Ý]X×ØØ\Ý[ŠWØÜÝ•X›S[Ù[OÛÛ[[ÛÝ[
+
+JJHHNÂ‚TÒS•ØÜ™Y[”Ú[ßNÂ‚NŽ‘Ù]Ý\œÛÜ”ÜÊ	œØÜ™Y[”Ú[
+NÂ‚TÚÝÐÔÕ‘š[\“Y[JÝ]X×ØØ\ÝÝŽœÚ^™WÝŠÛÛ[[ŠKØÜ™Y[”Ú[
+NÂŸB‚›ÚYÑY]Û™Ž•\]PÔÕ”Ù[XÝ[Û”Ý]\ÝXÜÊ
+BžÂ‚ZYˆ
+[WØÔÕ•X›S[ÙH[WÚÛ™ÔÕ•X›H[WØÜÝ•X›S[Ù[WÛÔÕÝ\œ™[ÛÛ[[ˆH
+H™]\›ŽÂ‚XÛÛœÝ[Ù[XÝYÛÝ[H\ÝšY]×ÑÙ]Ù[XÝYÛÝ[
+WÚÛ™ÔÕ•X›JNÂ‚ZYˆ
+Ù[XÝYÛÝ[H
+HÂ‚BXÛÛœÝÝŽœÚ^™WÝ\Ü^PÛÝ[HWØÔÕ•X›UšY]ÓÜ™\’Y[]B‚BBOÈWØÜÝ•X›S[Ù[O”›ÝÐÛÝ[
+
+HˆWÝÔÕ•X›UšY]Ô›ÝÜËœÚ^™J
+NÂ‚BTÙ[™Ý]\ÓY\ÜØYÙJ
+º(j9é.¹.í¹¥lˆ
+ÈÝŽ×ÝÜÝš[™Ê\Ü^PÛÝ[
+H
+Èˆ9.íˆÈ9aj9.í¹¥lˆ
+Â‚BB\ÝŽ×ÝÜÝš[™ÊWØÜÝ•X›S[Ù[O”›ÝÐÛÝ[
+
+JH
+Èˆ9.íˆŠK˜×ÜÝŠ
+JNÂ‚B\™]\›ŽÂ‚_B‚\ÝŽ™XÝÜÜÝX›NŽÙ[ÜÚ][ÛˆÙ[ÎÂ‚]žHÂ‚BXÙ[Ëœ™\Ù\™JÝ]X×ØØ\ÝÝŽœÚ^™WÝŠÙ[XÝYÛÝ[
+JNÂ‚BY›Üˆ
+[\Ü^T›ÝÈH\ÝšY]×ÑÙ]™^][JWÚÛ™ÔÕ•X›KLK“’WÔÑSPÕQ
+NÂ‚BBY\Ü^T›ÝÈHÂ‚BBY\Ü^T›ÝÈH\ÝšY]×ÑÙ]™^][JWÚÛ™ÔÕ•X›K\Ü^T›ÝË“’WÔÑSPÕQ
+JHÂ‚BBXÛÛœÝÝŽœÚ^™WÝÛÝ\˜ÙT›ÝÈHÔÕ”ÛÝ\˜ÙT›ÝÊÝ]X×ØØ\ÝÝŽœÚ^™WÝŠ\Ü^T›ÝÊJNÂ‚BBZYˆ
+ÛÝ\˜ÙT›ÝÈWØÜÝ•X›S[Ù[O”›ÝÐÛÝ[
+
+JHÂ‚BBBXÙ[Ëœ\ÚØ˜XÚÊÈÛÝ\˜ÙT›ÝËÝ]X×ØØ\ÝÝŽœÚ^™WÝŠWÛÔÕÝ\œ™[ÛÛ[[ˆHJHJNÂ‚BB_B‚B_B‚BXÛÛœÝÜÝX›NŽ”Ý]\ÝXÜÔ™\Ý[™\Ý[HÜÝX›NŽØ[Ý[]TÝ]\ÝXÜÊ
+›WØÜÝ•X›S[Ù[Ù[ÊNÂ‚B\ÝŽÜÝš[™ÈY\ÜØYÙHHº`n9¢§ˆˆ
+ÈÝŽ×ÝÜÝš[™Ê™\Ý[œÙ[XÝYÛÝ[
+H
+Èˆ9.íˆÈ9¥l9`)ˆ
+Â‚BB\ÝŽ×ÝÜÝš[™Ê™\Ý[›[Y\šXÐÛÝ[
+H
+Èˆ9.íˆŽÂ‚BZYˆ
+™\Ý[œÝ[JHÂ‚BB[Y\ÜØYÙH
+ÏHˆÈ9d":*"ˆ
+ÈÝŽ×ÝÜÝš[™Ê
+œ™\Ý[œÝ[JH
+ÈˆÈ9nlùgaÈˆ
+Â‚BBB\ÝŽ×ÝÜÝš[™Ê
+œ™\Ý[˜]™\˜YÙJH
+ÈˆÈ9§ 9i)Èˆ
+ÈÝŽ×ÝÜÝš[™Ê
+œ™\Ý[›X^[][JH
+Â‚BBBSˆÈ9§ 9l#Èˆ
+ÈÝŽ×ÝÜÝš[™Ê
+œ™\Ý[›Z[š[][JNÂ‚B_B‚BTÙ[™Ý]\ÓY\ÜØYÙJY\ÜØYÙK˜×ÜÝŠ
+JNÂ‚_HØ]Ú
+‹‹ŠHÂ‚BTÙ[™Ý]\ÓY\ÜØYÙJº`n9¢§¹ëá9fì¸àkˆÔÕˆ9ílz*"8à¤º*"9ë¥øàiøàcxào¸àføà¤øàiøàeøàgøà ˆŠNÂ‚_BŸB‚˜›ÛÛÑY]Û™Ž\PÔÕ‘Y]˜]Ú
+ÜÝX›NŽ•^Y]˜]Ú]Ú\Ë[[™[™ÑY]›ÝË[[™[™ÑY]ÛÛ[[ŠBžÂ‚Qš[š\ÚÔÕÙ[Y]
+YJNÂ‚PÑY]ØÊˆØÝ[Y[HÙ]ØÝ[Y[
+
+NÂ‚ZYˆ
+[WØÔÕ•X›S[ÙHYØÝ[Y[[WØÜÝ•X›S[Ù[[WØÜÝ•X›TÛ˜\ÚÝ‚B[WØÜÝ•X›S[Ù[O‘ØÝ[Y[™\œÚ[ÛŠ
+HOHØÝ[Y[O›WÝPÝ\›Þ[^™\œÚ[ÛŠHÂ‚BTÙ[™Ý]\ÓY\ÜØYÙJÔÕˆ8àá¸àï8àå¸àêøàk¹â­¹¡bøàc9¦í9¥¬8àexà£8ào¸àeøàgøà ¹a£yn©¹¤ãy/g8àeøài¸àcøàh8àexàa8à ˆŠNÂ‚B\™]\›ˆ˜[ÙNÂ‚_B‚ZYˆ
+]Ú\Ë™[\J
+JHÂ‚BTÙ[™Ý]\ÓY\ÜØYÙJ¸àdøàkˆÔÕˆ8àiøàkù£!ùk¦¸àeøàgú(c8ào¸àgøàkùb%øà¤¹i"y¦í8àiøàcxào¸àføà¤øàiøàeøàgøà ˆŠNÂ‚B\™]\›ˆ˜[ÙNÂ‚_B‚XÛÛœÝÝŽÜÝš[™×ÝšY]ÈÛÝ\˜ÙHHWØÜÝ•X›TÛ˜\ÚÝO•^
+
+NÂ‚\ÝŽœÛÜ
+]Ú\Ë˜™YÚ[Š
+K]Ú\Ë™[™
+
+K×JÛÛœÝ]]ÉˆËÛÛœÝ]]ÉˆšÊHÂ‚B\™]\›ˆË˜™YÚ[ˆšË˜™YÚ[ŽÂ‚_JNÂ‚\ÝŽœÚ^™WÝ™]š[Ý\Ñ[™HÂ‚Y›Üˆ
+ÛÛœÝ]]Éˆ]Úˆ]Ú\ÊHÂ‚BZYˆ
+\]Ú˜[Y]Ú™ØÝ[Y[™\œÚ[ÛˆOHWØÜÝ•X›S[Ù[O‘ØÝ[Y[™\œÚ[ÛŠ
+H‚BB\]Ú˜™YÚ[ˆˆÛÝ\˜ÙKœÚ^™J
+H]Ú™[]S[™ÝˆÛÝ\˜ÙKœÚ^™J
+HH]Ú˜™YÚ[ˆ‚BB\]Ú˜™YÚ[ˆ™]š[Ý\Ñ[™]Úœ™\XÙ[Y[œÚ^™J
+HˆÝ]X×ØØ\ÝÝŽœÚ^™WÝŠÝŽ›[Y\šX×Û[Z]Ï[ŽŽ›X^
+
+JJHÂ‚BBTÙ[™Ý]\ÓY\ÜØYÙJÔÕˆ8àk¹íê:fá¹ëá9fì¸à¤¹k¢yaj8àjùânyk¦¸àiøàcxào¸àføà¤øàiøàeøàgøà ˆŠNÂ‚BB\™]\›ˆ˜[ÙNÂ‚B_B‚B\™]š[Ý\Ñ[™H]Ú˜™YÚ[ˆ
+È]Ú™[]S[™ÝÂ‚_B‚ZYˆ
+]Ú\ËœÚ^™J
+HˆJHÂ‚BZYˆ
+ÛÝ\˜ÙKœÚ^™J
+HˆÔÕ—ÐUÒÑQUÓPVÔÓÕTÑWÐÒT”È]Ú\ËœÚ^™J
+HˆÔÕ—ÐUÒÑQUÓPVÔ‘PÓÔ‘ÊHÂ‚BBTÙ[™Ý]\ÓY\ÜØYÙJ¹i)øàcxàjˆÔÕˆ8àiøàkú)!ù¥l:(c9. 9¢ë9íê:fá¸à¤¹.+y«h¸àeøào¸àeøàgøà ¹c§ù¥¡øà¤¹/çz+møàfxà¢øàgøà xàá¸à«xà®xàâ:(j9é.¸àiùíê:fá¸àeøài¸àcøàh8àexàa8à ˆŠNÂ‚BB\™]\›ˆ˜[ÙNÂ‚B_B‚B]žHÂ‚BBXÛÛœÝÝŽœÚ^™WÝ™YÚ[ˆH]Ú\Ë™œ›Û
+
+K˜™YÚ[ŽÂ‚BBXÛÛœÝÝŽœÚ^™WÝ[™H]Ú\Ë˜˜XÚÊ
+K˜™YÚ[ˆ
+È]Ú\Ë˜˜XÚÊ
+K™[]S[™ÝÂ‚BB\ÝŽÜÝš[™È™\XÙ[Y[Â‚BB\™\XÙ[Y[œ™\Ù\™J[™H™YÚ[ŠNÂ‚BB\ÝŽœÚ^™WÝÝ\œÛÜˆH™YÚ[ŽÂ‚BBY›Üˆ
+ÛÛœÝ]]Éˆ]Úˆ]Ú\ÊHÂ‚BBB\™\XÙ[Y[˜\[™
+ÛÝ\˜ÙKœÝXœÝŠÝ\œÛÜ‹]Ú˜™YÚ[ˆHÝ\œÛÜŠJNÂ‚BBB\™\XÙ[Y[˜\[™
+]Úœ™\XÙ[Y[
+NÂ‚BBBXÝ\œÛÜˆH]Ú˜™YÚ[ˆ
+È]Ú™[]S[™ÝÂ‚BB_B‚BB\™\XÙ[Y[˜\[™
+ÛÝ\˜ÙKœÝXœÝŠÝ\œÛÜ‹[™HÝ\œÛÜŠJNÂ‚BBXÜÝX›NŽ•^Y]]ÚY\™ÙYÂ‚BB[Y\™ÙY˜™YÚ[ˆH™YÚ[ŽÂ‚BB[Y\™ÙY™[]S[™ÝH[™H™YÚ[ŽÂ‚BB[Y\™ÙYœ™\XÙ[Y[HÝŽ›[Ý™J™\XÙ[Y[
+NÂ‚BB[Y\™ÙY˜[YHYNÂ‚BB[Y\™ÙY™ØÝ[Y[™\œÚ[ÛˆHWØÜÝ•X›S[Ù[O‘ØÝ[Y[™\œÚ[ÛŠ
+NÂ‚BB\]Ú\Ë˜\ÜÚYÛŠKÝŽ›[Ý™JY\™ÙY
+JNÂ‚B_HØ]Ú
+‹‹ŠHÂ‚BBTÙ[™Ý]\ÓY\ÜØYÙJÔÕˆ8àk¹. 9¢ë9íê:fá¹å*8àèxàè¸àê¸à¤¹è®¹/çxàiøàcxào¸àføà¤øàiøàeøàgøà ˆŠNÂ‚BB\™]\›ˆ˜[ÙNÂ‚B_B‚_B‚XÛÛœÝ]]Éˆ]ÚH]Ú\Ë™œ›Û
+
+NÂ‚PÓÙÚXÔÚ[ÙÚXÑœ›ÛKÙÚXÕÎÂ‚ZYˆ
+PÔÕ“Ù™œÙ]ÓÙÚXÔÚ[
+]Ú˜™YÚ[‹	›ÙÚXÑœ›ÛJH‚BHPÔÕ“Ù™œÙ]ÓÙÚXÔÚ[
+]Ú˜™YÚ[ˆ
+È]Ú™[]S[™Ý	›ÙÚXÕÊJHÂ‚BTÙ[™Ý]\ÓY\ÜØYÙJÔÕˆ8àk¹íê:fá¹/cyïk¸à¤¹¥¡ù¦î9."¸àiùânyk¦¸àiøàcxào¸àføà¤øàiøàeøàgøà ˆŠNÂ‚B\™]\›ˆ˜[ÙNÂ‚_B‚]žHÂ‚BPÓ^[Ý]˜[™ÙH^[Ý]˜[™ÙNÂ‚BYØÝ[Y[O›WØÓ^[Ý]YÜ‹“ÙÚXÕÓ^[Ý]
+ÓÙÚXÔ˜[™ÙJÙÚXÑœ›ÛKÙÚXÕÊK	›^[Ý]˜[™ÙJNÂ‚BPÑY]šY]ÉˆšY]ÈHÙ]XÝ]™UšY]Ê
+NÂ‚B]šY]Ë‘Ù]Ø\™]
+
+K“[Ý™PÝ\œÛÜŠ^[Ý]˜[™ÙK‘Ù]œ›ÛJ
+K˜[ÙJNÂ‚B]šY]Ë‘Ù]Ù[XÝ[Û’[™›Ê
+K‘\ØX›TÙ[XÝ\™XJ˜[ÙJNÂ‚BZYˆ
+ÙÚXÑœ›ÛHOHÙÚXÕÊHšY]Ë‘Ù]Ù[XÝ[Û’[™›Ê
+K”Ù]Ù[XÝ\™XJ^[Ý]˜[™ÙJNÂ‚BZYˆ
+[™[™ÑY]›ÝÈH	‰ˆ[™[™ÑY]ÛÛ[[ˆˆ
+HÂ‚BB[WÛÔÕ”[™[™ÑY]›ÝÈH[™[™ÑY]›ÝÎÂ‚BB[WÛÔÕ”[™[™ÑY]ÛÛ[[ˆH[™[™ÑY]ÛÛ[[ŽÂ‚B_B‚B]šY]Ë‘Ù]ÛÛ[X[™\Š
+K’[™PÛÛ[X[™
+—ÒS”ÕVÕËYK‚BB\™Z[\œ™]ØØ\ÝTSOŠ]Úœ™\XÙ[Y[˜×ÜÝŠ
+JK‚BB\Ý]X×ØØ\ÝTSOŠ]Úœ™\XÙ[Y[œÚ^™J
+JK•QK
+NÂ‚B\™]\›ˆYNÂ‚_HØ]Ú
+‹‹ŠHÂ‚B[WÛÔÕ”[™[™ÑY]›ÝÈHWÛÔÕ”[™[™ÑY]ÛÛ[[ˆHLNÂ‚BTÙ[™Ý]\ÓY\ÜØYÙJÔÕˆ8àk¹íê:fá¸à¤º`jyå*8àiøàcxào¸àføà¤øàiøàeøàgøà ¹¥¡ù¦î9a¡yk®xà¤¹è®º*£xàeøài¸àcøàh8àexàa8à ˆŠNÂ‚B\™]\›ˆ˜[ÙNÂ‚_BŸB‚›ÚYÑY]Û™Ž”ÚÝÐÔÕ•X›PÛÛ^Y[JÒS•ØÜ™Y[”Ú[[\Ü^T›ÝË[ÝX’][JBžÂ‚ZYˆ
+[WØÔÕ•X›S[ÙH[WØÜÝ•X›S[Ù[
+H™]\›ŽÂ‚Y[[HˆRS•ÈY›ÝÈHK[]T›ÝËYÛÛ[[‹[]PÛÛ[[ˆNÂ‚RQS•HY[HHŽÜ™X]TÜ\Y[J
+NÂ‚ZYˆ
+[Y[JH™]\›ŽÂ‚XÛÛœÝ]]Éˆ\œÙYHWØÜÝ•X›TÛ˜\ÚÝO”\œÙY
+
+NÂ‚XÛÛœÝ›ÛÛØ[‘Y]ÛÛ[[œÈH\\œÙYœ™XÛÜ™Ë™[\J
+H	‰ˆ\œÙYœ™XÛÜ™ËœÚ^™J
+HHÔÕ—ÐUÒÑQUÓPVÔ‘PÓÔ‘È	‰‚‚B[WØÜÝ•X›TÛ˜\ÚÝO•^
+
+KœÚ^™J
+HHÔÕ—ÐUÒÑQUÓPVÔÓÕTÑWÐÒT”È	‰‚‚B\ÝŽ››Û™WÛÙŠ\œÙYœ™XÛÜ™Ë˜™YÚ[Š
+K\œÙYœ™XÛÜ™Ë™[™
+
+K×JÛÛœÝÜÝX›NŽ”™XÛÜ™	ˆ™XÛÜ™
+HÂ‚BB\™]\›ˆ™XÛÜ™›X[›Ü›YYÂ‚B_JNÂ‚NŽ\[™Y[UÊY[KQ—ÔÕ’S‘ËY›ÝËº(c8à¤º/ïyb¨ŠNÂ‚NŽ\[™Y[UÊY[KQ—ÔÕ’S‘Ë[]T›ÝË¸àdøàkº(c8à¤¹bbºfiŠNÂ‚NŽ\[™Y[UÊY[KQ—ÔÑTTUÔ‹[ŠNÂ‚NŽ\[™Y[UÊY[KQ—ÔÕ’S‘È
+Ø[‘Y]ÛÛ[[œÈÈˆQ—ÑÔVQQ
+KYÛÛ[[‹‚BXØ[‘Y]ÛÛ[[œÈÈ¹b%øà¤º/ïyb¨ˆˆ¹b%øà¤º/ïyb¨;ï"9i)øàcxàaÔÕ»ï#ù.#y«hú(c8àiøàkùá(yb®{ï"HŠNÂ‚NŽ\[™Y[UÊY[KQ—ÔÕ’S‘È
+Ø[‘Y]ÛÛ[[œÈÈˆQ—ÑÔVQQ
+K[]PÛÛ[[‹‚BXØ[‘Y]ÛÛ[[œÈÈº`n9¢§¹b%øà¤¹bbºfiˆˆº`n9¢§¹b%øà¤¹bbºfi;ï"9i)øàcxàaÔÕ»ï#ù.#y«hú(c8àiøàkùá(yb®{ï"HŠNÂ‚XÛÛœÝÝŽœÚ^™WÝÛÝ\˜ÙT›ÝÈH\Ü^T›ÝÈHÈÔÕ”ÛÝ\˜ÙT›ÝÊÝ]X×ØØ\ÝÝŽœÚ^™WÝŠ\Ü^T›ÝÊJB‚BNˆÝ]X×ØØ\ÝÝŽœÚ^™WÝŠLJNÂ‚NŽ‘[˜X›SY[R][JY[K[]T›ÝËQ—Ð–PÓÓSPS‘‚BJÛÝ\˜ÙT›ÝÈWØÜÝ•X›S[Ù[O”›ÝÐÛÝ[
+
+HÈQ—ÑSP“QˆQ—ÑÔVQQ
+JNÂ‚XÛÛœÝ[ÛÛ[[ˆHÝX’][HˆÈÝX’][HHHˆWÛÔÕÝ\œ™[ÛÛ[[ˆHNÂ‚NŽ‘[˜X›SY[R][JY[K[]PÛÛ[[‹Q—Ð–PÓÓSPS‘‚BJÛÛ[[ˆH	‰ˆÝ]X×ØØ\ÝÝŽœÚ^™WÝŠÛÛ[[ŠHWØÜÝ•X›S[Ù[OÛÛ[[ÛÝ[
+
+HÈQ—ÑSP“QˆQ—ÑÔVQQ
+JNÂ‚XÛÛœÝRS•ÛÛ[X[™HŽ•˜XÚÔÜ\Y[JY[KWÔ‘UT“ÓQWÓ“Ó“ÕQ–HWÔ’QÒ•UÓ‹‚B\ØÜ™Y[”Ú[žØÜ™Y[”Ú[žKÙ]Û™
+
+K[ŠNÂ‚NŽ‘\Ý›ÞSY[JY[JNÂ‚ZYˆ
+ÛÛ[X[™OH
+H™]\›ŽÂ‚ZYˆ
+ÝX’][Hˆ
+HWÛÔÕÝ\œ™[ÛÛ[[ˆHÝX’][NÂ‚ZYˆ
+ÛÛ[X[™OHY›ÝÊHÂ‚BXÛÛœÝ[™]Ô›ÝÈHÝ]X×ØØ\Ý[ŠWØÜÝ•X›S[Ù[O”›ÝÐÛÝ[
+
+JNÂ‚BP\PÔÕ‘Y]˜]Ú
+ÈWØÜÝ•X›S[Ù[O”™\\™P\[™›ÝÊßJHK™]Ô›ÝËJNÂ‚_H[ÙHYˆ
+ÛÛ[X[™OH[]T›ÝÈ	‰ˆÛÝ\˜ÙT›ÝÈWØÜÝ•X›S[Ù[O”›ÝÐÛÝ[
+
+JHÂ‚BP\PÔÕ‘Y]˜]Ú
+ÈWØÜÝ•X›S[Ù[O”™\\™Q[]T›ÝÊÛÝ\˜ÙT›ÝÊHJNÂ‚_H[ÙHYˆ
+ÛÛ[X[™OHYÛÛ[[ˆ	‰ˆØ[‘Y]ÛÛ[[œÊHÂ‚BP\PÔÕ‘Y]˜]Ú
+WØÜÝ•X›S[Ù[O”™\\™P\[™ÛÛ[[Š
+JNÂ‚_H[ÙHYˆ
+ÛÛ[X[™OH[]PÛÛ[[ˆ	‰ˆØ[‘Y]ÛÛ[[œÈ	‰ˆÛÛ[[ˆH	‰‚‚B\Ý]X×ØØ\ÝÝŽœÚ^™WÝŠÛÛ[[ŠHWØÜÝ•X›S[Ù[OÛÛ[[ÛÝ[
+
+JHÂ‚BP\PÔÕ‘Y]˜]Ú
+WØÜÝ•X›S[Ù[O”™\\™Q[]PÛÛ[[ŠÝ]X×ØØ\ÝÝŽœÚ^™WÝŠÛÛ[[ŠJJNÂ‚_BŸB‚›ÚYÑY]Û™Ž”ÚÝÐÔÕ•X›QY]Y[J
+BžÂ‚ZYˆ
+[WØÔÕ•X›S[ÙH[WÚÛ™ÔÕ•X›JHÂ‚BTÙ[™Ý]\ÓY\ÜØYÙJÔÕˆ8àá¸àï8àå¸àêú(j9é.¸àjùb!øà¢¹¦ïøàb8ài¸àcøàh8àexàa8à ˆŠNÂ‚B\™]\›ŽÂ‚_B‚Z[\Ü^T›ÝÈH\ÝšY]×ÑÙ]™^][JWÚÛ™ÔÕ•X›KLK“’WÑ“ÐÕTÑQ
+NÂ‚ZYˆ
+\Ü^T›ÝÈ
+H\Ü^T›ÝÈH\ÝšY]×ÑÙ]™^][JWÚÛ™ÔÕ•X›KLK“’WÔÑSPÕQ
+NÂ‚TÒS•ØÜ™Y[”Ú[ßNÂ‚NŽ‘Ù]Ý\œÛÜ”ÜÊ	œØÜ™Y[”Ú[
+NÂ‚TÚÝÐÔÕ•X›PÛÛ^Y[JØÜ™Y[”Ú[\Ü^T›ÝËWÛÔÕÝ\œ™[ÛÛ[[ŠNÂŸB‚œÝŽœÚ^™WÝÑY]Û™ŽÔÕ”ÛÝ\˜ÙT›ÝÊÝŽœÚ^™WÝ\Ü^T›ÝÊHÛÛœÝ›Ù^Ù\žÂ‚ZYˆ
+WØÔÕ•X›UšY]ÓÜ™\’Y[]JH™]\›ˆ\Ü^T›ÝÎÂ‚\™]\›ˆ\Ü^T›ÝÈWÝÔÕ•X›UšY]Ô›ÝÜËœÚ^™J
+B‚BOÈWÝÔÕ•X›UšY]Ô›ÝÜÖÙ\Ü^T›Ý×B‚BNˆÝ]X×ØØ\ÝÝŽœÚ^™WÝŠLJNÂŸB‚›ÚYÑY]Û™Ž•\]PÔÕ”ÛÜ[™XØ]ÜŠ
+BžÂ‚ZYˆ
+[WÚÛ™ÔÕ•X›JH™]\›ŽÂ‚RÓ‘XY\ˆH\ÝšY]×ÑÙ]XY\ŠWÚÛ™ÔÕ•X›JNÂ‚ZYˆ
+ZXY\ŠH™]\›ŽÂ‚XÛÛœÝ[ÛÝ[HXY\—ÑÙ]][PÛÝ[
+XY\ŠNÂ‚Y›Üˆ
+[[™^HÈ[™^ÛÝ[È
+ÊÚ[™^
+HÂ‚BRUSUÈ][^ßNÂ‚BZ][K›X\ÚÈHWÑ“Ô“PUÂ‚BZYˆ
+NŽ”Ù[™Y\ÜØYÙUÊXY\‹WÑÑUUSUË[™^™Z[\œ™]ØØ\ÝTSOŠ	š][JJJHÛÛ[YNÂ‚BZ][K™›]	HŠ—ÔÓÔ•T—ÔÓÔ•ÕÓŠNÂ‚BXÛÛœÝ]]ÈÛÜHÝŽ™š[™ÚYŠWÝÔÕ”ÛÜÙ^\Ë˜™YÚ[Š
+KWÝÔÕ”ÛÜÙ^\Ë™[™
+
+K‚BBVÚ[™^JÛÛœÝÜÝX›NŽ”ÛÜÙ^IˆÙ^JHÈ™]\›ˆÙ^K˜ÛÛ[[ˆ
+ÈHOHÝ]X×ØØ\ÝÝŽœÚ^™WÝŠ[™^
+NÈJNÂ‚BZYˆ
+ÛÜOHWÝÔÕ”ÛÜÙ^\Ë™[™
+
+JH][K™›]HÛÜO™\ØÙ[™[™ÈÈ—ÔÓÔ•ÕÓˆˆ—ÔÓÔ•TÂ‚BNŽ”Ù[™Y\ÜØYÙUÊXY\‹WÔÑUUSUË[™^™Z[\œ™]ØØ\ÝTSOŠ	š][JJNÂ‚_BŸB‚›ÚYÑY]Û™Ž”Ü[]PÔÕ•X›PÛÛ[[œÊ
+BžÂ‚ZYˆ
+[WÚÛ™ÔÕ•X›H[WØÜÝ•X›S[Ù[
+H™]\›ŽÂ‚XÛÛœÝÝŽœÚ^™WÝÛÛ[[œÈHWØÜÝ•X›S[Ù[OÛÛ[[ÛÝ[
+
+NÂ‚XÛÛœÝÝŽœÚ^™WÝ›ÝÜÈHWØÜÝ•X›S[Ù[O”›ÝÐÛÝ[
+
+NÂ‚ZYˆ
+ÛÛ[[œÈHÝ]X×ØØ\ÝÝŽœÚ^™WÝŠÝŽ›[Y\šX×Û[Z]Ï[ŽŽ›X^
+
+JH‚B\›ÝÜÈˆÝ]X×ØØ\ÝÝŽœÚ^™WÝŠÝŽ›[Y\šX×Û[Z]Ï[ŽŽ›X^
+
+JJHÂ‚BTÙ[™Ý]\ÓY\ÜØYÙJº(c9¥l8ào¸àgøàkùb%ù¥l8àc9i&¸àfxàc¸à¢øàgøà HÔÕˆ8àá¸àï8àå¸àêú(j9é.¸àjøàiøàcxào¸àføà¤øà ˆŠNÂ‚B\™]\›ŽÂ‚_B‚S\ÝšY]×ÔÙ]][PÛÝ[^
+WÚÛ™ÔÕ•X›K”ÒPÑ—Ó“ÒS•SQUPS”ÒPÑ—Ó“ÔÐÔ“Ó
+NÂ‚RÓ‘XY\ˆH\ÝšY]×ÑÙ]XY\ŠWÚÛ™ÔÕ•X›JNÂ‚Z[ÛÝ[HXY\ˆÈXY\—ÑÙ]][PÛÝ[
+XY\ŠHˆÂ‚]Ú[H
+ÛÝ[KHˆ
+H\ÝšY]×Ñ[]PÛÛ[[ŠWÚÛ™ÔÕ•X›KÛÝ[
+NÂ‚\ÝŽÜÝš[™È]HHˆÈŽÂ‚SÓÓSS•ÈÛÛ[[žßNÂ‚XÛÛ[[‹›X\ÚÈHÑ—ÕVÑ—ÕÒQÑ—ÔÕP’USNÂ‚XÛÛ[[‹œÞ•^H]K™]J
+NÂ‚XÛÛ[[‹˜ÞHTØØ[V
+N
+NÂ‚XÛÛ[[‹šTÝX’][HHÂ‚S\ÝšY]×Ò[œÙ\ÛÛ[[ŠWÚÛ™ÔÕ•X›K	˜ÛÛ[[ŠNÂ‚Y›Üˆ
+ÝŽœÚ^™WÝ[™^HÈ[™^ÛÛ[[œÎÈ
+ÊÚ[™^
+HÂ‚B]]HHWØÜÝ•X›S[Ù[OÛÛ[[•]J[™^
+NÂ‚BXÛÛ[[‹œÞ•^H]K™]J
+NÂ‚BXÛÛœÝ]]ÉˆØ]™YÚYÈHÜÝX›NŽ‘Ù]\Ù\”Ù][™ÜÊ
+K˜ÛÛ[[•ÚYÎÂ‚BXÛÛœÝ[Ø]™YÚYH[™^Ø]™YÚYËœÚ^™J
+H	‰ˆØ]™YÚYÖÚ[™^HH‚BBOÈØ]™YÚYÖÚ[™^HˆMÂ‚BXÛÛ[[‹˜ÞHTØØ[V
+Ø]™YÚY
+NÂ‚BXÛÛ[[‹šTÝX’][HHÝ]X×ØØ\Ý[Š[™^
+ÈJNÂ‚BS\ÝšY]×Ò[œÙ\ÛÛ[[ŠWÚÛ™ÔÕ•X›KÝ]X×ØØ\Ý[Š[™^
+ÈJK	˜ÛÛ[[ŠNÂ‚_B‚S\ÝšY]×ÔÙ]][PÛÝ[^
+WÚÛ™ÔÕ•X›KÝ]X×ØØ\Ý[Š›ÝÜÊK”ÒPÑ—Ó“ÒS•SQUPS”ÒPÑ—Ó“ÔÐÔ“Ó
+NÂ‚[WÝÔÕ•X›UšY]Ô›ÝÜË˜ÛX\Š
+NÂ‚[WØÔÕ•X›UšY]ÓÜ™\’Y[]HHYNÂ‚U\]PÔÕ”ÛÜ[™XØ]ÜŠ
+NÂ‚NŽ’[˜[Y]T™XÝ
+WÚÛ™ÔÕ•X›K[‹•QJNÂŸB‚›ÚYÑY]Û™Ž]]ÔÚ^™PÔÕ•X›PÛÛ[[œÊ
+BžÂ‚ZYˆ
+[WØÔÕ•X›S[ÙH[WÚÛ™ÔÕ•X›H[WØÜÝ•X›S[Ù[[WØÜÝ•X›TÛ˜\ÚÝ
+HÂ‚BTÙ[™Ý]\ÓY\ÜØYÙJÔÕˆ8àá¸àï8àå¸àêú(j9é.¸àjùb!øà¢¹¦ïøàb8ài¸àcøàh8àexàa8à ˆŠNÂ‚B\™]\›ŽÂ‚_B‚RÈÈHŽ‘Ù]ÊWÚÛ™ÔÕ•X›JNÂ‚ZYˆ
+YÊHÂ‚BTÙ[™Ý]\ÓY\ÜØYÙJ¹b%ùnaxà¤º!ê¹båz*¯ù¥m8àiøàcxào¸àføà¤øàiøàeøàgøà ˆŠNÂ‚B\™]\›ŽÂ‚_B‚R“Ó•›ÛH™Z[\œ™]ØØ\Ý“Ó•ŠŽ”Ù[™Y\ÜØYÙUÊWÚÛ™ÔÕ•X›KÓWÑÑU“Ó•
+JNÂ‚RÑSÐ’ˆ™]š[Ý\Ñ›ÛH›ÛÈŽ”Ù[XÝØš™XÝ
+Ë›Û
+Hˆ[ŽÂ‚XÛÛœÝ]]ÈYX\Ý\™HHÙ×JÝŽÜÝš[™×ÝšY]È˜[YJHÂ‚BTÒV‘HÚ^™^ßNÂ‚BXÛÛœÝ[[™ÝHÝ]X×ØØ\Ý[ŠÝŽ›Z[ÝŽœÚ^™WÝŠ˜[YKœÚ^™J
+KLLŠJNÂ‚B\™]\›ˆŽ‘Ù]^^[Ú[Ì•ÊË˜[YK™]J
+K[™Ý	œÚ^™JHÈÚ^™K˜ÞˆÂ‚_NÂ‚X]]ÉˆÚYÈHÜÝX›NŽ‘Ù]\Ù\”Ù][™ÜÊ
+K˜ÛÛ[[•ÚYÎÂ‚XÛÛœÝÝŽœÚ^™WÝÛÛ[[ÛÝ[HÝŽ›Z[ÝŽœÚ^™WÝŠWØÜÝ•X›S[Ù[OÛÛ[[ÛÝ[
+
+KLLŠNÂ‚XÛÛœÝÝŽœÚ^™WÝØ[\T›ÝÜÈHÝŽ›Z[ÝŽœÚ^™WÝŠWØÜÝ•X›S[Ù[O”›ÝÐÛÝ[
+
+KŒ
+NÂ‚]žHÂ‚BZYˆ
+ÚYËœÚ^™J
+HÛÛ[[ÛÝ[
+HÚYËœ™\Ú^™JÛÛ[[ÛÝ[
+NÂ‚BY›Üˆ
+ÝŽœÚ^™WÝÛÛ[[’[™^HÈÛÛ[[’[™^ÛÛ[[ÛÝ[È
+ÊØÛÛ[[’[™^
+HÂ‚BB\ÝŽÜÝš[™È]NÂ‚BBXÛÛœÝ]]Éˆ™XÛÜ™ÈHWØÜÝ•X›TÛ˜\ÚÝO”\œÙY
+
+Kœ™XÛÜ™ÎÂ‚BBZYˆ
+WØÜÝ•X›S[Ù[O’\ÒXY\Š
+H	‰ˆ\™XÛÜ™Ë™[\J
+JHÂ‚BBBZYˆ
+ÛÛœÝÜÝX›NŽ‘šY[
+ˆšY[HWØÜÝ•X›TÛ˜\ÚÝO”\œÙY
+
+K‘šY[]
+™XÛÜ™Ë™œ›Û
+
+KÛÛ[[’[™^
+JHÂ‚BBBBZYˆ
+šY[Oœ˜]Ó[™ÝHLLŠH]HHÜÝX›NŽ‘XÛÙQšY[
+WØÜÝ•X›TÛ˜\ÚÝO•^
+
+K
+™šY[
+NÂ‚BBBBY[ÙH]K˜\ÜÚYÛŠWØÜÝ•X›TÛ˜\ÚÝO•^
+
+KœÝXœÝŠšY[Oœ˜]Ð™YÚ[‹LLŠJNÂ‚BBB_B‚BB_H[ÙHÂ‚BBB]]HHWØÜÝ•X›S[Ù[OÛÛ[[•]JÛÛ[[’[™^
+NÂ‚BB_B‚BB\ÝŽœ™\XÙJ]K˜™YÚ[Š
+K]K™[™
+
+K	×‰Ë	È	ÊNÂ‚BB\ÝŽœ™\XÙJ]K˜™YÚ[Š
+K]K™[™
+
+K	×‰Ë	È	ÊNÂ‚BBZ[ÚY^[ÈHYX\Ý\™J]JNÂ‚BBY›Üˆ
+ÝŽœÚ^™WÝ›ÝÈHÈ›ÝÈØ[\T›ÝÜÎÈ
+ÊÜ›ÝÊHÂ‚BBBXÛÛœÝÜÝX›NŽ”˜]ÑšY[˜[™ÙH˜[™ÙHHWØÜÝ•X›S[Ù[OÙ[˜]Ô˜[™ÙJ›ÝËÛÛ[[’[™^
+NÂ‚BBBZYˆ
+\˜[™ÙK˜[Y
+HÛÛ[YNÂ‚BBBZ[Ù[ÚYHÂ‚BBBZYˆ
+˜[™ÙK›[™ÝHLLŠHÂ‚BBBB\ÝŽÜÝš[™È˜[YHHWØÜÝ•X›S[Ù[OÙ[^
+›ÝËÛÛ[[’[™^
+NÂ‚BBBB\ÝŽœ™\XÙJ˜[YK˜™YÚ[Š
+K˜[YK™[™
+
+K	×‰Ë	È	ÊNÂ‚BBBB\ÝŽœ™\XÙJ˜[YK˜™YÚ[Š
+K˜[YK™[™
+
+K	×‰Ë	È	ÊNÂ‚BBBBXÙ[ÚYHYX\Ý\™J˜[YJNÂ‚BBB_H[ÙHÂ‚BBBB\ÝŽÜÝš[™È˜]ÊWØÜÝ•X›TÛ˜\ÚÝO•^
+
+KœÝXœÝŠ˜[™ÙK˜™YÚ[‹LLŠJNÂ‚BBBB\ÝŽœ™\XÙJ˜]Ë˜™YÚ[Š
+K˜]Ë™[™
+
+K	×‰Ë	È	ÊNÂ‚BBBB\ÝŽœ™\XÙJ˜]Ë˜™YÚ[Š
+K˜]Ë™[™
+
+K	×‰Ë	È	ÊNÂ‚BBBBXÙ[ÚYHYX\Ý\™J˜]ÊNÂ‚BBB_B‚BBB]ÚY^[ÈHÝŽ›X^
+ÚY^[ËÙ[ÚY
+NÂ‚BB_B‚BBXÛÛœÝ[ÚYHÝ]X×ØØ\Ý[ŠÝŽ˜Û[\Ó‘ÏŠU[œØØ[V
+ÚY^[È
+ÈTØØ[V
+Ž
+JKŒ
+JNÂ‚BB]ÚYÖØÛÛ[[’[™^HHÚYÂ‚BBS\ÝšY]×ÔÙ]ÛÛ[[•ÚY
+WÚÛ™ÔÕ•X›KÝ]X×ØØ\Ý[ŠÛÛ[[’[™^
+ÈJKTØØ[V
+ÚY
+JNÂ‚B_B‚_HØ]Ú
+‹‹ŠHÂ‚BZYˆ
+™]š[Ý\Ñ›Û	‰ˆ™]š[Ý\Ñ›ÛOHÑWÑT”“ÔŠHŽ”Ù[XÝØš™XÝ
+Ë™]š[Ý\Ñ›Û
+NÂ‚BNŽ”™[X\ÙQÊWÚÛ™ÔÕ•X›KÊNÂ‚BTÙ[™Ý]\ÓY\ÜØYÙJ¹b%ùnaxàkº*"9ë¥ù.+xàjøàèxàè¸àê¸à¤¹è®¹/çxàiøàcxào¸àføà¤øàiøàeøàgøà ˆŠNÂ‚B\™]\›ŽÂ‚_B‚ZYˆ
+™]š[Ý\Ñ›Û	‰ˆ™]š[Ý\Ñ›ÛOHÑWÑT”“ÔŠHŽ”Ù[XÝØš™XÝ
+Ë™]š[Ý\Ñ›Û
+NÂ‚NŽ”™[X\ÙQÊWÚÛ™ÔÕ•X›KÊNÂ‚TÙ[™Ý]\ÓY\ÜØYÙJ
+¹ab:h+Hˆ
+ÈÝŽ×ÝÜÝš[™ÊØ[\T›ÝÜÊH
+Èˆ9.í¸àbøà¢yb%ùnaxà¤º!ê¹båz*¯ù¥m8àeøào¸àeøàgøà ˆŠK˜×ÜÝŠ
+JNÂŸB‚˜›ÛÛÑY]Û™ŽÔÕ“Ù™œÙ]ÓÙÚXÔÚ[
+ÝŽœÚ^™WÝÙ™œÙ]ÓÙÚXÔÚ[
+ˆÚ[
+HÛÛœÝžÂ‚XÛÛœÝÑY]ØÊˆØÝ[Y[HÙ]ØÝ[Y[
+
+NÂ‚ZYˆ
+YØÝ[Y[\Ú[Ù™œÙ]ˆÝ]X×ØØ\ÝÝŽœÚ^™WÝŠÝŽ›[Y\šX×Û[Z]Ï[ŽŽ›X^
+
+JJH™]\›ˆ˜[ÙNÂ‚\ÝŽœÚ^™WÝÛÛœÝ[YYHÂ‚Z[[™S[X™\ˆHÂ‚XÛÛœÝÑØÓ[™Jˆ\Ý[™HH[ŽÂ‚Y›Üˆ
+ÛÛœÝÑØÓ[™Jˆ[™HHØÝ[Y[O›WØÑØÓ[™SYÜ‹‘Ù]ØÓ[™UÜ
+
+NÈ[™NÈ[™HH[™KO‘Ù]™^[™J
+JHÂ‚B[\Ý[™HH[™NÂ‚BXÛÛœÝ[[™ÝHÝ]X×ØØ\Ý[Š[™KO‘Ù][™ÝÚ]SÓ
+
+JNÂ‚BZYˆ
+[™Ý
+H™]\›ˆ˜[ÙNÂ‚BZYˆ
+Ù™œÙ]ÛÛœÝ[YY
+ÈÝ]X×ØØ\ÝÝŽœÚ^™WÝŠ[™Ý
+JHÂ‚BBJœÚ[HÓÙÚXÔÚ[
+Ý]X×ØØ\Ý[ŠÙ™œÙ]HÛÛœÝ[YY
+K[™S[X™\ŠNÂ‚BB\™]\›ˆYNÂ‚B_B‚BXÛÛœÝ[YY
+ÏHÝ]X×ØØ\ÝÝŽœÚ^™WÝŠ[™Ý
+NÂ‚BJÊÛ[™S[X™\ŽÂ‚_B‚ZYˆ
+[\Ý[™HÙ™œÙ]OHÛÛœÝ[YY[™S[X™\ˆOH
+H™]\›ˆ˜[ÙNÂ‚JœÚ[HÓÙÚXÔÚ[
+Ý]X×ØØ\Ý[Š\Ý[™KO‘Ù][™ÝÚ]SÓ
+
+JK[™S[X™\ˆHJNÂ‚\™]\›ˆYNÂŸB‚›ÚYÑY]Û™Ž™YÚ[ÔÕÙ[Y]
+[›ÝË[ÛÛ[[ŠBžÂ‚ZYˆ
+[WØÔÕ•X›S[ÙH[WÚÛ™ÔÕ•X›H›ÝÈÛÛ[[ˆJH™]\›ŽÂ‚Qš[š\ÚÔÕÙ[Y]
+YJNÂ‚ZYˆ
+[WØÜÝ•X›S[Ù[[WØÜÝ•X›TÛ˜\ÚÝ
+H™]\›ŽÂ‚ZYˆ
+QÙ]ØÝ[Y[
+
+HWØÜÝ•X›S[Ù[O‘ØÝ[Y[™\œÚ[ÛŠ
+HOHÙ]ØÝ[Y[
+
+KO›WÝPÝ\›Þ[^™\œÚ[ÛŠH™]\›ŽÂ‚XÛÛœÝÝŽœÚ^™WÝ]PÛÛ[[ˆHÝ]X×ØØ\ÝÝŽœÚ^™WÝŠÛÛ[[ˆHJNÂ‚XÛÛœÝÝŽœÚ^™WÝ]T›ÝÈHÔÕ”ÛÝ\˜ÙT›ÝÊÝ]X×ØØ\ÝÝŽœÚ^™WÝŠ›ÝÊJNÂ‚ZYˆ
+]T›ÝÈHWØÜÝ•X›S[Ù[O”›ÝÐÛÝ[
+
+H]PÛÛ[[ˆHWØÜÝ•X›S[Ù[OÛÛ[[ÛÝ[
+
+JH™]\›ŽÂ‚XÛÛœÝÝŽœÚ^™WÝ™XÛÜ™[™^HWØÜÝ•X›S[Ù[O”™XÛÜ™[™^›Ü”›ÝÊ]T›ÝÊNÂ‚XÛÛœÝ]]Éˆ\œÙYHWØÜÝ•X›TÛ˜\ÚÝO”\œÙY
+
+NÂ‚ZYˆ
+™XÛÜ™[™^H\œÙYœ™XÛÜ™ËœÚ^™J
+JH™]\›ŽÂ‚XÛÛœÝÜÝX›NŽ‘šY[
+ˆšY[H\œÙY‘šY[]
+\œÙYœ™XÛÜ™ÖÜ™XÛÜ™[™^K]PÛÛ[[ŠNÂ‚ZYˆ
+YšY[šY[O›X[›Ü›YY
+HÂ‚BTÙ[™Ý]\ÓY\ÜØYÙJ¹.#y«høàjˆÔÕˆ8àåxà¨øàï8àêøàâxàkú(j9oh¹o#øàiøàkùíê:fá¸àiøàcxào¸àføà¤øà ¸àá¸à«xà®xàâ:(j9é.¸àiù/ë¹«høàeøài¸àcøàh8àexàa8à ˆŠNÂ‚B\™]\›ŽÂ‚_B‚T‘PÕ™XÝßNÂ‚ZYˆ
+S\ÝšY]×ÑÙ]ÝX’][T™XÝ
+WÚÛ™ÔÕ•X›K›ÝËÛÛ[[‹’T—Ð“ÕS‘Ë	œ™XÝ
+JH™]\›ŽÂ‚\ÝŽÜÝš[™È˜[YNÂ‚]žHÂ‚B]˜[YHHWØÜÝ•X›S[Ù[OÙ[^
+]T›ÝË]PÛÛ[[ŠNÂ‚_HØ]Ú
+‹‹ŠHÂ‚BTÙ[™Ý]\ÓY\ÜØYÙJ¸à®øàêùíê:fá¹å*8àk¸àèxàè¸àê¸à¤¹è®¹/çxàiøàcxào¸àføà¤øàiøàeøàgøà ˆŠNÂ‚B\™]\›ŽÂ‚_B‚XÛÛœÝ›ÛÛ][[[™HH˜[YK™š[™Ùš\œÝÛÙŠ——ˆŠHOHÝŽÜÝš[™ÎŽ›œÜÎÂ‚ZYˆ
+][[[™JHÂ‚BT‘PÕÛY[ßNÂ‚BNŽ‘Ù]ÛY[™XÝ
+WÚÛ™ÔÕ•X›K	˜ÛY[
+NÂ‚B\™XÝ˜›ÝÛHHÝŽ›Z[Ó‘ÏŠ™XÝ˜›ÝÛH
+ÈTØØ[VJ
+KÛY[˜›ÝÛJNÂ‚_B‚QÓÔ‘Y]Ý[HHÔ×ÐÒSÔ×Õ’TÒP“HÔ×Ð“Ô‘TˆT×ÐUUÒÐÔ“ÓÂ‚ZYˆ
+][[[™JHY]Ý[HHÔ×ÐÒSÔ×Õ’TÒP“HÔ×Ð“Ô‘TˆT×ÓUSSS‘HT×ÐUUÕ”ÐÔ“ÓT×ÕÐS•‘UT“ˆÔ×Õ”ÐÔ“ÓÂ‚RÓ‘Y]HŽÜ™X]UÚ[™ÝÑ^Ê‘QU‹˜[YK˜×ÜÝŠ
+KY]Ý[K‚B\™XÝ›Y™XÝÜÝŽ›X^Ó‘ÏŠK™XÝœšYÚH™XÝ›Y
+KÝŽ›X^Ó‘ÏŠK™XÝ˜›ÝÛHH™XÝÜ
+K‚B[WÚÛ™ÔÕ•X›K[‹ÑY]\Ž™Ù][œÝ[˜ÙJ
+KO‘Ù]\[œÝ[˜ÙJ
+K[ŠNÂ‚ZYˆ
+YY]
+HÂ‚BTÙ[™Ý]\ÓY\ÜØYÙJ¸à®øàêùíê:fá¹«!8à¤¹/g9¢$8àiøàcxào¸àføà¤øàiøàeøàgøà ˆŠNÂ‚B\™]\›ŽÂ‚_B‚[WÚÛ™ÔÕÙ[Y]HY]Â‚[WÛÔÕ‘Y][™Ô›ÝÈH›ÝÎÂ‚[WÛÔÕ‘Y][™ÐÛÛ[[ˆHÛÛ[[ŽÂ‚NŽ”Ù[™Y\ÜØYÙUÊY]SWÔÑUSRUVÝ]X×ØØ\ÝÔTSOŠÝŽ›[Y\šX×Û[Z]Ï[ŽŽ›X^
+
+JK
+NÂ‚NŽ”Ù[™Y\ÜØYÙUÊY]ÓWÔÑU“Ó•Ž”Ù[™Y\ÜØYÙUÊWÚÛ™ÔÕ•X›KÓWÑÑU“Ó•
+KSÑJNÂ‚NŽ”Ù]Ú[™ÝÔÝX˜Û\ÜÊY]	ÑY]Û™ŽÔÕÙ[Y]›ØËK™Z[\œ™]ØØ\ÝÓÔ‘ÔŠ\ÊJNÂ‚NŽ”Ù[™Y\ÜØYÙUÊY]SWÔÑUÑSLJNÂ‚NŽ”Ù]›ØÝ\ÊY]
+NÂŸB‚›ÚYÑY]Û™Ž‘š[š\ÚÔÕÙ[Y]
+›ÛÛÛÛ[Z]
+BžÂ‚ZYˆ
+[WÚÛ™ÔÕÙ[Y]WØÔÕ‘š[š\Ú[™ÐÙ[Y]
+H™]\›ŽÂ‚[WØÔÕ‘š[š\Ú[™ÐÙ[Y]HYNÂ‚RÓ‘Y]HWÚÛ™ÔÕÙ[Y]Â‚XÛÛœÝ[›ÝÈHWÛÔÕ‘Y][™Ô›ÝÎÂ‚XÛÛœÝ[ÛÛ[[ˆHWÛÔÕ‘Y][™ÐÛÛ[[ŽÂ‚\ÝŽÜÝš[™È˜[YNÂ‚ZYˆ
+ÛÛ[Z]
+HÂ‚B]žHÂ‚BBXÛÛœÝ[[™ÝHŽ‘Ù]Ú[™ÝÕ^[™ÝÊY]
+NÂ‚BBZYˆ
+[™ÝH
+HÂ‚BBB]˜[YKœ™\Ú^™JÝ]X×ØØ\ÝÝŽœÚ^™WÝŠ[™Ý
+H
+ÈJNÂ‚BBBNŽ‘Ù]Ú[™ÝÕ^ÊY]˜[YK™]J
+K[™Ý
+ÈJNÂ‚BBB]˜[YKœ™\Ú^™JÝ]X×ØØ\ÝÝŽœÚ^™WÝŠ[™Ý
+JNÂ‚BB_B‚B_HØ]Ú
+‹‹ŠHÂ‚BBXÛÛ[Z]H˜[ÙNÂ‚BBTÙ[™Ý]\ÓY\ÜØYÙJ¸à®øàêùíê:fá¹íd9§§8à¤¹è®¹/çxàiøàcxào¸àføà¤øàiøàeøàgøà ¹i"y¦í8à¤¹cå¸à¢¹­¢8àeøào¸àeøàgøà ˆŠNÂ‚B_B‚_B‚NŽ”™[[Ý™UÚ[™ÝÔÝX˜Û\ÜÊY]	ÑY]Û™ŽÔÕÙ[Y]›ØËJNÂ‚[WÚÛ™ÔÕÙ[Y]H[ŽÂ‚[WÛÔÕ‘Y][™Ô›ÝÈHWÛÔÕ‘Y][™ÐÛÛ[[ˆHLNÂ‚NŽ‘\Ý›ÞUÚ[™ÝÊY]
+NÂ‚ZYˆ
+ÛÛ[Z]	‰ˆWØÜÝ•X›S[Ù[	‰ˆWØÜÝ•X›TÛ˜\ÚÝ	‰ˆ›ÝÈH	‰ˆÛÛ[[ˆˆ	‰ˆÙ]ØÝ[Y[
+
+H	‰‚‚B[WØÜÝ•X›S[Ù[O‘ØÝ[Y[™\œÚ[ÛŠ
+HOHÙ]ØÝ[Y[
+
+KO›WÝPÝ\›Þ[^™\œÚ[ÛŠHÂ‚B]žHÂ‚BBXÛÛœÝÝŽœÚ^™WÝ]PÛÛ[[ˆHÝ]X×ØØ\ÝÝŽœÚ^™WÝŠÛÛ[[ˆHJNÂ‚BBXÛÛœÝÝŽœÚ^™WÝ]T›ÝÈHÔÕ”ÛÝ\˜ÙT›ÝÊÝ]X×ØØ\ÝÝŽœÚ^™WÝŠ›ÝÊJNÂ‚BBZYˆ
+]T›ÝÈHWØÜÝ•X›S[Ù[O”›ÝÐÛÝ[
+
+JHÂ‚BBBTÙ[™Ý]\ÓY\ÜØYÙJº(j9é.¹.+xàk¸à®øàêù/cyïk¸àc9cé8àa8àgøà xà yíê:fá¸à¤º`jyå*8àeøào¸àføà¤øàiøàeøàgøà ˆŠNÂ‚BB_H[ÙHÂ‚BBBXÛÛœÝÝŽÜÝš[™ÈÛ˜[YHHWØÜÝ•X›S[Ù[OÙ[^
+]T›ÝË]PÛÛ[[ŠNÂ‚BBBZYˆ
+˜[YHOHÛ˜[YJHÂ‚BBBBXÛÛœÝ]]È]ÚHWØÜÝ•X›S[Ù[O”™\\™PÙ[Y]
+]T›ÝË]PÛÛ[[‹˜[YJNÂ‚BBBBPÓÙÚXÔÚ[ÙÚXÑœ›ÛKÙÚXÕÎÂ‚BBBBZYˆ
+]Ú˜[Y	‰ˆ]Úœ™\XÙ[Y[œÚ^™J
+HHÝ]X×ØØ\ÝÝŽœÚ^™WÝŠÝŽ›[Y\šX×Û[Z]Ï[ŽŽ›X^
+
+JH	‰‚‚BBBBBPÔÕ“Ù™œÙ]ÓÙÚXÔÚ[
+]Ú˜™YÚ[‹	›ÙÚXÑœ›ÛJH	‰‚‚BBBBBPÔÕ“Ù™œÙ]ÓÙÚXÔÚ[
+]Ú˜™YÚ[ˆ
+È]Ú™[]S[™Ý	›ÙÚXÕÊJHÂ‚BBBBBPÓ^[Ý]˜[™ÙH^[Ý]˜[™ÙNÂ‚BBBBBQÙ]ØÝ[Y[
+
+KO›WØÓ^[Ý]YÜ‹“ÙÚXÕÓ^[Ý]
+ÓÙÚXÔ˜[™ÙJÙÚXÑœ›ÛKÙÚXÕÊK	›^[Ý]˜[™ÙJNÂ‚BBBBBPÑY]šY]ÉˆšY]ÈHÙ]XÝ]™UšY]Ê
+NÂ‚BBBBB]šY]Ë‘Ù]Ø\™]
+
+K“[Ý™PÝ\œÛÜŠ^[Ý]˜[™ÙK‘Ù]œ›ÛJ
+K˜[ÙJNÂ‚BBBBB]šY]Ë‘Ù]Ù[XÝ[Û’[™›Ê
+K‘\ØX›TÙ[XÝ\™XJ˜[ÙJNÂ‚BBBBBZYˆ
+ÙÚXÑœ›ÛHOHÙÚXÕÊHšY]Ë‘Ù]Ù[XÝ[Û’[™›Ê
+K”Ù]Ù[XÝ\™XJ^[Ý]˜[™ÙJNÂ‚BBBBB]šY]Ë‘Ù]ÛÛ[X[™\Š
+K’[™PÛÛ[X[™
+—ÒS”ÕVÕËYK‚BBBBBB\™Z[\œ™]ØØ\ÝTSOŠ]Úœ™\XÙ[Y[˜×ÜÝŠ
+JK‚BBBBBB\Ý]X×ØØ\ÝTSOŠ]Úœ™\XÙ[Y[œÚ^™J
+JK•QK
+NÂ‚BBBB_H[ÙHÂ‚BBBBBTÙ[™Ý]\ÓY\ÜØYÙJ¸à®øàêøàk¹c§ù¥¡ùëá9fì¸à¤¹ânyk¦¸àiøàcxàj¸àa8àgøà xà yíê:fá¸à¤º`jyå*8àeøào¸àføà¤øàiøàeøàgøà ˆŠNÂ‚BBBB_B‚BBB_B‚BB_B‚B_HØ]Ú
+‹‹ŠHÂ‚BBTÙ[™Ý]\ÓY\ÜØYÙJ¸à®øàêùíê:fá¸à¤º`jyå*8àiøàcxào¸àføà¤øàiøàeøàgøà ¸àá¸à«xà®xàâ:(j9é.¸àn9¢.øàeøài¹è®º*£xàeøài¸àcøàh8àexàa8à ˆŠNÂ‚B_B‚_H[ÙHYˆ
+ÛÛ[Z]	‰ˆ›ÝÈH	‰ˆÛÛ[[ˆˆ
+HÂ‚BTÙ[™Ý]\ÓY\ÜØYÙJ¹¥¡ù¦î8àc9¦í9¥¬8àexà£8ài¸àa8à¢øàgøà xà ycé8àa8à®øàêùíê:fá¸à¤¹è-9¨á8àeøào¸àeøàgøà ˆŠNÂ‚_B‚[WØÔÕ‘š[š\Ú[™ÐÙ[Y]H˜[ÙNÂŸB‚“‘TÕSÐSPÒÈÑY]Û™ŽÔÕÙ[Y]›ØÊÓ‘Û™RS•Y\ÜØYÙKÔTSHÔ\˜[KTSH\˜[K‚VÖÛX^X™WÝ[\ÙYWHRS•ÔˆÝX˜Û\ÜÒYÓÔ‘Ôˆ™Y™\™[˜ÙQ]JBžÂ‚X]]ÊˆÝÛ™\ˆH™Z[\œ™]ØØ\ÝÑY]Û™
+Š™Y™\™[˜ÙQ]JNÂ‚ZYˆ
+Y\ÜØYÙHOHÓWÒÑVQÕÓˆ	‰ˆÝÛ™\ŠHÂ‚BZYˆ
+Ô\˜[HOH’×ÑTÐÐTJHÂ‚BB[ÝÛ™\‹O‘š[š\ÚÔÕÙ[Y]
+˜[ÙJNÂ‚BBZYˆ
+ÝÛ™\‹O›WÚÛ™ÔÕ•X›JHŽ”Ù]›ØÝ\ÊÝÛ™\‹O›WÚÛ™ÔÕ•X›JNÂ‚BB\™]\›ˆÂ‚B_B‚BZYˆ
+Ô\˜[HOH’×Ô‘UT“ŠHÂ‚BBXÛÛœÝ›ÛÛ][[[™HH
+Ž‘Ù]Ú[™ÝÓÛ™Ô•ÊÛ™ÕÓÔÕSJH	ˆT×ÓUSSS‘JHOHÂ‚BBXÛÛœÝ›ÛÛÝ›H
+Ž‘Ù]Ù^TÝ]J’×ÐÓÓ•“Ó
+H	ˆ
+HOHÂ‚BBZYˆ
+[][[[™HÝ›
+HÂ‚BBB[ÝÛ™\‹O‘š[š\ÚÔÕÙ[Y]
+YJNÂ‚BBBZYˆ
+ÝÛ™\‹O›WÚÛ™ÔÕ•X›JHŽ”Ù]›ØÝ\ÊÝÛ™\‹O›WÚÛ™ÔÕ•X›JNÂ‚BBB\™]\›ˆÂ‚BB_B‚B_B‚BZYˆ
+Ô\˜[HOH’×ÕPŠHÂ‚BBXÛÛœÝ[›ÝÈHÝÛ™\‹O›WÛÔÕ‘Y][™Ô›ÝÎÂ‚BBXÛÛœÝÝŽœÚ^™WÝÛÝ\˜ÙT›ÝÈHÝÛ™\‹OÔÕ”ÛÝ\˜ÙT›ÝÊÝ]X×ØØ\ÝÝŽœÚ^™WÝŠÝŽ›X^
+›ÝÊJJNÂ‚BBXÛÛœÝ›ÛÛ˜XÚÝØ\™ÈH
+Ž‘Ù]Ù^TÝ]J’×ÔÒQ•
+H	ˆ
+HOHÂ‚BBZ[ÛÛ[[ˆHÝÛ™\‹O›WÛÔÕ‘Y][™ÐÛÛ[[ˆ
+È
+˜XÚÝØ\™ÈÈLHˆJNÂ‚BBZYˆ
+ÛÛ[[ˆJHÛÛ[[ˆHNÂ‚BBZYˆ
+ÝÛ™\‹O›WØÜÝ•X›S[Ù[	‰ˆÛÛ[[ˆˆÝ]X×ØØ\Ý[ŠÝÛ™\‹O›WØÜÝ•X›S[Ù[OÛÛ[[ÛÝ[
+
+JJB‚BBBXÛÛ[[ˆHÝ]X×ØØ\Ý[ŠÝÛ™\‹O›WØÜÝ•X›S[Ù[OÛÛ[[ÛÝ[
+
+JNÂ‚BBXÛÛœÝÝŽZ[Ý™\œÚ[Û™Y›Ü™HHÝÛ™\‹O‘Ù]ØÝ[Y[
+
+HÈÝÛ™\‹O‘Ù]ØÝ[Y[
+
+KO›WÝPÝ\›Þ[^™\œÚ[ÛˆˆÂ‚BB[ÝÛ™\‹O‘š[š\ÚÔÕÙ[Y]
+YJNÂ‚BBZYˆ
+ÝÛ™\‹O›WÚÛ™ÔÕ•X›H	‰ˆÛÛ[[ˆˆ
+HÂ‚BBBS\ÝšY]×ÔÙ]][TÝ]JÝÛ™\‹O›WÚÛ™ÔÕ•X›K›ÝË’T×Ñ“ÐÕTÑQ’T×ÔÑSPÕQ’T×Ñ“ÐÕTÑQ’T×ÔÑSPÕQ
+NÂ‚BBBS\ÝšY]×Ñ[œÝ\™Uš\ÚX›JÝÛ™\‹O›WÚÛ™ÔÕ•X›K›ÝËSÑJNÂ‚BBB[ÝÛ™\‹O›WÛÔÕÝ\œ™[ÛÛ[[ˆHÛÛ[[ŽÂ‚BBBZYˆ
+ÝÛ™\‹O›WØÜÝ•X›S[Ù[	‰ˆÝÛ™\‹O‘Ù]ØÝ[Y[
+
+H	‰‚‚BBBB[ÝÛ™\‹O›WØÜÝ•X›S[Ù[O‘ØÝ[Y[™\œÚ[ÛŠ
+HOHÝÛ™\‹O‘Ù]ØÝ[Y[
+
+KO›WÝPÝ\›Þ[^™\œÚ[ÛŠHÂ‚BBBB[ÝÛ™\‹O™YÚ[ÔÕÙ[Y]
+›ÝËÛÛ[[ŠNÂ‚BBB_H[ÙHYˆ
+ÝÛ™\‹O‘Ù]ØÝ[Y[
+
+H	‰ˆÝÛ™\‹O‘Ù]ØÝ[Y[
+
+KO›WÝPÝ\›Þ[^™\œÚ[ÛˆOH™\œÚ[Û™Y›Ü™JHÂ‚BBBB[ÝÛ™\‹O›WÛÔÕ”[™[™ÑY]›ÝÈHÝ]X×ØØ\Ý[ŠÛÝ\˜ÙT›ÝÊNÂ‚BBBB[ÝÛ™\‹O›WÛÔÕ”[™[™ÑY]ÛÛ[[ˆHÛÛ[[ŽÂ‚BBB_B‚BB_B‚BB\™]\›ˆÂ‚B_B‚_B‚XÛÛœÝ‘TÕS™\Ý[HŽ‘Y”ÝX˜Û\ÜÔ›ØÊÛ™Y\ÜØYÙKÔ\˜[K\˜[JNÂ‚ZYˆ
+Y\ÜØYÙHOHÓWÒÒS“ÐÕTÈ	‰ˆÝÛ™\ˆ	‰ˆ[ÝÛ™\‹O›WØÔÕ‘š[š\Ú[™ÐÙ[Y]
+HÝÛ™\‹O‘š[š\ÚÔÕÙ[Y]
+YJNÂ‚\™]\›ˆ™\Ý[ÂŸB‚›ÚYÑY]Û™Ž•\]PÔÕ•X›S^[Ý]
+
+BžÂ‚ZYˆ
+[WØÔÕ•X›S[ÙH[WÚÛ™ÔÕ•X›H[WØÔÜ]\•Û™‘Ù]Û™
+
+JH™]\›ŽÂ‚T‘PÕ™XÝßNÂ‚ZYˆ
+NŽ‘Ù]Ú[™ÝÔ™XÝ
+WØÔÜ]\•Û™‘Ù]Û™
+
+K	œ™XÝ
+JH™]\›ŽÂ‚NŽ“X\Ú[™ÝÔÚ[Ê[‹Ù]Û™
+
+K™Z[\œ™]ØØ\ÝÒS•
+Š	œ™XÝ
+KŠNÂ‚NŽ”Ù]Ú[™ÝÔÜÊWÚÛ™ÔÕ•X›KÓ‘ÕÔ™XÝ›Y™XÝÜ‚B\ÝŽ›X^Ó‘ÏŠ™XÝœšYÚH™XÝ›Y
+KÝŽ›X^Ó‘ÏŠ™XÝ˜›ÝÛHH™XÝÜ
+K‚BTÕÔÓ“ÐPÕUUHÕÔÔÒÕÕÒS‘ÕÊNÂŸB‚›ÚYÑY]Û™Ž“›ÝYžPÝ\›Þ[^ØÝ[Y[ØYY
+
+BžÂ‚S›ÝYžPÝ\›Þ[^ÛÛ[Ú[™ÙY
+Ù]ØÝ[Y[
+
+JNÂŸB‚›ÚYÑY]Û™Ž“ÛÝ\›Þ[^ØÝ[Y[\PÚ[™ÙY
+
+BžÂ‚S›ÝYžPÝ\›Þ[^ÛÛ[Ú[™ÙY
+Ù]ØÝ[Y[
+
+JNÂ‚ZYˆ
+R\ÐÝ\›Þ[^ØÝ[Y[
+
+JHÂ‚B[WØÝ\›Þ[^\œ›Ü“\Ýš\ÚX›HH˜[ÙNÂ‚BZYˆ
+WÚÛ™Ý\›Þ[^\œ›Ü”Ý[[X\žJHŽ”ÚÝÕÚ[™ÝÊWÚÛ™Ý\›Þ[^\œ›Ü”Ý[[X\žKÕ×ÒQJNÂ‚BZYˆ
+WÚÛ™Ý\›Þ[^\œ›Ü“\Ý
+HŽ”ÚÝÕÚ[™ÝÊWÚÛ™Ý\›Þ[^\œ›Ü“\ÝÕ×ÒQJNÂ‚BT‘PÕÛY[ßNÂ‚BNŽ‘Ù]ÛY[™XÝ
+Ù]Û™
+
+K	˜ÛY[
+NÂ‚BSÛ”Ú^™JÒV‘WÔ‘TÕÔ‘QPRÑSTSJÛY[œšYÚÛY[˜›ÝÛJJNÂ‚_B‚T™Yœ™\ÚÝ\›Þ[^\œ›Ü“\Ý
+
+NÂ‚[WØÕÛÛ˜\‹•\]UÛÛ˜\Š
+NÂŸB‚›ÚYÑY]Û™Ž”Ù]Ý\›Þ[^™X[[YJ›ÛÛ[˜X›Y
+BžÂ‚XÝ\›Þ[^Ž”Ù]™X[[YQ[˜X›Y
+[˜X›Y
+NÂ‚[WØÝ\›Þ[^[[YQ[˜X›YHÝ\›Þ[^Ž’\Ô™X[[YQ[˜X›Y
+
+NÂ‚T™Yœ™\ÚÝ\›Þ[^™X[[YJ
+NÂŸB‚›ÚYÑY]Û™Ž”™Yœ™\ÚÝ\›Þ[^™X[[YJ
+BžÂ‚ZYˆ
+XÝ\›Þ[^Ž’\Ô™X[[YQ[˜X›Y
+
+JHÂ‚BNŽ’Ú[[Y\ŠÙ]Û™
+
+KQÐÕT“ÔÖS•V
+NÂ‚BZYˆ
+WÜÝ\›Þ[^ÚXÚÔÙ\šXÙJHWÜÝ\›Þ[^ÚXÚÔÙ\šXÙKOØ[˜Ù[
+
+NÂ‚BZYˆ
+]]ÊˆØÝ[Y[HÙ]ØÝ[Y[
+
+JHÂ‚BBJÊÙØÝ[Y[O›WÝPÝ\›Þ[^™\œÚ[ÛŽÂ‚BBJÊÙØÝ[Y[O›WÝPÝ\›Þ[^XYÛ›ÜÝXÜÑÙ[™\˜][ÛŽÂ‚BBYØÝ[Y[O›WØÝ\›Þ[^™\Ý[Ý[HHYNÂ‚BBYØÝ[Y[O›WÝÝ\›Þ[^XYÛ›ÜÝXÜË˜ÛX\Š
+NÂ‚B_B‚BT™Yœ™\ÚÝ\›Þ[^\œ›Ü“\Ý
+
+NÂ‚B[WØÝ\›Þ[^\œ›Ü“\Ýš\ÚX›HH˜[ÙNÂ‚BZYˆ
+WÚÛ™Ý\›Þ[^\œ›Ü”Ý[[X\žJHŽ”ÚÝÕÚ[™ÝÊWÚÛ™Ý\›Þ[^\œ›Ü”Ý[[X\žKÕ×ÒQJNÂ‚BZYˆ
+WÚÛ™Ý\›Þ[^\œ›Ü“\Ý
+HŽ”ÚÝÕÚ[™ÝÊWÚÛ™Ý\›Þ[^\œ›Ü“\ÝÕ×ÒQJNÂ‚BRYPÝ\›Þ[^ÛÛ\
+
+NÂ‚BT‘PÕÛY[ßNÂ‚BNŽ‘Ù]ÛY[™XÝ
+Ù]Û™
+
+K	˜ÛY[
+NÂ‚BSÛ”Ú^™JÒV‘WÔ‘TÕÔ‘QPRÑSTSJÛY[œšYÚÛY[˜›ÝÛJJNÂ‚BUšY]Ü×Ô™Y˜]Ð[
+
+NÂ‚B[WØÕÛÛ˜\‹•\]UÛÛ˜\Š
+NÂ‚B\™]\›ŽÂ‚_B‚ZYˆ
+\ÐÝ\›Þ[^ØÝ[Y[
+
+JHÂ‚BPÑY]ØÊˆØÝ[Y[HÙ]ØÝ[Y[
+
+NÂ‚BZYˆ
+ØÝ[Y[	‰ˆYØÝ[Y[O›WØÝ\›Þ[^™\Ý[Ý[JHÂ‚BBZYˆ
+Ù]Û™
+
+JHŽ”Ù][Y\ŠÙ]Û™
+
+KQÐÕT“ÔÖS•VL[ŠNÂ‚B_H[ÙHÂ‚BBS›ÝYžPÝ\›Þ[^ØÝ[Y[ØYY
+
+NÂ‚BBNŽ’Ú[[Y\ŠÙ]Û™
+
+KQÐÕT“ÔÖS•V
+NÂ‚BBT[Ý\›Þ[^ÚXÚÊ˜[ÙJNÂ‚B_B‚_B‚[WØÕÛÛ˜\‹•\]UÛÛ˜\Š
+NÂŸB‚›ÚYÑY]Û™Ž”[Ý\›Þ[^ÚXÚÊ›ÛÛX[X[
+BžÂ‚PÑY]ØÊˆØÝ[Y[HÙ]ØÝ[Y[
+
+NÂ‚ZYˆ
+Y[š[˜Ù[Y[ÛÛ˜\ŽŽ’\Ñ[˜X›Y
+[š[˜Ù[Y[ÛÛ˜\ŽŽ‘Ü›Ý\ŽÝ\›Þ[^
+B‚B_YØÝ[Y[
+[X[X[	‰ˆXÝ\›Þ[^Ž’\Ô™X[[YQ[˜X›Y
+
+JHR\ÐÝ\›Þ[^ØÝ[Y[
+
+JH™]\›ŽÂ‚\ÝŽÜÝš[™ÈÛ˜\ÚÝÂ‚Y›Üˆ
+ÛÛœÝÑØÓ[™Jˆ[™HHØÝ[Y[O›WØÑØÓ[™SYÜ‹‘Ù]ØÓ[™UÜ
+
+NÈ[™NÈ[™HH[™KO‘Ù]™^[™J
+JHÂ‚BXÛÛœÝÓÙÚXÒ[[™ÝH[™KO‘Ù][™ÝÚ]SÓ
+
+NÂ‚BZYˆ
+[™ÝˆÓÙÚXÒ[
+
+JHÛ˜\ÚÝ˜\[™
+[™KO‘Ù]Š
+KÝ]X×ØØ\ÝÚ^™WÝŠÝ]X×ØØ\Ý[Š[™Ý
+JJNÂ‚_B‚ZYˆ
+[WÜÝ\›Þ[^ÚXÚÔÙ\šXÙJHWÜÝ\›Þ[^ÚXÚÔÙ\šXÙHHÝŽ›XZÙWÝ[š\]YOÝ\›Þ[^ŽÚXÚÔÙ\šXÙOŠ
+NÂ‚XÛÛœÝÓ‘™\Ý[Ú[™ÝÈHÙ]Û™
+
+NÂ‚[WÜÝ\›Þ[^ÚXÚÔÙ\šXÙKO”ØÚY[JØÝ[Y[O›WÝPÝ\›Þ[^ØÝ[Y[Y‚BYØÝ[Y[O›WÝPÝ\›Þ[^™\œÚ[Û‹ÝŽ›[Ý™JÛ˜\ÚÝ
+K‚BVÝ\Ë™\Ý[Ú[™Ý×JÝ\›Þ[^ŽÚXÚÔ™\Ý[™\Ý[
+HÂ‚BB^Â‚BBB\ÝŽ›ØÚ×ÙÝX\™ÝŽ›]]^ˆØÚÊWØÝ\›Þ[^XZ[›Þ]]^
+NÂ‚BBB[WØÝ\›Þ[^XZ[›ÞHÝŽ›[Ý™J™\Ý[
+NÂ‚BB_B‚BBZYˆ
+NŽ”ÜÝY\ÜØYÙJ™\Ý[Ú[™ÝËVUÓWÐÕT“ÔÖS•VÔ‘TÕS
+JHÂ‚BBB\ÝŽ›ØÚ×ÙÝX\™ÝŽ›]]^ˆØÚÊWØÝ\›Þ[^XZ[›Þ]]^
+NÂ‚BBB[WØÝ\›Þ[^XZ[›Þœ™\Ù]
+
+NÂ‚BB_B‚B_KYKX[X[
+NÂŸB‚›ÚYÑY]Û™Ž”[Ý\›Þ[^ÚXÚÓ›ÝÊ
+BžÂ‚T[Ý\›Þ[^ÚXÚÊYJNÂŸB‚›ÚYÑY]Û™ŽXØÙ\Ý\›Þ[^™\Ý[
+
+BžÂ‚\ÝŽ›Ü[Û˜[Ý\›Þ[^ŽÚXÚÔ™\Ý[ˆ™\Ý[Â‚^Â‚B\ÝŽ›ØÚ×ÙÝX\™ÝŽ›]]^ˆØÚÊWØÝ\›Þ[^XZ[›Þ]]^
+NÂ‚B\™\Ý[œÝØ\
+WØÝ\›Þ[^XZ[›Þ
+NÂ‚_B‚PÑY]ØÊˆØÝ[Y[HÙ]ØÝ[Y[
+
+NÂ‚ZYˆ
+\™\Ý[YØÝ[Y[
+XÝ\›Þ[^Ž’\Ô™X[[YQ[˜X›Y
+
+H	‰ˆ\™\Ý[O›X[X[
+HR\ÐÝ\›Þ[^ØÝ[Y[
+
+JH™]\›ŽÂ‚ZYˆ
+™\Ý[O™ØÝ[Y[YOHØÝ[Y[O›WÝPÝ\›Þ[^ØÝ[Y[Y‚B_™\Ý[O™\œÚ[ÛˆOHØÝ[Y[O›WÝPÝ\›Þ[^™\œÚ[ÛŠH™]\›ŽÂ‚YØÝ[Y[O›WÝÝ\›Þ[^XYÛ›ÜÝXÜÈHÝŽ›[Ý™J™\Ý[O™XYÛ›ÜÝXÜÊNÂ‚JÊÙØÝ[Y[O›WÝPÝ\›Þ[^XYÛ›ÜÝXÜÑÙ[™\˜][ÛŽÂ‚YØÝ[Y[O›WØÝ\›Þ[^™\Ý[Ý[HH˜[ÙNÂ‚T™Yœ™\ÚÝ\›Þ[^\œ›Ü“\Ý
+
+NÂ‚ZYˆ
+YØÝ[Y[O›WÝÝ\›Þ[^XYÛ›ÜÝXÜË™[\J
+JHÂ‚BPÜ™X]PÝ\›Þ[^\œ›Ü“\Ý
+
+NÂ‚B[WØÝ\›Þ[^\œ›Ü“\Ýš\ÚX›HHWÚÛ™Ý\›Þ[^\œ›Ü“\ÝOH[ŽÂ‚BZYˆ
+WØÝ\›Þ[^\œ›Ü“\Ýš\ÚX›JHÂ‚BBZYˆ
+WÚÛ™Ý\›Þ[^\œ›Ü”Ý[[X\žJHŽ”ÚÝÕÚ[™ÝÊWÚÛ™Ý\›Þ[^\œ›Ü”Ý[[X\žKÕ×ÔÒÕÊNÂ‚BBNŽ”ÚÝÕÚ[™ÝÊWÚÛ™Ý\›Þ[^\œ›Ü“\ÝÕ×ÔÒÕÊNÂ‚BBT‘PÕÛY[ßNÂ‚BBNŽ‘Ù]ÛY[™XÝ
+Ù]Û™
+
+K	˜ÛY[
+NÂ‚BBSÛ”Ú^™JÒV‘WÔ‘TÕÔ‘QPRÑSTSJÛY[œšYÚÛY[˜›ÝÛJJNÂ‚B_B‚_H[ÙHÂ‚BTÙ[™Ý]\ÓY\ÜØYÙJ¹©âù¥¡øààxà©øààøà«ùk£9.¡‹8àª8àêxàï8àkøà`¸à¢¸ào¸àføà¤øà ˆŠNÂ‚_B‚UšY]Ü×Ô™Y˜]Ð[
+
+NÂŸB‚›ÚYÑY]Û™ŽÜ™X]PÝ\›Þ[^\œ›Ü“\Ý
+
+BžÂ‚ZYˆ
+WÚÛ™Ý\›Þ[^\œ›Ü“\Ý
+H™]\›ŽÂ‚RS’UÓÓSSÓÓÓ•“ÓÑVÛÛ›ÛÞÈÚ^™[ÙŠÛÛ›ÛÊKPÐ×ÓTÕ’QU×ÐÓTÔÑTÈNÂ‚NŽ’[š]ÛÛ[[ÛÛÛ›ÛÑ^
+	˜ÛÛ›ÛÊNÂ‚[WÚÛ™Ý\›Þ[^\œ›Ü”Ý[[X\žHHŽÜ™X]UÚ[™ÝÑ^Ê”ÕUPÈ‹ˆ‹‚BUÔ×ÐÒSÔ×ÓQ•Ô×ÐÑS•T’SPQÑK‚BLÙ]Û™
+
+K[‹ÑY]\Ž™Ù][œÝ[˜ÙJ
+KO‘Ù]\[œÝ[˜ÙJ
+K[ŠNÂ‚[WÚÛ™Ý\›Þ[^\œ›Ü“\ÝHŽÜ™X]UÚ[™ÝÑ^ÊÔ×ÑVÐÓQS•QÑKÐ×ÓTÕ’QUÕËˆ‹‚BUÔ×ÐÒS”×Ô‘TÔ•”×ÔÒS‘ÓTÑS”×ÔÒÕÔÑSSÐVTË‚BLÙ]Û™
+
+K[‹ÑY]\Ž™Ù][œÝ[˜ÙJ
+KO‘Ù]\[œÝ[˜ÙJ
+K[ŠNÂ‚ZYˆ
+[WÚÛ™Ý\›Þ[^\œ›Ü“\Ý
+HÂ‚BZYˆ
+WÚÛ™Ý\›Þ[^\œ›Ü”Ý[[X\žJHÂ‚BBNŽ‘\Ý›ÞUÚ[™ÝÊWÚÛ™Ý\›Þ[^\œ›Ü”Ý[[X\žJNÂ‚BB[WÚÛ™Ý\›Þ[^\œ›Ü”Ý[[X\žHH[ŽÂ‚B_B‚B\™]\›ŽÂ‚_B‚ZYˆ
+WÚÛ™Ý\›Þ[^\œ›Ü”Ý[[X\žJHÂ‚BNŽ”Ù[™Y\ÜØYÙUÊWÚÛ™Ý\›Þ[^\œ›Ü”Ý[[X\žKÓWÔÑU“Ó•‚BB\™Z[\œ™]ØØ\ÝÔTSOŠŽ‘Ù]ÝØÚÓØš™XÝ
+QUSÑÕRWÑ“Ó•
+JKSÑJNÂ‚_B‚NŽ”Ù]Ú[™ÝÔÝX˜Û\ÜÊWÚÛ™Ý\›Þ[^\œ›Ü“\Ý	ÑY]Û™ŽÝ\›Þ[^\œ›Ü“\Ý›ØËK™Z[\œ™]ØØ\ÝÓÔ‘ÔŠ\ÊJNÂ‚S\ÝšY]×ÔÙ]^[™Y\ÝšY]ÔÝ[JWÚÛ™Ý\›Þ[^\œ›Ü“\Ý”×ÑVÑ•S“ÕÔÑSPÕ”×ÑVÑÔ’QS‘TÈ”×ÑVÑÕP“P•Q‘‘TŠNÂ‚XÛÛœÝØÚ\—Ý
+ˆ]\Ö×HHÈ¹ê+¹b)H‹¸àåxà¨xà©8àêùd#H‹º(c‹¹b%È‹¸à¬øàï8àâH‹¸àèxààøà®øàï8à®ˆNÂ‚XÛÛœÝ[ÚYÖ×HHÈÎNNNL‹ÍŒNÂ‚Y›Üˆ
+[HHÈHŽÈ
+ÊÚJHÂ‚BSÓÓSS•ÈÛÛ[[žßNÂ‚BXÛÛ[[‹›X\ÚÈHÑ—ÕVÑ—ÕÒQÑ—ÔÕP’USNÂ‚BXÛÛ[[‹œÞ•^HÛÛœÝØØ\ÝÔÕŠ]\ÖÚWJNÂ‚BXÛÛ[[‹˜ÞHTØØ[V
+ÚYÖÚWJNÂ‚BXÛÛ[[‹šTÝX’][HHNÂ‚BS\ÝšY]×Ò[œÙ\ÛÛ[[ŠWÚÛ™Ý\›Þ[^\œ›Ü“\ÝK	˜ÛÛ[[ŠNÂ‚_B‚T™Yœ™\ÚÝ\›Þ[^\œ›Ü“\Ý
+
+NÂŸB‚“‘TÕSÐSPÒÈÑY]Û™ŽÝ\›Þ[^\œ›Ü“\Ý›ØÊÓ‘Û™RS•Y\ÜØYÙKÔTSHÔ\˜[KTSH\˜[K‚URS•ÔˆÝX˜Û\ÜÒYÓÔ‘Ôˆ™Y‘]JBžÂ‚X]]ÊˆÝÛ™\ˆH™Z[\œ™]ØØ\ÝÑY]Û™
+Š™Y‘]JNÂ‚ZYˆ
+[ÝÛ™\ŠH™]\›ˆŽ‘Y”ÝX˜Û\ÜÔ›ØÊÛ™Y\ÜØYÙKÔ\˜[K\˜[JNÂ‚XÛÛœÝ[™\Ú^™QÜš\HTØØ[VJŠNÂ‚ZYˆ
+Y\ÜØYÙHOHÓWÓ•UÓ‘ÕÓˆ	‰ˆÑUÖWÓTSJ\˜[JHH™\Ú^™QÜš\
+HÂ‚B[ÝÛ™\‹O›WØÝ\›Þ[^\œ›Ü“\Ý˜YÙÚ[™ÈHYNÂ‚BNŽ”Ù]Ø\\™JÛ™
+NÂ‚BNŽ”Ù]Ý\œÛÜŠŽ“ØYÝ\œÛÜŠ[‹Q×ÔÒV‘S”ÊJNÂ‚B\™]\›ˆÂ‚_B‚ZYˆ
+Y\ÜØYÙHOHÓWÓSÕTÑSSÕ‘H	‰ˆÑUÖWÓTSJ\˜[JHH™\Ú^™QÜš\
+HÂ‚BNŽ”Ù]Ý\œÛÜŠŽ“ØYÝ\œÛÜŠ[‹Q×ÔÒV‘S”ÊJNÂ‚_B‚ZYˆ
+Y\ÜØYÙHOHÓWÓSÕTÑSSÕ‘H	‰ˆÝÛ™\‹O›WØÝ\›Þ[^\œ›Ü“\Ý˜YÙÚ[™ÊHÂ‚BTÒS•Ú[ÈÑUÖÓTSJ\˜[JKÑUÖWÓTSJ\˜[JHNÂ‚BNŽ“X\Ú[™ÝÔÚ[ÊÛ™ÝÛ™\‹O‘Ù]Û™
+
+K	œÚ[JNÂ‚BT‘PÕÛY[ßNÂ‚BNŽ‘Ù]ÛY[™XÝ
+ÝÛ™\‹O‘Ù]Û™
+
+K	˜ÛY[
+NÂ‚BZ[ÛÛ[›ÝÛHHÛY[˜›ÝÛNÂ‚BZYˆ
+Ó‘Ý]\ÈHÝÛ™\‹O›WØÔÝ]\Ð˜\‹‘Ù]Ý]\ÒÛ™
+
+JHÂ‚BBT‘PÕÝ]\Ô™XÝßNÂ‚BBNŽ‘Ù]Ú[™ÝÔ™XÝ
+Ý]\Ë	œÝ]\Ô™XÝ
+NÂ‚BBNŽ“X\Ú[™ÝÔÚ[Ê[‹ÝÛ™\‹O‘Ù]Û™
+
+K™Z[\œ™]ØØ\ÝÒS•
+Š	œÝ]\Ô™XÝ
+KŠNÂ‚BBXÛÛ[›ÝÛHHÝ]\Ô™XÝÜÂ‚B_B‚BXÛÛœÝ[Z[’ZYÚHTØØ[VJ
+NÂ‚BXÛÛœÝ[X^ZYÚHÝŽ›X^[ŠZ[’ZYÚÝ]X×ØØ\Ý[Š
+ÛÛ[›ÝÛHHTØØ[VJL
+JHÈŠJNÂ‚B[ÝÛ™\‹O›WÛÝ\›Þ[^\œ›Ü“\ÝZYÚHU[œØØ[VJÝŽ˜Û[\[ŠÛÛ[›ÝÛHHÚ[žKZ[’ZYÚX^ZYÚ
+JNÂ‚B[ÝÛ™\‹O“Û”Ú^™JÒV‘WÔ‘TÕÔ‘QPRÑSTSJÛY[œšYÚÛY[˜›ÝÛJJNÂ‚BNŽ”Ù]Ý\œÛÜŠŽ“ØYÝ\œÛÜŠ[‹Q×ÔÒV‘S”ÊJNÂ‚B\™]\›ˆÂ‚_B‚ZYˆ
+Y\ÜØYÙHOHÓWÓ•UÓ•T	‰ˆÝÛ™\‹O›WØÝ\›Þ[^\œ›Ü“\Ý˜YÙÚ[™ÊHÂ‚B[ÝÛ™\‹O›WØÝ\›Þ[^\œ›Ü“\Ý˜YÙÚ[™ÈH˜[ÙNÂ‚BZYˆ
+Ž‘Ù]Ø\\™J
+HOHÛ™
+HŽ”™[X\ÙPØ\\™J
+NÂ‚BXÝ\›Þ[^Ž”Ù]\œ›Ü“\ÝZYÚ
+ÝÛ™\‹O›WÛÝ\›Þ[^\œ›Ü“\ÝZYÚ
+NÂ‚B\™]\›ˆÂ‚_B‚ZYˆ
+Y\ÜØYÙHOHÓWÐÐTT‘PÒS‘ÑQ
+HÝÛ™\‹O›WØÝ\›Þ[^\œ›Ü“\Ý˜YÙÚ[™ÈH˜[ÙNÂ‚ZYˆ
+Y\ÜØYÙHOHÓWÓÑTÕ“ÖJHŽ”™[[Ý™UÚ[™ÝÔÝX˜Û\ÜÊÛ™	ÑY]Û™ŽÝ\›Þ[^\œ›Ü“\Ý›ØËÝX˜Û\ÜÒY
+NÂ‚\™]\›ˆŽ‘Y”ÝX˜Û\ÜÔ›ØÊÛ™Y\ÜØYÙKÔ\˜[K\˜[JNÂŸB‚›ÚYÑY]Û™Ž”™Yœ™\ÚÝ\›Þ[^\œ›Ü“\Ý
+
+BžÂ‚ZYˆ
+[WÚÛ™Ý\›Þ[^\œ›Ü“\Ý	‰ˆ[WÚÛ™Ý\›Þ[^\œ›Ü”Ý[[X\žJH™]\›ŽÂ‚XÛÛœÝÑY]ØÊˆØÝ[Y[HÙ]ØÝ[Y[
+
+NÂ‚ZYˆ
+WØÔÕ•˜[Y][Û“\ÝXÝ]™JHÂ‚B\ÝŽœÚ^™WÝ\œ›ÜœÈHÂ‚B\ÝŽœÚ^™WÝØ\›š[™ÜÈHÂ‚BY›Üˆ
+ÛÛœÝ]]ÉˆXYÛ›ÜÝXÈˆWÝÔÕ•˜[Y][Û‘XYÛ›ÜÝXÜÊHÂ‚BBZYˆ
+XYÛ›ÜÝXËœÙ]™\š]HOHÜÝX›NŽ”Ù]™\š]NŽ‘\œ›ÜŠH
+ÊÙ\œ›ÜœÎÂ‚BBY[ÙH
+ÊÝØ\›š[™ÜÎÂ‚B_B‚BZYˆ
+WÚÛ™Ý\›Þ[^\œ›Ü”Ý[[X\žJHÂ‚BB\ÝŽÜÝš[™ÈÝ[[X\žHHWØÔÕ•˜[Y][Û”Ý[B‚BBBOÈÔÕ¸ààxà©øààøà«ù.+HÈ9¥¡ù¦î9i"y¦í9o£8àkùa£xààxà©øààøà«øàc9oáz) xàiøàfH‚‚BBBNˆÔÕˆ8àª8àêxàïˆ
+ÈÝŽ×ÝÜÝš[™Ê\œ›ÜœÊH
+Èˆ9.íˆÈ:+i¹dbˆˆ
+ÈÝŽ×ÝÜÝš[™ÊØ\›š[™ÜÊH
+Èˆ9.íˆŽÂ‚BBNŽ”Ù]Ú[™ÝÕ^ÊWÚÛ™Ý\›Þ[^\œ›Ü”Ý[[X\žKÝ[[X\žK˜×ÜÝŠ
+JNÂ‚B_B‚BZYˆ
+[WÚÛ™Ý\›Þ[^\œ›Ü“\Ý
+H™]\›ŽÂ‚BS\ÝšY]×Ñ[]P[][\ÊWÚÛ™Ý\›Þ[^\œ›Ü“\Ý
+NÂ‚BZYˆ
+WØÔÕ•˜[Y][Û”Ý[JHÂ‚BBS’USUÈ][^ßNÂ‚BBZ][K›X\ÚÈH’Q—ÕVÂ‚BBZ][KšR][HHÂ‚BBZ][KœÞ•^HÛÛœÝØØ\ÝÔÕŠ¹¥¡ù¦î8àc9i"y¦í8àexà£8àgøàgøà xà PÔÕ¸ààxà©øààøà«ùíd9§§8àkùcé8àcøàj¸àhøài¸àa8ào¸àfxà ¹a£xààxà©øààøà«øàeøài¸àcøàh8àexàa8à ˆŠNÂ‚BBS\ÝšY]×Ò[œÙ\][JWÚÛ™Ý\›Þ[^\œ›Ü“\Ý	š][JNÂ‚BB\™]\›ŽÂ‚B_B‚BZYˆ
+WÝÔÕ•˜[Y][Û‘XYÛ›ÜÝXÜË™[\J
+JHÂ‚BBS’USUÈ][^ßNÂ‚BBZ][K›X\ÚÈH’Q—ÕVÂ‚BBZ][KšR][HHÂ‚BBZ][KœÞ•^HÛÛœÝØØ\ÝÔÕŠÔÕˆ8àª8àêxàï8àkøà`¸à¢¸ào¸àføà¤ÈŠNÂ‚BBS\ÝšY]×Ò[œÙ\][JWÚÛ™Ý\›Þ[^\œ›Ü“\Ý	š][JNÂ‚BB\™]\›ŽÂ‚B_B‚BXÛÛœÝÝŽÜÝš[™Èš[S˜[YHHØÝ[Y[ÈØÝ[Y[O›WØÑØÑš[K‘Ù]š[S˜[YJ
+HˆˆŽÂ‚BY›Üˆ
+ÝŽœÚ^™WÝHHÈHWÝÔÕ•˜[Y][Û‘XYÛ›ÜÝXÜËœÚ^™J
+NÈ
+ÊÚJHÂ‚BBXÛÛœÝ]]ÉˆXYÛ›ÜÝXÈHWÝÔÕ•˜[Y][Û‘XYÛ›ÜÝXÜÖÚWNÂ‚BBXÛÛœÝÝŽÜÝš[™ÈÙ]™\š]HHXYÛ›ÜÝXËœÙ]™\š]HOHÜÝX›NŽ”Ù]™\š]NŽ‘\œ›ÜˆÈ‘\œ›Üˆˆˆ•Ø\›š[™ÈŽÂ‚BBXÛÛœÝÝŽÜÝš[™ÈØØ][ÛˆH”ˆˆ
+ÈÝŽ×ÝÜÝš[™ÊXYÛ›ÜÝXËœ™XÛÜ™
+H
+Â‚BBBSˆÈˆ
+ÈÝŽ×ÝÜÝš[™ÊXYÛ›ÜÝXËœ\ÚXØ[[™JNÂ‚BBXÛÛœÝÝŽÜÝš[™ÈÛÛ[[ˆHÝŽ×ÝÜÝš[™ÊXYÛ›ÜÝXË˜ÛÛ[[ŠH
+Â‚BBBJXYÛ›ÜÝXË˜ÛÛ[[“˜[YK™[\J
+HÈˆˆˆˆ
+ˆ
+ÈXYÛ›ÜÝXË˜ÛÛ[[“˜[YH
+ÈŠHŠNÂ‚BBS’USUÈ][^ßNÂ‚BBZ][K›X\ÚÈH’Q—ÕV’Q—ÔTSNÂ‚BBZ][KšR][HHÝ]X×ØØ\Ý[ŠJNÂ‚BBZ][K›\˜[HHÝ]X×ØØ\ÝTSOŠXYÛ›ÜÝXË^Ù™œÙ]
+NÂ‚BBZ][KœÞ•^HÛÛœÝØØ\ÝÔÕŠÙ]™\š]K˜×ÜÝŠ
+JNÂ‚BBXÛÛœÝ[[™^H\ÝšY]×Ò[œÙ\][JWÚÛ™Ý\›Þ[^\œ›Ü“\Ý	š][JNÂ‚BBZYˆ
+[™^
+HÛÛ[YNÂ‚BBS\ÝšY]×ÔÙ]][U^
+WÚÛ™Ý\›Þ[^\œ›Ü“\Ý[™^KÛÛœÝØØ\ÝÔÕŠš[S˜[YK˜×ÜÝŠ
+JJNÂ‚BBS\ÝšY]×ÔÙ]][U^
+WÚÛ™Ý\›Þ[^\œ›Ü“\Ý[™^‹ÛÛœÝØØ\ÝÔÕŠØØ][Û‹˜×ÜÝŠ
+JJNÂ‚BBS\ÝšY]×ÔÙ]][U^
+WÚÛ™Ý\›Þ[^\œ›Ü“\Ý[™^ËÛÛœÝØØ\ÝÔÕŠÛÛ[[‹˜×ÜÝŠ
+JJNÂ‚BBS\ÝšY]×ÔÙ]][U^
+WÚÛ™Ý\›Þ[^\œ›Ü“\Ý[™^ÛÛœÝØØ\ÝÔÕŠXYÛ›ÜÝXË˜ÛÙK˜×ÜÝŠ
+JJNÂ‚BBS\ÝšY]×ÔÙ]][U^
+WÚÛ™Ý\›Þ[^\œ›Ü“\Ý[™^KÛÛœÝØØ\ÝÔÕŠXYÛ›ÜÝXË›Y\ÜØYÙK˜×ÜÝŠ
+JJNÂ‚B_B‚B\™]\›ŽÂ‚_B‚ZYˆ
+WÚÛ™Ý\›Þ[^\œ›Ü”Ý[[X\žJHÂ‚B\ÝŽÜÝš[™ÈÝ[[X\žNÂ‚BZYˆ
+ØÝ[Y[	‰ˆØÝ[Y[O›WØÝ\›Þ[^™\Ý[Ý[JHÂ‚BB\Ý[[X\žHH¹©âù¥¡øààxà©øààøà«ù.+HŽÂ‚B_H[ÙHÂ‚BBXÛÛœÝ]]È\œ›ÜÛÝ[HØÝ[Y[ÈÝŽ˜ÛÝ[ÚYŠØÝ[Y[O›WÝÝ\›Þ[^XYÛ›ÜÝXÜË˜™YÚ[Š
+K‚BBBYØÝ[Y[O›WÝÝ\›Þ[^XYÛ›ÜÝXÜË™[™
+
+K×JÛÛœÝ]]ÉˆXYÛ›ÜÝXÊHÂ‚BBBB\™]\›ˆXYÛ›ÜÝXËœÙ]™\š]HOHÝ\›Þ[^Ž”Ù]™\š]NŽ‘\œ›ÜŽÂ‚BBB_JHˆÂ‚BB\Ý[[X\žHH¸àª8àêxàï9d":*"ˆˆ
+ÈÝŽ×ÝÜÝš[™Ê\œ›ÜÛÝ[
+H
+Èˆ9.íˆŽÂ‚B_B‚BNŽ”Ù]Ú[™ÝÕ^ÊWÚÛ™Ý\›Þ[^\œ›Ü”Ý[[X\žKÝ[[X\žK˜×ÜÝŠ
+JNÂ‚_B‚ZYˆ
+[WÚÛ™Ý\›Þ[^\œ›Ü“\Ý
+H™]\›ŽÂ‚S\ÝšY]×Ñ[]P[][\ÊWÚÛ™Ý\›Þ[^\œ›Ü“\Ý
+NÂ‚ZYˆ
+YØÝ[Y[ØÝ[Y[O›WÝÝ\›Þ[^XYÛ›ÜÝXÜË™[\J
+JHÂ‚BS’USUÈ][^ßNÂ‚BZ][K›X\ÚÈH’Q—ÕVÂ‚BZ][KšR][HHÂ‚BZ][KœÞ•^HÛÛœÝØØ\ÝÔÕŠ¹©âù¥¡øàª8àêxàï8àkøà`¸à¢¸ào¸àføà¤ÈŠNÂ‚BS\ÝšY]×Ò[œÙ\][JWÚÛ™Ý\›Þ[^\œ›Ü“\Ý	š][JNÂ‚B\™]\›ŽÂ‚_B‚XÛÛœÝÝŽÜÝš[™Èš[S˜[YHHØÝ[Y[O›WØÑØÑš[K‘Ù]š[S˜[YJ
+NÂ‚Y›Üˆ
+Ú^™WÝHHÈHØÝ[Y[O›WÝÝ\›Þ[^XYÛ›ÜÝXÜËœÚ^™J
+NÈ
+ÊÚJHÂ‚BXÛÛœÝ]]ÉˆXYÛ›ÜÝXÈHØÝ[Y[O›WÝÝ\›Þ[^XYÛ›ÜÝXÜÖÚWNÂ‚BXÛÛœÝÝŽÜÝš[™ÈÙ]™\š]HHXYÛ›ÜÝXËœÙ]™\š]HOHÝ\›Þ[^Ž”Ù]™\š]NŽ‘\œ›ÜˆÈ‘\œ›Üˆˆˆ•Ø\›š[™ÈŽÂ‚BXÛÛœÝÝŽÜÝš[™È›ÝÈHÝŽ×ÝÜÝš[™ÊXYÛ›ÜÝXË›[™JNÂ‚BXÛÛœÝÝŽÜÝš[™ÈÛÛ[[ˆHÝŽ×ÝÜÝš[™ÊXYÛ›ÜÝXË˜ÛÛ[[ŠNÂ‚BXÛÛœÝÝŽÜÝš[™ÈÛÙJXYÛ›ÜÝXË˜ÛÙK˜™YÚ[Š
+KXYÛ›ÜÝXË˜ÛÙK™[™
+
+JNÂ‚BS’USUÈ][^ßNÂ‚BZ][K›X\ÚÈH’Q—ÕV’Q—ÔTSNÂ‚BZ][KšR][HHÝ]X×ØØ\Ý[ŠJNÂ‚BZ][K›\˜[HHÝ]X×ØØ\ÝTSOŠJNÂ‚BZ][KœÞ•^HÛÛœÝØØ\ÝÔÕŠÙ]™\š]K˜×ÜÝŠ
+JNÂ‚BXÛÛœÝ[[™^H\ÝšY]×Ò[œÙ\][JWÚÛ™Ý\›Þ[^\œ›Ü“\Ý	š][JNÂ‚BS\ÝšY]×ÔÙ]][U^
+WÚÛ™Ý\›Þ[^\œ›Ü“\Ý[™^KÛÛœÝØØ\ÝÔÕŠš[S˜[YK˜×ÜÝŠ
+JJNÂ‚BS\ÝšY]×ÔÙ]][U^
+WÚÛ™Ý\›Þ[^\œ›Ü“\Ý[™^‹ÛÛœÝØØ\ÝÔÕŠ›ÝË˜×ÜÝŠ
+JJNÂ‚BS\ÝšY]×ÔÙ]][U^
+WÚÛ™Ý\›Þ[^\œ›Ü“\Ý[™^ËÛÛœÝØØ\ÝÔÕŠÛÛ[[‹˜×ÜÝŠ
+JJNÂ‚BS\ÝšY]×ÔÙ]][U^
+WÚÛ™Ý\›Þ[^\œ›Ü“\Ý[™^ÛÛœÝØØ\ÝÔÕŠÛÙK˜×ÜÝŠ
+JJNÂ‚BS\ÝšY]×ÔÙ]][U^
+WÚÛ™Ý\›Þ[^\œ›Ü“\Ý[™^KÛÛœÝØØ\ÝÔÕŠXYÛ›ÜÝXË›Y\ÜØYÙK˜×ÜÝŠ
+JJNÂ‚_BŸB‚›ÚYÑY]Û™Ž•ÙÙÛPÝ\›Þ[^\œ›Ü“\Ý
+
+BžÂ‚PÜ™X]PÝ\›Þ[^\œ›Ü“\Ý
+
+NÂ‚ZYˆ
+[WÚÛ™Ý\›Þ[^\œ›Ü“\Ý
+H™]\›ŽÂ‚[WØÝ\›Þ[^\œ›Ü“\Ýš\ÚX›HH[WØÝ\›Þ[^\œ›Ü“\Ýš\ÚX›NÂ‚ZYˆ
+WÚÛ™Ý\›Þ[^\œ›Ü”Ý[[X\žJHŽ”ÚÝÕÚ[™ÝÊWÚÛ™Ý\›Þ[^\œ›Ü”Ý[[X\žKWØÝ\›Þ[^\œ›Ü“\Ýš\ÚX›HÈÕ×ÔÒÕÈˆÕ×ÒQJNÂ‚NŽ”ÚÝÕÚ[™ÝÊWÚÛ™Ý\›Þ[^\œ›Ü“\ÝWØÝ\›Þ[^\œ›Ü“\Ýš\ÚX›HÈÕ×ÔÒÕÈˆÕ×ÒQJNÂ‚T‘PÕÛY[ßNÂ‚NŽ‘Ù]ÛY[™XÝ
+Ù]Û™
+
+K	˜ÛY[
+NÂ‚SÛ”Ú^™JÒV‘WÔ‘TÕÔ‘QPRÑSTSJÛY[œšYÚÛY[˜›ÝÛJJNÂŸB‚›ÚYÑY]Û™Ž‘ÛÕÐÝ\›Þ[^XYÛ›ÜÝXÊÚ^™WÝ[™^
+BžÂ‚PÑY]ØÊˆØÝ[Y[HÙ]ØÝ[Y[
+
+NÂ‚ZYˆ
+YØÝ[Y[ØÝ[Y[O›WØÝ\›Þ[^™\Ý[Ý[H[™^HØÝ[Y[O›WÝÝ\›Þ[^XYÛ›ÜÝXÜËœÚ^™J
+JH™]\›ŽÂ‚XÛÛœÝ]]ÉˆXYÛ›ÜÝXÈHØÝ[Y[O›WÝÝ\›Þ[^XYÛ›ÜÝXÜÖÚ[™^NÂ‚PÓ^[Ý]Ú[^[Ý]ÜÚ][ÛŽÂ‚YØÝ[Y[O›WØÓ^[Ý]YÜ‹“ÙÚXÕÓ^[Ý]
+ÓÙÚXÔÚ[
+XYÛ›ÜÝXË˜ÛÛ[[ˆHKXYÛ›ÜÝXË›[™HHJK	›^[Ý]ÜÚ][ÛŠNÂ‚QÙ]XÝ]™UšY]Ê
+K‘Ù]Ø\™]
+
+K“[Ý™PÝ\œÛÜŠ^[Ý]ÜÚ][Û‹YJNÂ‚QÙ]XÝ]™UšY]Ê
+K‘Ù]Ø\™]
+
+K›WÛØ\™]ÜÖÔ™]ˆH^[Ý]ÜÚ][Û‹žÂ‚QÙ]XÝ]™UšY]Ê
+K”™Y˜]Ê
+NÂŸB‚›ÚYÑY]Û™Ž‘ÛÕÐÔÕ•˜[Y][Û‘XYÛ›ÜÝXÊÝŽœÚ^™WÝ^Ù™œÙ]
+BžÂ‚PÑY]ØÊˆØÝ[Y[HÙ]ØÝ[Y[
+
+NÂ‚ZYˆ
+YØÝ[Y[WØÔÕ•˜[Y][Û”Ý[HWÝPÔÕ•˜[Y][Û•™\œÚ[ÛˆOHØÝ[Y[O›WÝPÝ\›Þ[^™\œÚ[ÛŠH™]\›ŽÂ‚ZYˆ
+WØÔÕ•X›S[ÙH	‰ˆWØÜÝ•X›S[Ù[	‰ˆWÚÛ™ÔÕ•X›JHÂ‚BXÛÛœÝÝŽœÚ^™WÝ\Ü^T›ÝÜÈHWØÔÕ•X›UšY]ÓÜ™\’Y[]B‚BBOÈWØÜÝ•X›S[Ù[O”›ÝÐÛÝ[
+
+HˆWÝÔÕ•X›UšY]Ô›ÝÜËœÚ^™J
+NÂ‚BY›Üˆ
+ÝŽœÚ^™WÝ›ÝÈHÈ›ÝÈ\Ü^T›ÝÜÎÈ
+ÊÜ›ÝÊHÂ‚BBXÛÛœÝÝŽœÚ^™WÝÛÝ\˜ÙT›ÝÈHÔÕ”ÛÝ\˜ÙT›ÝÊ›ÝÊNÂ‚BBXÛÛœÝÝŽœÚ^™WÝ™XÛÜ™[™^HWØÜÝ•X›S[Ù[O”™XÛÜ™[™^›Ü”›ÝÊÛÝ\˜ÙT›ÝÊNÂ‚BBXÛÛœÝ]]Éˆ\œÙYHWØÜÝ•X›TÛ˜\ÚÝO”\œÙY
+
+NÂ‚BBZYˆ
+™XÛÜ™[™^H\œÙYœ™XÛÜ™ËœÚ^™J
+JHÛÛ[YNÂ‚BBXÛÛœÝ]]Éˆ™XÛÜ™H\œÙYœ™XÛÜ™ÖÜ™XÛÜ™[™^NÂ‚BBZYˆ
+^Ù™œÙ]H™XÛÜ™œ˜]Ð™YÚ[ˆ	‰ˆ^Ù™œÙ]H™XÛÜ™œ˜]Ð™YÚ[ˆ
+È™XÛÜ™œ˜]Ó[™Ý
+HÂ‚BBBS\ÝšY]×ÔÙ]][TÝ]JWÚÛ™ÔÕ•X›KLK’T×ÔÑSPÕQ’T×Ñ“ÐÕTÑQ
+NÂ‚BBBS\ÝšY]×ÔÙ]][TÝ]JWÚÛ™ÔÕ•X›KÝ]X×ØØ\Ý[Š›ÝÊK’T×ÔÑSPÕQ’T×Ñ“ÐÕTÑQ‚BBBBS’T×ÔÑSPÕQ’T×Ñ“ÐÕTÑQ
+NÂ‚BBBS\ÝšY]×Ñ[œÝ\™Uš\ÚX›JWÚÛ™ÔÕ•X›KÝ]X×ØØ\Ý[Š›ÝÊKSÑJNÂ‚BBBZYˆ
+[WÝÔÕ•˜[Y][Û‘XYÛ›ÜÝXÜË™[\J
+JHÂ‚BBBBY›Üˆ
+ÛÛœÝ]]ÉˆXYÛ›ÜÝXÈˆWÝÔÕ•˜[Y][Û‘XYÛ›ÜÝXÜÊHÂ‚BBBBBZYˆ
+XYÛ›ÜÝXË^Ù™œÙ]OH^Ù™œÙ]
+HÂ‚BBBBBB[WÛÔÕÝ\œ™[ÛÛ[[ˆHÝ]X×ØØ\Ý[ŠXYÛ›ÜÝXË˜ÛÛ[[ŠNÂ‚BBBBBBXœ™XZÎÂ‚BBBBB_B‚BBBB_B‚BBB_B‚BBBNŽ”Ù]›ØÝ\ÊWÚÛ™ÔÕ•X›JNÂ‚BBB\™]\›ŽÂ‚BB_B‚B_B‚BZYˆ
+[WÝÔÕ‘š[\œË™[\J
+JHÂ‚BB[WÝPÔÕ•˜[Y][Û”[™[™ÓÙ™œÙ]H^Ù™œÙ]Â‚BB[WÛÔÕ”ÛÜ[™[™ÔÛÝ\˜ÙT›ÝÈHLNÂ‚BB[WÝÔÕ‘š[\œË˜ÛX\Š
+NÂ‚BBTØÚY[PÔÕ•X›T]Y\žJ
+NÂ‚BBZYˆ
+WÝÔÕ”ÛÜÙ^\Ë™[\J
+JHÂ‚BBB[WÝPÔÕ•˜[Y][Û”[™[™ÓÙ™œÙ]HÝ]X×ØØ\ÝÝŽœÚ^™WÝŠLJNÂ‚BBBQÛÕÐÔÕ•˜[Y][Û‘XYÛ›ÜÝXÊ^Ù™œÙ]
+NÂ‚BB_B‚BB\™]\›ŽÂ‚B_B‚_B‚PÓÙÚXÔÚ[ÙÚXÎÂ‚ZYˆ
+PÔÕ“Ù™œÙ]ÓÙÚXÔÚ[
+^Ù™œÙ]	›ÙÚXÊJH™]\›ŽÂ‚PÓ^[Ý]Ú[^[Ý]ÜÚ][ÛŽÂ‚YØÝ[Y[O›WØÓ^[Ý]YÜ‹“ÙÚXÕÓ^[Ý]
+ÙÚXË	›^[Ý]ÜÚ][ÛŠNÂ‚QÙ]XÝ]™UšY]Ê
+K‘Ù]Ø\™]
+
+K“[Ý™PÝ\œÛÜŠ^[Ý]ÜÚ][Û‹YJNÂ‚QÙ]XÝ]™UšY]Ê
+K‘Ù]Ø\™]
+
+K›WÛØ\™]ÜÖÔ™]ˆH^[Ý]ÜÚ][Û‹žÂ‚QÙ]XÝ]™UšY]Ê
+K”™Y˜]Ê
+NÂŸB‚›ÚYÑY]Û™Ž“˜]šYØ]P]]ÛX]XÓX\šÙ\Š›ÛÛ›ÜØ\™
+BžÂ‚PÑY]ØÊˆØÝ[Y[HÙ]ØÝ[Y[
+
+NÂ‚XÛÛœÝ]]ÊˆX\šÙ\ˆHÕÛÜ™X\šÙ\ŽŽ’[œÝ[˜ÙJ
+K]]ÛX]XÕÛÜ™
+ØÝ[Y[
+NÂ‚ZYˆ
+YØÝ[Y[[X\šÙ\ˆX\šÙ\‹O™[\J
+JH™]\›ŽÂ‚‚XÛÛœÝÓÙÚXÔÚ[Ø\™]HÙ]XÝ]™UšY]Ê
+K‘Ù]Ø\™]
+
+K‘Ù]Ø\™]ÙÚXÔÜÊ
+NÂ‚XÛÛœÝ[Ý\œ™[[™HHÝ]X×ØØ\Ý[ŠØ\™]žJNÂ‚XÛÛœÝ[Ý\œ™[ÛÛ[[ˆHÝ]X×ØØ\Ý[ŠØ\™]ž
+NÂ‚Z[\™Ù][™HHLNÂ‚Z[\™Ù]ÛÛ[[ˆHLNÂ‚Z[š\œÝ[™HHLNÂ‚Z[š\œÝÛÛ[[ˆHLNÂ‚Z[\Ý[™HHLNÂ‚Z[\ÝÛÛ[[ˆHLNÂ‚Z[[™S[X™\ˆHÂ‚Y›Üˆ
+ÛÛœÝÑØÓ[™Jˆ[™HHØÝ[Y[O›WØÑØÓ[™SYÜ‹‘Ù]ØÓ[™UÜ
+
+NÈ[™NÈ[™HH[™KO‘Ù]™^[™J
+K
+ÊÛ[™S[X™\ŠHÂ‚BXÛÛœÝ[[™ÝHÝ]X×ØØ\Ý[Š[™KO‘Ù][™ÝÚ]Ý]SÓ
+
+JNÂ‚BXÛÛœÝÝŽÜÝš[™×ÝšY]È^H[™Ýˆ‚BBOÈÝŽÜÝš[™×ÝšY]Ê[™KO‘Ù]Š
+KÝ]X×ØØ\ÝÚ^™WÝŠ[™Ý
+JB‚BBNˆÝŽÜÝš[™×ÝšY]ÞßNÂ‚B\Ú^™WÝÜÚ][ÛˆHÂ‚B]Ú[H
+
+ÜÚ][ÛˆH^™š[™
+ÝŽÜÝš[™×ÝšY]Ê
+›X\šÙ\ŠKÜÚ][ÛŠJHOHÝŽÜÝš[™×ÝšY]ÎŽ›œÜÊHÂ‚BBXÛÛœÝ[ÛÛ[[ˆHÝ]X×ØØ\Ý[ŠÜÚ][ÛŠNÂ‚BBZYˆ
+š\œÝ[™H
+HÈš\œÝ[™HH[™S[X™\ŽÈš\œÝÛÛ[[ˆHÛÛ[[ŽÈB‚BB[\Ý[™HH[™S[X™\ŽÈ\ÝÛÛ[[ˆHÛÛ[[ŽÂ‚BBXÛÛœÝ›ÛÛY\Ø\™]H[™S[X™\ˆˆÝ\œ™[[™H
+[™S[X™\ˆOHÝ\œ™[[™H	‰ˆÛÛ[[ˆˆÝ\œ™[ÛÛ[[ŠNÂ‚BBXÛÛœÝ›ÛÛ™Y›Ü™PØ\™]H[™S[X™\ˆÝ\œ™[[™H
+[™S[X™\ˆOHÝ\œ™[[™H	‰ˆÛÛ[[ˆÝ\œ™[ÛÛ[[ŠNÂ‚BBZYˆ
+›ÜØ\™	‰ˆY\Ø\™]	‰ˆ\™Ù][™H
+HÈ\™Ù][™HH[™S[X™\ŽÈ\™Ù]ÛÛ[[ˆHÛÛ[[ŽÈB‚BBZYˆ
+Y›ÜØ\™	‰ˆ™Y›Ü™PØ\™]
+HÈ\™Ù][™HH[™S[X™\ŽÈ\™Ù]ÛÛ[[ˆHÛÛ[[ŽÈB‚BBJÊÜÜÚ][ÛŽÂ‚B_B‚_B‚ZYˆ
+\™Ù][™H
+HÂ‚B]\™Ù][™HH›ÜØ\™Èš\œÝ[™Hˆ\Ý[™NÂ‚B]\™Ù]ÛÛ[[ˆH›ÜØ\™Èš\œÝÛÛ[[ˆˆ\ÝÛÛ[[ŽÂ‚_B‚ZYˆ
+\™Ù][™H
+H™]\›ŽÂ‚PÓ^[Ý]Ú[^[Ý]ÜÚ][ÛŽÂ‚YØÝ[Y[O›WØÓ^[Ý]YÜ‹“ÙÚXÕÓ^[Ý]
+ÓÙÚXÔÚ[
+\™Ù]ÛÛ[[‹\™Ù][™JK	›^[Ý]ÜÚ][ÛŠNÂ‚PÓ^[Ý]Ú[^[Ý][™Â‚YØÝ[Y[O›WØÓ^[Ý]YÜ‹“ÙÚXÕÓ^[Ý]
+‚BPÓÙÚXÔÚ[
+\™Ù]ÛÛ[[ˆ
+ÈÝ]X×ØØ\Ý[ŠX\šÙ\‹OœÚ^™J
+JK\™Ù][™JK	›^[Ý][™
+NÂ‚X]]ÉˆšY]ÈHÙ]XÝ]™UšY]Ê
+NÂ‚]šY]Ë‘Ù]Ø\™]
+
+K“[Ý™PÝ\œÛÜŠ^[Ý]ÜÚ][Û‹YJNÂ‚]šY]Ë‘Ù]Ø\™]
+
+K›WÛØ\™]ÜÖÔ™]ˆH^[Ý]ÜÚ][Û‹žÂ‚]šY]Ë‘Ù]Ù[XÝ[Û’[™›Ê
+K”Ù]Ù[XÝ\™XJÓ^[Ý]˜[™ÙJ^[Ý]ÜÚ][Û‹^[Ý][™
+JNÂ‚]šY]Ë‘Ù]Ù[XÝ[Û’[™›Ê
+K‘˜]ÔÙ[XÝ\™XJ
+NÂ‚]šY]Ë”™Y˜]Ê
+NÂŸB‚›ÚYÑY]Û™Ž“˜]šYØ]PÝ\›Þ[^\œ›ÜŠ›ÛÛ›ÜØ\™
+BžÂ‚XÛÛœÝÑY]ØÊˆØÝ[Y[HÙ]ØÝ[Y[
+
+NÂ‚ZYˆ
+YØÝ[Y[ØÝ[Y[O›WØÝ\›Þ[^™\Ý[Ý[HØÝ[Y[O›WÝÝ\›Þ[^XYÛ›ÜÝXÜË™[\J
+JH™]\›ŽÂ‚XÛÛœÝÓÙÚXÔÚ[Ý\œ™[HÙ]XÝ]™UšY]Ê
+K‘Ù]Ø\™]
+
+K‘Ù]Ø\™]ÙÚXÔÜÊ
+NÂ‚\Ú^™WÝ\™Ù]H›ÜØ\™ÈˆØÝ[Y[O›WÝÝ\›Þ[^XYÛ›ÜÝXÜËœÚ^™J
+HHNÂ‚ZYˆ
+›ÜØ\™
+HÂ‚BY›Üˆ
+Ú^™WÝHHÈHØÝ[Y[O›WÝÝ\›Þ[^XYÛ›ÜÝXÜËœÚ^™J
+NÈ
+ÊÚJHÂ‚BBXÛÛœÝ]]ÉˆHØÝ[Y[O›WÝÝ\›Þ[^XYÛ›ÜÝXÜÖÚWNÂ‚BBZYˆ
+›[™HHHˆÝ]X×ØØ\Ý[ŠÝ\œ™[žJH
+›[™HHHOHÝ]X×ØØ\Ý[ŠÝ\œ™[žJH	‰ˆ˜ÛÛ[[ˆHHˆÝ]X×ØØ\Ý[ŠÝ\œ™[ž
+JJHÈ\™Ù]HNÈœ™XZÎÈB‚B_B‚_H[ÙHÂ‚BY›Üˆ
+Ú^™WÝHHØÝ[Y[O›WÝÝ\›Þ[^XYÛ›ÜÝXÜËœÚ^™J
+NÈKKHˆÊHÂ‚BBXÛÛœÝ]]ÉˆHØÝ[Y[O›WÝÝ\›Þ[^XYÛ›ÜÝXÜÖÚWNÂ‚BBZYˆ
+›[™HHHÝ]X×ØØ\Ý[ŠÝ\œ™[žJH
+›[™HHHOHÝ]X×ØØ\Ý[ŠÝ\œ™[žJH	‰ˆ˜ÛÛ[[ˆHHÝ]X×ØØ\Ý[ŠÝ\œ™[ž
+JJHÈ\™Ù]HNÈœ™XZÎÈB‚B_B‚_B‚QÛÕÐÝ\›Þ[^XYÛ›ÜÝXÊ\™Ù]
+NÂŸB‚›ÚYÑY]Û™Ž•\]PÝ\›Þ[^Ý™\ŠÛÛœÝÓ^[Ý]Ú[	ˆ^[Ý]ÜÚ][Û‹ÒS•ØÜ™Y[”ÜÚ][Û‹›ÛÛ›ÛÝ]\’Ý™\ŠBžÂ‚XÛÛœÝÑY]ØÊˆØÝ[Y[HÙ]ØÝ[Y[
+
+NÂ‚\ÝŽÜÝš[™ÈÛÛ\^Â‚ZYˆ
+ØÝ[Y[	‰ˆ›ÛÝ]\’Ý™\ˆ	‰ˆØÝ[Y[O›WØÓ^[Ý]YÜ‹’\ÐÛÙQ›ÛÝ\ÜY
+
+JHÂ‚BXÛÛœÝÓ^[Ý]
+ˆ›ÝÈHØÝ[Y[O›WØÓ^[Ý]YÜ‹”ÙX\˜Ú[™PžS^[Ý]J^[Ý]ÜÚ][Û‹žJNÂ‚BZYˆ
+›ÝÈ	‰ˆ›ÝËO‘Ù]ÙÚXÓÙ™œÙ]
+
+HOHÓÙÚXÒ[
+
+B‚BBI‰ˆØÝ[Y[O›WØÓ^[Ý]YÜ‹’\ÐÛÙQ›ÛÛÛ\ÙY][™J›ÝËO‘Ù]ÙÚXÓ[™S›Ê
+JJHÂ‚BBZYˆ
+ÛÛœÝ]]Êˆ™YÚ[ÛˆHØÝ[Y[O›WØÓ^[Ý]YÜ‹‘š[™ÛÙQ›Û][™J›ÝËO‘Ù]ÙÚXÓ[™S›Ê
+JJHÂ‚BBB]ÛÛ\^H¹¢¦8à¢¸àgøàgøàoÎˆˆ
+È™YÚ[Û‹OšÚ[™
+È»ï"ˆ
+Â‚BBBB\ÝŽ×ÝÜÝš[™ÊØÝ[Y[O›WØÓ^[Ý]YÜ‹‘Ù]ÛÙQ›ÛY[“[™PÛÝ[
+›ÝËO‘Ù]ÙÚXÓ[™S›Ê
+JJH
+Èˆ:(c;ï"HŽÂ‚BBBXÛÛœÝÚ^™WÝ™]šY]Ñ[™H™YÚ[Û‹O™š\œÝ[™H
+È
+ÝŽ›Z[ŠJÚ^™WÝ
+ÊK™YÚ[Û‹O›\Ý[™HH™YÚ[Û‹O™š\œÝ[™JNÂ‚BBBY›Üˆ
+Ú^™WÝ[™S›ÈH™YÚ[Û‹O™š\œÝ[™H
+ÈNÈ[™S›ÈH™]šY]Ñ[™È
+ÊÛ[™S›ÊHÂ‚BBBBXÛÛœÝÑØÓ[™Jˆ[™HHØÝ[Y[O›WØÑØÓ[™SYÜ‹‘Ù][™JÓÙÚXÒ[
+Ý]X×ØØ\Ý[Š[™S›ÊJJNÂ‚BBBBZYˆ
+[[™JHÛÛ[YNÂ‚BBBBXÛÛœÝÚ^™WÝ™]šY]Ó[™ÝHÝ]X×ØØ\ÝÚ^™WÝŠ
+ÝŽ›X^
+JÝ]X×ØØ\Ý[Š[™KO‘Ù][™ÝÚ]Ý]SÓ
+
+JJJNÂ‚BBBB\ÝŽÜÝš[™×ÝšY]È™]šY]ÎÂ‚BBBBZYˆ
+™]šY]Ó[™Ýˆ
+H™]šY]ÈHÝŽÜÝš[™×ÝšY]Ê[™KO‘Ù]Š
+K™]šY]Ó[™Ý
+NÂ‚BBBB]Ú[H
+\™]šY]Ë™[\J
+H	‰ˆÝŽš\ÝÜÜXÙJ™]šY]Ë™œ›Û
+
+JJH™]šY]Ëœ™[[Ý™WÜ™Yš^
+JNÂ‚BBBBZYˆ
+™]šY]ËœÚ^™J
+HˆMŠH™]šY]ÈH™]šY]ËœÝXœÝŠMŠNÂ‚BBBB]ÛÛ\^
+ÏH—ˆŽÂ‚BBBB]ÛÛ\^˜\[™
+™]šY]ÊNÂ‚BBB_B‚BB_B‚B_B‚_B‚XÛÛœÝÝ\›Þ[^Ž‘XYÛ›ÜÝXÊˆ›Ý[™H[ŽÂ‚ZYˆ
+ÛÛ\^™[\J
+H	‰ˆØÝ[Y[	‰ˆYØÝ[Y[O›WØÝ\›Þ[^™\Ý[Ý[H	‰ˆ\ÐÝ\›Þ[^ØÝ[Y[
+
+JHÂ‚BPÓÙÚXÔÚ[ÙÚXÔÜÚ][ÛŽÂ‚BYØÝ[Y[O›WØÓ^[Ý]YÜ‹“^[Ý]ÓÙÚXÊ^[Ý]ÜÚ][Û‹	›ÙÚXÔÜÚ][ÛŠNÂ‚BXÛÛœÝ[[™HHÝ]X×ØØ\Ý[ŠÙÚXÔÜÚ][Û‹žJH
+ÈNÂ‚BXÛÛœÝ[ÛÛ[[ˆHÝ]X×ØØ\Ý[ŠÙÚXÔÜÚ][Û‹ž
+H
+ÈNÂ‚BY›Üˆ
+ÛÛœÝ]]ÉˆXYÛ›ÜÝXÈˆØÝ[Y[O›WÝÝ\›Þ[^XYÛ›ÜÝXÜÊHÂ‚BBZYˆ
+XYÛ›ÜÝXË›[™HOH[™H	‰ˆ
+XYÛ›ÜÝXË˜ÛÛ[[ˆOHÛÛ[[ˆÝ]X×ØØ\Ý[Š^[Ý]ÜÚ][Û‹ž
+HH
+JHÈ›Ý[™H	™XYÛ›ÜÝXÎÈœ™XZÎÈB‚B_B‚_B‚ZYˆ
+ÛÛ\^™[\J
+H	‰ˆY›Ý[™
+HÂ‚BRYPÝ\›Þ[^ÛÛ\
+
+NÂ‚B\™]\›ŽÂ‚_B‚ZYˆ
+[WÚÛ™Ý\›Þ[^ÛÛ\
+HÂ‚B[WÚÛ™Ý\›Þ[^ÛÛ\HŽÜ™X]UÚ[™ÝÑ^ÊÔ×ÑVÕÔSÔÕÓÓT×ÐÓTÔÕË[‹‚BBUÔ×ÔÔT×ÐSÐVTÕT×Ó“Ô‘Q’VÕ×ÕTÑQQUSÕ×ÕTÑQQUSÕ×ÕTÑQQUSÕ×ÕTÑQQUS‚BBQÙ]Û™
+
+K[‹ÑY]\Ž™Ù][œÝ[˜ÙJ
+KO‘Ù]\[œÝ[˜ÙJ
+K[ŠNÂ‚BZYˆ
+[WÚÛ™Ý\›Þ[^ÛÛ\
+H™]\›ŽÂ‚BUÓÓS‘“ÕÈÛÛßNÂ‚B]ÛÛ˜Ø”Ú^™HHÚ^™[ÙŠÛÛ
+NÂ‚B]ÛÛQ›YÜÈH—ÕPÒÈ—ÐP”ÓÓUNÂ‚B]ÛÛšÛ™HÙ]Û™
+
+NÂ‚B]ÛÛRYHNÂ‚B]ÛÛ›Þ•^HÛÛœÝØØ\ÝÔÕŠˆŠNÂ‚BNŽ”Ù[™Y\ÜØYÙUÊWÚÛ™Ý\›Þ[^ÛÛ\WÐQÓÓË™Z[\œ™]ØØ\ÝTSOŠ	ÛÛ
+JNÂ‚_B‚ZYˆ
+ÛÛ\^™[\J
+JHÂ‚B[WÜÝÝ\›Þ[^ÛÛ\H›Ý[™O›Y\ÜØYÙH
+È—º(c;ï&ˆˆ
+ÈÝŽ×ÝÜÝš[™Ê›Ý[™O›[™JH
+Â‚BBS—¹b%ûï&ˆˆ
+ÈÝŽ×ÝÜÝš[™Ê›Ý[™O˜ÛÛ[[ŠH
+È—¸àª8àêxàï8à¬øàï8àâ{ï&ˆˆ
+Â‚BB\ÝŽÜÝš[™Ê›Ý[™O˜ÛÙK˜™YÚ[Š
+K›Ý[™O˜ÛÙK™[™
+
+JNÂ‚_H[ÙHÂ‚B[WÜÝÝ\›Þ[^ÛÛ\HÝŽ›[Ý™JÛÛ\^
+NÂ‚_B‚UÓÓS‘“ÕÈÛÛßNÂ‚]ÛÛ˜Ø”Ú^™HHÚ^™[ÙŠÛÛ
+NÂ‚]ÛÛšÛ™HÙ]Û™
+
+NÂ‚]ÛÛRYHNÂ‚]ÛÛ›Þ•^HWÜÝÝ\›Þ[^ÛÛ\™]J
+NÂ‚NŽ”Ù[™Y\ÜØYÙUÊWÚÛ™Ý\›Þ[^ÛÛ\WÕTUUTVË™Z[\œ™]ØØ\ÝTSOŠ	ÛÛ
+JNÂ‚NŽ”Ù[™Y\ÜØYÙUÊWÚÛ™Ý\›Þ[^ÛÛ\WÕPÒÔÔÒUSÓ‹‚BSPRÑSÓ‘ÊØÜ™Y[”ÜÚ][Û‹ž
+ÈTØØ[V
+LŠKØÜ™Y[”ÜÚ][Û‹žH
+ÈTØØ[VJN
+JJNÂ‚NŽ”Ù[™Y\ÜØYÙUÊWÚÛ™Ý\›Þ[^ÛÛ\WÕPÒÐPÕUUK•QK™Z[\œ™]ØØ\ÝTSOŠ	ÛÛ
+JNÂŸB‚›ÚYÑY]Û™Ž’YPÝ\›Þ[^ÛÛ\
+
+BžÂ‚ZYˆ
+WÚÛ™Ý\›Þ[^ÛÛ\
+HÂ‚BUÓÓS‘“ÕÈÛÛßNÂ‚B]ÛÛ˜Ø”Ú^™HHÚ^™[ÙŠÛÛ
+NÂ‚B]ÛÛšÛ™HÙ]Û™
+
+NÂ‚B]ÛÛRYHNÂ‚BNŽ”Ù[™Y\ÜØYÙUÊWÚÛ™Ý\›Þ[^ÛÛ\WÕPÒÐPÕUUKSÑK™Z[\œ™]ØØ\ÝTSOŠ	ÛÛ
+JNÂ‚_BŸB‚‹ËÈH8àâxà«xàéxàèxàìøàâ8àê¸à®xàâ»ï&¸à®øàï8àå¹o£‹ËÈŒŒ‹ŒˆÛØ˜ZÙB›ÚYÑY]Û™Ž“ÛY\”Ø]™JÖÛX^X™WÝ[\ÙYWHÛÛœÝÔØ]™R[™›ÉˆÔØ]™R[™›ÊBžÂ‚KËøàäøàéxàï9a£y£ãùå.Â‚]\ËO•šY]Ü×Ô™Y˜]Ð[
+
+NÂ‚‚KËøà«xàèøàåøà­øàéøàìøàk¹¦í9¥¬8à¤º(c8àa‚‚U\]PØ\[ÛŠ
+NÂ‚‚KÊˆ8à«xàèøàë8ààøàâ8àkº(c9¨`y/cyïk¸à¤º(j9é.¸àfxà¢È
+‹Â‚QÙ]XÝ]™UšY]Ê
+K‘Ù]Ø\™]
+
+K”ÚÝÐØ\™]ÜÒ[™›Ê
+NÂŸB‚›ÚYÑY]Û™Ž•\]PØ\[ÛŠ
+BžÂ‚ZYŠQÙ]XÝ]™UšY]Ê
+K‘Ù]˜]ÔÝÚ]Ú
+
+H
+\™]\›ŽÂ‚‚XÛÛœÝÛÛ[[Û”Ù][™ÉˆÛÛ[[ÛˆHÙ]Ú\™Q]J
+K›WÐÛÛ[[ÛŽÂ‚‚XÛÛœÝ]]ÈÞ•Ú[™ÝÐØ\[Û‘›Ü›X]H\ÐXÝ]™P\
+
+B‚BOÈÛÛ[[Û‹›WÜÕÚ[™ÝË›WÜÞ•Ú[™ÝÐØ\[ÛXÝ]™B‚BNˆÛÛ[[Û‹›WÜÕÚ[™ÝË›WÜÞ•Ú[™ÝÐØ\[Û’[˜XÝ]™NÂ‚‚XÛÛœÝ]]ÈÞ•XØ\[Û‘›Ü›X]HÛÛ[[Û‹›WÜÕX˜\‹›WÜÞ•X•Û™Ø\[ÛŽÂ‚‚]ØÚ\—Ý\ÞØ\ÌLNÂ‚‚KËøà«xàèøàåøà­øàéøàìù¦í9¥¬‚PÔØZÝ\˜Q[š\›Û›Y[Ž‘^[™\˜[Y]\ŠÞ•Ú[™ÝÐØ\[Û‘›Ü›X]ÞØ\[
+ÝŽœÚ^™JÞØ\
+JH
+NÂ‚NŽ”Ù]Ú[™ÝÕ^
+Ù]Û™
+
+KÞØ\
+NÂ‚Q[œÝ\™U]P˜\ÛÜSY[JÙ]Û™
+
+K‚BQÙ]ØÝ[Y[
+
+H	‰ˆÙ]ØÝ[Y[
+
+KO›WØÑØÑš[K‘Ù]š[T]Û\ÜÊ
+K’\Õ˜[Y]
+
+JNÂ‚‚KËøà¯øàå¸à©¸à©8àìøàâxà©¸àk¸àåxà¨xà©8àêùd#xà¤º`&¹çéB‚PÔØZÝ\˜Q[š\›Û›Y[Ž‘^[™\˜[Y]\ŠÞ•XØ\[Û‘›Ü›X]ÞØ\[
+ÝŽœÚ^™JÞØ\
+JH
+NÂ‚PÚ[™ÙQš[S˜[YS›ÝYžJÞØ\‚BQÙ]\Ý[š[™ÑØÊ
+KO›WØÑØÑš[K‘Ù]š[T]
+
+K‚BPÑY]\Ž™Ù][œÝ[˜ÙJ
+KO›WÜÑÜ™\YÙ[O›WØ‘Ü™\[ÙH
+NÈËÈŒ‹ŒKŒŽž[ÚšH8àåxà¨xà©8àêùd#xà QÜ™\8àè¸àï8àâxàäxàêxàèxàï8à¯øà¤º/ïyb¨ŸB‚‹ËÈO8à©¸à¨øàìøàâxà©¹å'ù¢$9å*8àk¹çêyoh¸à¤¹cå¹o¥Â›ÚYÑY]Û™Ž—ÑÙ]Ú[™ÝÔ™XÝ›Ü’[š]
+‚PÓ^T™XÝ
+ˆ˜Ô™\Ý[‚Z[‘Ü›Ý\ÖÛX^X™WÝ[\ÙYWK‚XÛÛœÝÕX‘Ü›Ý\[™›ÉˆÕX‘Ü›Ý\[™›ÂŠHÛÛœÝžÂ‚KÊˆ8à©¸à¨øàìøàâxà©¸à­xà©8à®¹í¦y¢oÈ
+‹Â‚Z[[•Ú[Ö•Ú[ÖNÂ‚KËÂLŒŒKŒLÈ[ØØHWÐÛÛ[[Û‹›WÙTØ]™UÚ[™ÝÔÚ^™xà¤“ÓÓ8àbøà¢Y[[xàjùi"xàb8àgøàgøà B‚ZYŠÒS”ÒV‘SSÑWÑQˆOHWÜÚ\™Q]KO›WÐÛÛ[[Û‹›WÜÕÚ[™ÝË›WÙTØ]™UÚ[™ÝÔÚ^™H
+^Â‚B[•Ú[ÖHWÜÚ\™Q]KO›WÐÛÛ[[Û‹›WÜÕÚ[™ÝË›WÛ•Ú[”Ú^™PÖÂ‚B[•Ú[ÖHHWÜÚ\™Q]KO›WÐÛÛ[[Û‹›WÜÕÚ[™ÝË›WÛ•Ú[”Ú^™PÖNÂ‚_Y[Ù^Â‚B[•Ú[ÖHÕ×ÕTÑQQUSÂ‚B[•Ú[ÖHHÂ‚_B‚‚KÊˆ8à©¸à¨øàìøàâxà©¸à­xà©8à®¹£!ùk¦ˆ
+‹Â‚QY][™›ÈšNÂ‚PÐÛÛ[X[™[™NŽ™Ù][œÝ[˜ÙJ
+KO‘Ù]Y][™›Ê	™šJNÂ‚ZYŠšK›WÛ•Ú[™ÝÔÚ^™VH
+^Â‚B[•Ú[ÖHšK›WÛ•Ú[™ÝÔÚ^™VÂ‚_B‚ZYŠšK›WÛ•Ú[™ÝÔÚ^™VHH
+^Â‚B[•Ú[ÖHHšK›WÛ•Ú[™ÝÔÚ^™VNÂ‚_B‚‚KÊˆ8à©¸à¨øàìøàâxà©¹/cyïk¹£!ùk¦ˆ
+‹Â‚Z[•Ú[“Ö•Ú[“ÖNÂ‚[•Ú[“ÖHÕ×ÕTÑQQUSÂ‚[•Ú[“ÖHHÂ‚KËÈ8à©¸à¨øàìøàâxà©¹/cyïk¹fî¹k¦‚‚KËÂLŒŒKŒLÈ[ØØH9/çykf8àeøàgøà©¸à¨øàìøàâxà©¹/cyïk¸à¤¹/oøàa¹h-9d"8àkùaly§"xàèxàè¸àê¸àbøà¢xà®øààøàâ‚ZYŠÒS”ÒV‘SSÑWÑQˆOHWÜÚ\™Q]KO›WÐÛÛ[[Û‹›WÜÕÚ[™ÝË›WÙTØ]™UÚ[™ÝÔÜÈ
+^Â‚B[•Ú[“ÖHWÜÚ\™Q]KO›WÐÛÛ[[Û‹›WÜÕÚ[™ÝË›WÛ•Ú[”ÜÖÂ‚B[•Ú[“ÖHHWÜÚ\™Q]KO›WÐÛÛ[[Û‹›WÜÕÚ[™ÝË›WÛ•Ú[”ÜÖNÂ‚_B‚‚KËÂLŒŒKŒLÈ[ØØH8àç¸àêøààxàáøà¨øà®xàåøàë8à©8àiøàkú,¨8àk¹`)8à ¹§"yb®xàj¸àk¸àiûï#‚KËÂy§*º*+yk¦¸àk¹b)9k¦¹¥®y¬åxà¤¹i"y¦í;ï#Š:,¨8àk¹`)8¡¤Õ×ÕTÑQQUS
+B‚ZYŠšK›WÛ•Ú[™ÝÓÜšYÚ[–OHÕ×ÕTÑQQUS
+^Â‚B[•Ú[“ÖHšK›WÛ•Ú[™ÝÓÜšYÚ[–Â‚_B‚ZYŠšK›WÛ•Ú[™ÝÓÜšYÚ[–HOHÕ×ÕTÑQQUS
+^Â‚B[•Ú[“ÖHHšK›WÛ•Ú[™ÝÓÜšYÚ[–NÂ‚_B‚‚KËÈ9oáz) xàj¸à¢xà xà¯øàå¸à¬8àêøàï8àåøàjøàåxà¨øààøàâ8àfxà¢øà¢8àa¸à yi"y¦í‚ZYŠÕX‘Ü›Ý\[™›Ë’\Õ˜[Y
+
+J^Â‚BT‘PÕ˜ÕÛÜšË˜Ó[ÛŽÂ‚BQÙ][Ûš]Ü•ÛÜšÔ™XÝ
+ÕX‘Ü›Ý\[™›ËšÛ™Ü	œ˜ÕÛÜšË	œ˜Ó[Ûˆ
+NÂ‚‚BXÛÛœÝÒS‘ÕÔPÑSQS•	ˆÜÜHÕX‘Ü›Ý\[™›ËÜÜÂ‚B[•Ú[ÖHÜÜœ˜Ó›Ü›X[ÜÚ][Û‹œšYÚHÜÜœ˜Ó›Ü›X[ÜÚ][Û‹›YÂ‚B[•Ú[ÖHHÜÜœ˜Ó›Ü›X[ÜÚ][Û‹˜›ÝÛHHÜÜœ˜Ó›Ü›X[ÜÚ][Û‹ÜÂ‚B[•Ú[“ÖHÜÜœ˜Ó›Ü›X[ÜÚ][Û‹›Y
+È
+˜ÕÛÜšË›YH˜Ó[Û‹›Y
+NÂ‚B[•Ú[“ÖHHÜÜœ˜Ó›Ü›X[ÜÚ][Û‹Ü
+È
+˜ÕÛÜšËÜH˜Ó[Û‹Ü
+NÂ‚_B‚‚KËùíd9§§‚\˜Ô™\Ý[O”Ù]UÒ
+•Ú[“Ö•Ú[“ÖK•Ú[Ö•Ú[ÖJNÂŸB‚’Ó‘ÑY]Û™Ž—ÐÜ™X]SXZ[•Ú[™ÝÊ[‘Ü›Ý\ÛÛœÝÕX‘Ü›Ý\[™›ÉˆÕX‘Ü›Ý\[™›ÊBžÂ‚KËÈKHKHKHKH8à©¸à¨øàìøàâxà©¸à«øàêxà®yænúc,ˆKHKHKHKHËÂ‚UÓ‘ÓTÔÑV]ØÎÂ‚KËÂP\‹ˆËŒÙ[B‚KËÂxà­xà©8à®¹i"y¦í9¦`¸àk¸àhxà¢xài8àcxà¤¹¢¤xàb8à¢øàgøà PÔ×Ò‘QUÈÔ×Õ”‘QUÈ8à¤¹i%¸àeøàgÂ‚]ØËœÝ[BBBOHÔ×Ñ“ÓÔÈÔ×Ð–UPSQÓÓQS•Ô×Ð–UPSQÓ•ÒS‘ÕÎÂ‚]ØË››•Û™›ØÂBOHÑY]Û™›ØÎÂ‚]ØË˜ØÛÑ^˜BBOHÂ‚]ØË˜Ø•Û™^˜BBOHÚ^™[ÙŠÓ‘×ÔŠH
+ˆNÈËù¢èyo-zh&9gçøà¤Œy`"ùè®¹/çxà ‚‚]ØËš[œÝ[˜ÙBBOH×Ð\[œÝ[˜ÙJ
+NÂ‚KËÂQXË‹ŒˆÙ[H8à¨¸à©8à¬øàìú*«xàoú/¯8àoù¥®y¬åyi"y¦í‚]ØËšXÛÛ‚BBOHÙ]\XÛÛŠ×Ð\[œÝ[˜ÙJ
+KPÓÓ—ÑQUSÐT“—ÐTÒPÓÓ‹˜[ÙH
+NÂ‚‚]ØËšÝ\œÛÜ‚BBOH[‹Ê“ØYÝ\œÛÜŠ•SQ×ÐT”“ÕÈ
+J‹ÎÂ‚]ØËšœ˜XÚÙÜ›Ý[™OH
+”•TÒ
+[[‹ÊŠÓÓÔ—ÌÑÒQÕÈ
+ÈJJ‹ÎÂ‚]ØË›Þ“Y[S˜[YBBOH[ŽÂKËÈPRÑRS•‘TÓÕTÑJQ—ÓQS•LH
+NÂLŒLÍKÌMˆXÚB‚]ØË›ÞÛ\ÜÓ˜[YBOHÔÕ—ÑQUÒS‘ÕÓSQNÂ‚‚KËÂQXËˆ‹ŒˆÙ[B‚KËÂ\ÛX[XÛÛ¹£!ùk¦¸àk¸àgøà H™YÚ\Ý\Û\ÜÑ^8àjùi"y¦í‚]ØË˜Ø”Ú^™BBBOHÚ^™[ÙŠØÈ
+NÂ‚]ØËšXÛÛ”ÛBBBOHÙ]\XÛÛŠ×Ð\[œÝ[˜ÙJ
+KPÓÓ—ÑQUSÐT“—ÐTÒPÓÓ‹YH
+NÂ‚PUÓBX]ÛHH™YÚ\Ý\Û\ÜÑ^
+	ØÈ
+NÂ‚ZYŠOH]ÛH
+^Â‚BKËÂLŒŒKŒLÈ[ØØH™]\›ˆ•S8à¤¹§"yb®xàjøàeøàgÂ‚B\™]\›ˆ[ŽÂ‚_B‚‚KËùçêyoh¹cå¹o¥Â‚PÓ^T™XÝ˜ÎÂ‚WÑÙ]Ú[™ÝÔ™XÝ›Ü’[š]
+	œ˜Ë‘Ü›Ý\ÕX‘Ü›Ý\[™›ÊNÂ‚‚KËù/g9¢$‚RÓ‘Û™™\Ý[HŽÜ™X]UÚ[™ÝÑ^
+‚BLBBBHKËÈ^[™YÚ[™ÝÈÝ[B‚BQÔÕ—ÑQUÒS‘ÕÓSQKBKËÈÚ[\ˆÈ™YÚ\Ý\™YÛ\ÜÈ˜[YB‚BQÔÕ—ÑQUÒS‘ÕÓSQKBKËÈÚ[\ˆÈÚ[™ÝÈ˜[YB‚BUÔ×ÓÕ‘T“TQÒS‘ÕÈÔ×ÐÓTÒS‘S‹KËÈÚ[™ÝÈÝ[B‚B\˜Ë›YBBKËÈÜš^›Û[ÜÚ][ÛˆÙˆÚ[™ÝÂ‚B\˜ËÜBBBKËÈ™\XØ[ÜÚ][ÛˆÙˆÚ[™ÝÂ‚B\˜Ë•ÚY
+
+KBBKËÈÚ[™ÝÈÚY‚B\˜Ë’ZYÚ
+
+KBKËÈÚ[™ÝÈZYÚ‚B[[‹BBBKËÈ[™HÈ\™[ÜˆÝÛ™\ˆÚ[™ÝÂ‚B[[‹BBBKËÈ[™HÈY[HÜˆÚ[]Ú[™ÝÈY[YšY\‚‚BQ×Ð\[œÝ[˜ÙJ
+KBKËÈ[™HÈ\XØ][Ûˆ[œÝ[˜ÙB‚B[[‚BBBKËÈÚ[\ˆÈÚ[™ÝËXÜ™X][Ûˆ]B‚JNÂ‚\™]\›ˆÛ™™\Ý[ÂŸB‚›ÚYÑY]Û™Ž—ÑÙ]X‘Ü›Ý\[™›Ê‚TÕX‘Ü›Ý\[™›ÊˆX‘Ü›Ý\[™›Ë‚Z[	ˆ‘Ü›Ý\ŠHÛÛœÝžÂ‚RÓ‘Û™ÜH[ŽÂ‚UÒS‘ÕÔPÑSQS•]ÜÜHÌNÂ‚‚KËÑœ›ÛH\™HŒËŒKŒÌHRRÂ‚KËøà¯øàå¸à©¸à©8àìøàâxà©¸àk¹h-9d"8àkùãï¹â­¹`)8à¤¹£!ùk¦‚‚ZYŠWÜÚ\™Q]KO›WÐÛÛ[[Û‹›WÜÕX˜\‹›WØ‘\ÜX•Û™	‰ˆ[WÜÚ\™Q]KO›WÐÛÛ[[Û‹›WÜÕX˜\‹›WØ‘\ÜX•Û™][UÚ[ˆ
+B‚^Â‚BZYŠ‘Ü›Ý\
+BKËÈ9.#y«høàj¸à¬8àêøàï8àåÒQ‚BB[‘Ü›Ý\HÂKËÈ8à¬8àêøàï8àåù£!ùk¦¹á(xàeûï"9§ :/äxà¨¸à«øàá¸à¨øàå¸àk¸à¬8àêøàï8àåøàjùaixà£8à¢ûï"B‚BQY]›ÙJ‚\Y]›ÙHHÐ\›ÙQÜ›Ý\[™J‘Ü›Ý\
+K‘Ù]Y]›ÙP]
+
+NÂKËÈ8à¬8àêøàï8àåøàk¹ab:h+xà©¸à¨øàìøàâxà©¹ áyh,xà¤¹cå¹o¥ÂKËÈŒËŒ‹ŒŒž[ÚšB‚BZÛ™ÜHY]›ÙOÈY]›ÙKO‘Ù]Û™
+
+Nˆ[ŽÂ‚‚BZYŠÛ™Ü
+B‚B^Â‚BBKËÂTÙ\ˆLKŒÈRRÈ9¥¬:)£ÕP¸à©¸à¨øàìøàâxà©¸àk¹/cyïk¸àc9."¸àjøàf¸à£8àj¸àa8à¢8àa¸àjÂ‚BBKËÈŒËŒ‹ŒŒž[ÚšH:gg¸àåøàêxà©8àç¸àê¸àè¸àâøà¯øào¸àgøàkøà¯øà®xà«øàä8àï8à¤¹båxàbøàeøàgùo£8àiøà ¸àf¸à£8àj¸àa8à¢8àa¸àjÂ‚‚BB]ÜÜ›[™ÝHÚ^™[ÙŠÜÜ
+NÂ‚BBZYŠŽ‘Ù]Ú[™ÝÔXÙ[Y[
+Û™Ü	ÜÜ
+H
+^ÂKËÈ9ãï¹g*8àk¹ab:h+xà©¸à¨øàìøàâxà©¸àbøà¢y/cyïk¸à¤¹cå¹o¥Â‚BBBZYŠÜÜœÚÝÐÛYOHÕ×ÔÒÕÓRS’SRV‘Q
+B‚BBBB]ÜÜœÚÝÐÛYHY]›ÙKO›WÜÚÝÐÛY™\ÝÜ™NÂ‚BB_B‚BBY[Ù^Â‚BBBZÛ™ÜH[ŽÂ‚BB_B‚B_B‚_B‚KËÕÈ\™HŒËŒKŒÌHRRÂ‚‚KËùíd9§§‚\X‘Ü›Ý\[™›ËOšÛ™ÜHÛ™ÜÂ‚\X‘Ü›Ý\[™›ËOÜÜHÜÜÂŸB‚›ÚYÑY]Û™Ž—ÐY\Ý[“[Ûš]ÜŠÛÛœÝÕX‘Ü›Ý\[™›ÉˆÕX‘Ü›Ý\[™›ÊBžÂ‚T‘PÕ\˜ÓÜ™ÎÂ‚T‘PÕ\˜Ñ\ÚÝÜÂ‹ËÂZ[B[•ÛÜšÎÂ‚‚KËÂSX^HKŒÙ[H8àç¸àêøààxàè¸àâøà¯ùkï¹oç‚NŽ‘Ù][Ûš]Ü•ÛÜšÔ™XÝ
+Ù]Û™
+
+K	œ˜Ñ\ÚÝÜ
+NÂ‚NŽ‘Ù]Ú[™ÝÔ™XÝ
+Ù]Û™
+
+K	œ˜ÓÜ™È
+NÂ‚‚KËÈŒKŒLKŒŒÈ[ØØH8àç¸àêøààxàè¸àâøà¯ùëbxàiùecúhc8àc8à`¸àhøàgøàgøà z*"9ë¥ù¥®y¬åyi"y¦í‚KÊˆ8à©¸à¨øàìøàâxà©¹/cyïkº*¯ù¥m
+‹Â‚ZYŠ˜ÓÜ™Ë˜›ÝÛHˆ˜Ñ\ÚÝÜ˜›ÝÛH
+^Â‚B\˜ÓÜ™ËÜOH˜ÓÜ™Ë˜›ÝÛHH˜Ñ\ÚÝÜ˜›ÝÛNÂ‚B\˜ÓÜ™Ë˜›ÝÛHH˜Ñ\ÚÝÜ˜›ÝÛNÂKËÐŒ‹ŒKŒ‚_B‚ZYŠ˜ÓÜ™ËœšYÚˆ˜Ñ\ÚÝÜœšYÚ
+^Â‚B\˜ÓÜ™Ë›YOH˜ÓÜ™ËœšYÚH˜Ñ\ÚÝÜœšYÚÂ‚B\˜ÓÜ™ËœšYÚH˜Ñ\ÚÝÜœšYÚÂKËÐŒ‹ŒKŒ‚_B‚‚ZYŠ˜ÓÜ™ËÜ˜Ñ\ÚÝÜÜ
+^Â‚B\˜ÓÜ™Ë˜›ÝÛH
+ÏH˜Ñ\ÚÝÜÜH˜ÓÜ™ËÜÂ‚B\˜ÓÜ™ËÜH˜Ñ\ÚÝÜÜÂ‚_B‚ZYŠ˜ÓÜ™Ë›Y˜Ñ\ÚÝÜ›Y
+^Â‚B\˜ÓÜ™ËœšYÚ
+ÏH˜Ñ\ÚÝÜ›YH˜ÓÜ™Ë›YÂ‚B\˜ÓÜ™Ë›YH˜Ñ\ÚÝÜ›YÂ‚_B‚‚KÊˆ8à©¸à¨øàìøàâxà©¸à­xà©8à®º*¯ù¥m
+‹Â‚ZYŠ˜ÓÜ™Ë˜›ÝÛHˆ˜Ñ\ÚÝÜ˜›ÝÛH
+^Â‚BKËÜ˜ÓÜ™Ë˜›ÝÛHH˜Ñ\ÚÝÜ˜›ÝÛHHNÂKËÐŒ‹ŒKŒ‚B\˜ÓÜ™Ë˜›ÝÛHH˜Ñ\ÚÝÜ˜›ÝÛNÂKËÐŒ‹ŒKŒ‚_B‚ZYŠ˜ÓÜ™ËœšYÚˆ˜Ñ\ÚÝÜœšYÚ
+^Â‚BKËÜ˜ÓÜ™ËœšYÚH˜Ñ\ÚÝÜœšYÚHNÂKËÐŒ‹ŒKŒ‚B\˜ÓÜ™ËœšYÚH˜Ñ\ÚÝÜœšYÚÂKËÐŒ‹ŒKŒ‚_B‚‚KËÑœ›ÛH\™HŒËŒ‹ŒLÈRRÂ‚ZYŠWÜÚ\™Q]KO›WÐÛÛ[[Û‹›WÜÕX˜\‹›WØ‘\ÜX•Û™‚BI‰ˆ[WÜÚ\™Q]KO›WÐÛÛ[[Û‹›WÜÕX˜\‹›WØ‘\ÜX•Û™][UÚ[‚‚BI‰ˆÕX‘Ü›Ý\[™›ËšÛ™Ü
+B‚^Â‚BKËÈ9ãï¹g*8àk¹ab:h+xà©¸à¨øàìøàâxà©¸àbøà¢HÔ×ÑVÕÔSÔÕ9â­¹¡bøà¤¹o%xàcyí¦xàdKËÈŒËŒKŒNž[ÚšB‚BQÓÔ‘Ñ^Ý[HH
+ÓÔ‘
+NŽ‘Ù]Ú[™ÝÓÛ™ÔŠÕX‘Ü›Ý\[™›ËšÛ™ÜÕÓÑVÕSH
+NÂ‚BNŽ”Ù]Ú[™ÝÔÜÊÙ]Û™
+
+K
+Ñ^Ý[H	ˆÔ×ÑVÕÔSÔÕ
+OÈÓ‘ÕÔSÔÕˆÓ‘Ó“ÕÔSÔÕÕÔÓ“ÓSÕ‘HÕÔÓ“ÔÒV‘HÕÔÓ“ÐPÕUUH
+NÂ‚‚BKËøà¯øàå¸à©¸à©8àìøàâxà©¹¦`¸àkùãï¹â­¸à¤¹í«y£ B‚B^Â‚BBKËÈ9b'yfçº(j9é.¸àk¸à¨¸àâøàèxàï8à­øàéøàìùb®y§§8à¤¹¢¤y«h¸àfxà¢Â‚‚BBKËÈ9ab:h+xà©¸à¨øàìøàâxà©¸àkº ã9o£8àiùå.úgh¹£ãùå.øàeøài¸àbøà¢y¢bùbcxàjùaî¸àf{ï"8àá8àï8àêøàä8àï8à¡8àäøàéxàï8àk¸àhxà¢xài8àcxà¤¹¢¤xàb8à¢ûï"B‚BBKËÈ8àdøàdøàiøàkøà xà`¸àj8àiù«hùo#øàjú`jyå*8àexà£8à¢øàkøàf¸àk¸àâxà«xàéxàèxàìøàâ8à¯øà©8àåøà¤¹.ëº*+yk¦¸àeøài¹. 9¦`¹£ãùå.øàeøài¸àb¸àcûï"8àäøàéxàï8àkºacz"l¹b!ù¦ïøàjøà¢8à¢øàhxà¢xài8àcxà¤¹¢¤xàb8à¢ûï"B‚BBKËÈ8àexà¢xàjøà xà¯øà©8àåøà¤¹¢.øàeøài¹å.úgh¸à¤¹á(yb®yc%¸àh8àdxàeøài¸àb¸àcûï"9/exà¢xàbøàk¹c§ùfè8àiú`%9.+y`g9«h¸àeøàgùh-9d"8àjøàkøà ¸àj8àk¸à¯øà©8àåú"l¸àiùa£y£ãùå.øàexà£8à¢øà¢8àa¸àjÈ8¡¤9/¢øàb8àl8àåxà¨xà©8àêøà­xà©8à®¸àc9i)øàcxàfxàc¸à¢ú+i¹db¸à¤¹aî¸àfxàj8àcxàj¸àj{ï"B‚BBKËÈ8 .È9«hù¥.ù¬åxàj8àkøàa8àb8àj¸àa8àbøà ¸àeøà£8àj¸àa8àc8à`¸àhxàdøàhy¢bøà¤¹aixà£8à¢øàdøàj8àj¸àcùì(y¯e8àjù®"8ào¸àføà¢xà£8à¢øàk¸àiøàdøàa¸àeøài¸àb¸àcÂ‚BBPÕ\PÛÛ™šYÈÕ\SÛÕ\S™]ÊLJNÂ‚BBXÕ\SÛHÙ]ØÝ[Y[
+
+KO›WØÑØÕ\K‘Ù]ØÝ[Y[\J
+NÂKËÈ9ãï¹g*8àk¸à¯øà©8àåÂ‚BB^Â‚BBBQY][™›ÈZK\YZNÂ‚BBBPÐÛÛ[X[™[™NŽ™Ù][œÝ[˜ÙJ
+KO‘Ù]Y][™›Ê	™ZH
+NÂ‚BBBZYŠZK›WÜÞ‘ØÕ\VÌHOH	×	È
+^Â‚BBBBXÕ\S™]ÈHÑØÕ\SX[˜YÙ\Š
+K‘Ù]ØÝ[Y[\SÙ‘^
+ZK›WÜÞ‘ØÕ\H
+NÂ‚BBB_Y[Ù^Â‚BBBBZYŠÓT•Qš[J
+K‘Ù]Y][™›ÊZK›WÜÞ”]	›\YZH
+H	‰ˆ\YZK›WÛ•\RY
+^Â‚BBBBBXÕ\S™]ÈHÑØÕ\SX[˜YÙ\Š
+K‘Ù]ØÝ[Y[\SÙ’Y
+\YZK›WÛ•\RY
+NÂ‚BBBB_B‚BBBBZYŠXÕ\S™]Ë’\Õ˜[Y\J
+H
+^Â‚BBBBBZYŠZK›WÜÞ”]ÌH
+^Â‚BBBBBBXÕ\S™]ÈHÑØÕ\SX[˜YÙ\Š
+K‘Ù]ØÝ[Y[\SÙ”]
+ZK›WÜÞ”]
+NÂ‚BBBBB_Y[Ù^Â‚BBBBBBXÕ\S™]ÈHÕ\SÛÂ‚BBBBB_B‚BBBB_B‚BBB_B‚BB_B‚BBQÙ]ØÝ[Y[
+
+KO›WØÑØÕ\K”Ù]ØÝ[Y[\JÕ\S™]ËYKYH
+NÂKËÈ9.ëº*+yk¦‚‚‚BBKËÈ9cëú ïxàjºfd8à¢¹å.úgh¹£ãùå.øàk¹©æ9kd8àc:)¢øàb8àj¸àa8à¢8àa¹. 9¦`¹æ¡8àjùab:h+xà©¸à¨øàìøàâxà©¸àk¹o£8à£xàjúacyïk‚‚BBNŽ”Ù]Ú[™ÝÔÜÊÙ]Û™
+
+KÕX‘Ü›Ý\[™›ËšÛ™ÜÕÔÓ“ÓSÕ‘HÕÔÓ“ÔÒV‘HÕÔÓ“ÐPÕUUH
+NÂ‚‚BBKËÈ8à¨¸àâøàèxàï8à­øàéøàìùb®y§§8àkù. 9¦`¹æ¡8àjÈÑ‘ˆ8àjøàfxà¢Â‚BBPS’SPUSÓ’S‘“ÈZHHÜÚ^™[ÙŠS’SPUSÓ’S‘“Ê_NÂ‚BBNŽ”Þ\Ý[T\˜[Y]\œÒ[™›ÊÔWÑÑUS’SPUSÓ‹Ú^™[ÙŠS’SPUSÓ’S‘“ÊK	˜ZK
+NÂ‚BBZ[SZ[[š[X]SÛHZKšSZ[[š[X]NÂ‚BBXZKšSZ[[š[X]HHÂ‚BBNŽ”Þ\Ý[T\˜[Y]\œÒ[™›ÊÔWÔÑUS’SPUSÓ‹Ú^™[ÙŠS’SPUSÓ’S‘“ÊK	˜ZK
+NÂ‚‚BBKËÈ9cëú)¥¹c%¸àfxà¢ûï"9§ 9i)ùc%¸àk¸àj8àcxàkù«(xàkˆŽ”ÚÝÕÚ[™ÝÊ
+H8àiù¢bùbcxàjùaî¸ài¸àeøào¸àa¸àk¸àiøà xà¨¸àâøàèxàï8à­øàéøàìúfi9c®ùb®y§§8àkøà`¸à¢øàc8à«øàêxà©8à¨¸àìøàâ:h&9gçøàk¸àhxà¢xài8àcxàkù¢¤xàb8àcxà£8àj¸àa;ï"B‚BBZ[ÛYÚÝÈH
+ÕX‘Ü›Ý\[™›ËÜÜœÚÝÐÛYOHÕ×ÔÒÕÓPVSRV‘Q
+OÈÕ×ÔÒÕÓPVSRV‘QˆÕ×ÔÒÕÓ“ÐPÕUUNÂ‚BBNŽ”ÚÝÕÚ[™ÝÊÙ]Û™
+
+KÛYÚÝÈ
+NÂ‚BBNŽ•\]UÚ[™ÝÊÙ]Û™
+
+H
+NÂKËÈ9å.úgh¹¦í9¥¬‚BBNŽœš[™ÕÚ[™ÝÕÕÜ
+Ù]Û™
+
+H
+NÂ‚BBNŽ”ÚÝÕÚ[™ÝÐ\Þ[˜ÊÕX‘Ü›Ý\[™›ËšÛ™ÜÕ×ÒQH
+NÂKËÈ9.éybcxàk¹ab:h+xà©¸à¨øàìøàâxà©¸àkøàdøàdøàiù­¢8àeøài¸àb¸àbøàj¸àa8àj9­¢8àb8à¢øà¨¸àâøàèxàï8à­øàéøàìøàc:)¢øàb8à¢ùh-9d"8àc8à`¸à¢Â‚‚BBKËÈ8à¨¸àâøàèxàï8à­øàéøàìùb®y§§8à¤¹¢.øàfB‚BBXZKšSZ[[š[X]HHSZ[[š[X]SÛÂ‚BBNŽ”Þ\Ý[T\˜[Y]\œÒ[™›ÊÔWÔÑUS’SPUSÓ‹Ú^™[ÙŠS’SPUSÓ’S‘“ÊK	˜ZK
+NÂ‚‚BBKËÈ8à¨¸à©8àâxàê¸àìøà¬:e¢ùiâù¦`¸àjøàgxàk¹¦`¹à®xàk¸à¯øà©8àåùb)z*+yk¦º"l¸àiùa£y£ãùå.øàexà£8à¢øà¢8àa¸àjøàeøài¸àb¸àcÂ‚BBQÙ]ØÝ[Y[
+
+KO›WØÑØÕ\K”Ù]ØÝ[Y[\JÕ\SÛYKYH
+NÂKËÈ8à¯øà©8àåù¢.øàeÂ‚BBNŽ’[˜[Y]T™XÝ
+Ù]Û™
+
+K[‹•QH
+NÂKËÈ9å.úgh¹á(yb®yc%‚‚B_B‚_B‚Y[ÙB‚^Â‚BNŽ”Ù]Ú[™ÝÔÜÊ‚BBQÙ]Û™
+
+K[‹‚BB\˜ÓÜ™Ë›Y˜ÓÜ™ËÜ‚BB\˜ÓÜ™ËœšYÚH˜ÓÜ™Ë›Y˜ÓÜ™Ë˜›ÝÛHH˜ÓÜ™ËÜ‚BBTÕÔÓ“ÓÕÓ‘T–“Ô‘TˆÕÔÓ“Ö“Ô‘T‚‚BJNÂ‚‚BKÊˆ8à©¸à¨øàìøàâxà©¸à­xà©8à®¹í¦y¢oÈ
+‹Â‚BZYŠÒS”ÒV‘SSÑWÑQˆOHWÜÚ\™Q]KO›WÐÛÛ[[Û‹›WÜÕÚ[™ÝË›WÙTØ]™UÚ[™ÝÔÚ^™H	‰‚‚BB[WÜÚ\™Q]KO›WÐÛÛ[[Û‹›WÜÕÚ[™ÝË›WÛ•Ú[”Ú^™U\HOHÒV‘WÓPVSRV‘Q
+^Â‚BBNŽ”ÚÝÕÚ[™ÝÊÙ]Û™
+
+KÕ×ÔÒÕÓPVSRV‘Q
+NÂ‚B_Y[ÙB‚BKËÈŒŒKŒM[ØØH8à©¸à¨øàìøàâxà©¸à­xà©8à®¸à¤¹æí9£©y£!ùk¦¸àfxà¢ùh-9d"8àkøà y§ 9l#ùc%º(j9é.¸à¤¹cåøàdyaixà£8à¢Â‚BZYŠÒS”ÒV‘SSÑWÔÑUOHWÜÚ\™Q]KO›WÐÛÛ[[Û‹›WÜÕÚ[™ÝË›WÙTØ]™UÚ[™ÝÔÚ^™H	‰‚‚BB[WÜÚ\™Q]KO›WÐÛÛ[[Û‹›WÜÕÚ[™ÝË›WÛ•Ú[”Ú^™U\HOHÒV‘WÓRS’SRV‘Q
+^Â‚BBNŽ”ÚÝÕÚ[™ÝÊÙ]Û™
+
+KÕ×ÔÒÕÓRS’SRV‘Q
+NÂ‚B_B‚BY[Ù^Â‚BBNŽ”ÚÝÕÚ[™ÝÊÙ]Û™
+
+KÕ×ÔÒÕÈ
+NÂ‚B_B‚_B‚KËÕÈ\™HŒËŒ‹ŒLÈRRÂŸB‚‹ÊˆB‚y/g9¢$‚‚P]HŒ‹ŒËŒÈÙ[H‘ØÝ[Y[\z/ïyb¨‚P]HŒËŒ‹Œˆž[ÚšH‘Ü›Ý\:/ïyb¨‚P]HŒŒŒNHž[ÚšH9b'yfç¸à¨¸à©8àâxàê¸àìøà¬9©'9aî¹å*8à¯8àëyéä¸à¯øà©8àç¸àï8àk¸à®øààøàâ9aé¹ä!¸à¤º/ïyb¨Š‹Â’Ó‘ÑY]Û™ŽÜ™X]J‚VÖÛX^X™WÝ[\ÙYWHÛÛœÝÑY]ØÊˆÑY]ØË‚PÒ[XYÙS\ÝYÜŠ‚\ÒXÛÛœËKËÈOÚ[—H[XYÙH\Ý‚Z[BBB[‘Ü›Ý\BKËÈOÚ[—H8à¬8àêøàï8àåÒQŠBžÂ‚SVWÔ•S“’S‘ÕSQTŠÔ[›š[™Õ[Y\‹ÑY]Û™ŽÜ™X]Hˆ
+NÂ‚‚]ÛY[\Ù]
+WÜÞ“Y[X˜\“Y\ÜØYÙK	È	ËQS•PT—ÓQTÔÐQÑWÓPVÓSˆ
+NÂKËÈ[9í`¹êëøàkù.#z) B‚‚KËÂQXËˆŒˆÙ[B‚R[š]Y[X˜\“Y\ÜØYÙQ›Û
+
+NÂ‚‚KËÈŒKŒKŒMÈ˜\ÝZÛÚšBxàæøà©8àï8àêøà®xà«øàëxàï8àêù§"yá(yâ­¹¡bøà¤¸à«øàê¸à¨‚‚PÛX\“[Ý\ÙTÝ]J
+NÂ‚‚KËÈ8à©¸à¨øàìøàâxà©¹«ã¸àjøà¨¸à«øà®øàêxàë8àï8à¯øàá¸àï8àå¸àêøà¤¹/g9¢$8àfxà¢Â‚PÜ™X]PXØÙ[›
+
+NÂ‚‚KËøà©¸à¨øàìøàâxà©¹¥l9b-ºfd‚ZYŠWÜÚ\™Q]KO›WÜÓ›Ù\Ë›WÛ‘Y]\œ“[HHPVÑQUÒS‘ÕÔÈ
+^ÂKËù§ 9i)ù`)9/ë¹«hÂKËÐŒËŒKŒÌHRRÂ‚BSÚÓY\ÜØYÙJ[‹ÊÕ—ÓPVÒS‘ÕÊKPVÑQUÒS‘ÕÔÈ
+NÂ‚B\™]\›ˆ[ŽÂ‚_B‚‚KËøà¯øàå¸à¬8àêøàï8àåù áyh,ycå¹o¥Â‚TÕX‘Ü›Ý\[™›ÈÕX‘Ü›Ý\[™›ÎÂ‚WÑÙ]X‘Ü›Ý\[™›Ê	œÕX‘Ü›Ý\[™›Ë‘Ü›Ý\
+NÂ‚‚KËÈKHKHKHKH8à©¸à¨øàìøàâxà©¹/g9¢$KHKHKHKHËÂ‚RÓ‘Û™HÐÜ™X]SXZ[•Ú[™ÝÊ‘Ü›Ý\ÕX‘Ü›Ý\[™›ÊNÂ‚ZYŠZÛ™
+\™]\›ˆ[ŽÂ‚[WÚÛ™HÛ™Â‚Q[œÝ\™U]P˜\ÛÜSY[JÛ™‚B\ÑY]ØÈ	‰ˆÑY]ØËO›WØÑØÑš[K‘Ù]š[T]Û\ÜÊ
+K’\Õ˜[Y]
+
+JNÂ‚‚Q\šÓ[ÙNŽœÙ]\šÕ]P˜\‘^
+Û™YJNÂ‚‚KËÈ9b'yfç¸à¨¸à©8àâxàê¸àìøà¬9©'9aî¹å*8àk¸à¯8àëyéä¸à¯øà©8àç¸àï8à¤¸à®øààøàâ8àfxà¢ÂKËÈŒŒŒNHž[ÚšB‚KËÈ8à¯8àëyéä¸à¯øà©8àç¸àï8àc9æn¹bå{ï"9b'yfç¸à¨¸à©8àâxàê¸àìøà¬9©'9aî»ï"xàeøàgøà¢HVUÓWÑ’T”ÕÒQH8à¤º-mùbåya`øàåøàëxà®øà®xàjøàçxà®xàâ8àfxà¢øà ‚‚KËÈ8 .ú-mùbåya`øàiøàkº-mùbåyab8à¨¸à©8àâxàê¸àìøà¬9©'9aî¸àjøài8àa8ài¸àkÈÐÛÛ›Û˜^NŽ“Ü[“™]ÑY]Üˆ8à¤¹cà¹áiÂ‚NŽ”Ù][Y\ŠÙ]Û™
+
+KQÑ’T”ÕÒQK[ˆ
+NÂ‚‚KÊˆ9íê:fá¸à©¸à¨øàìøàâxà©¸àê¸à®xàâ8àn8àk¹ænúc,ˆ
+‹Â‚KËÈŒLKŒKŒLˆž[ÚšH8àdøàk¹aé¹ä!¸àkù.éybcxàkøà©¸à¨øàìøàâxà©¹cëú)¥¹c%¸à¢8à¢¸à ¹o£8àk¹/cyïk¸àjøà`¸àhøàgÂ‚KËÈš\ÝKÍÈ8àiøàk¹b'yfçº(j9é.¸à¨¸àâøàèxàï8à­øàéøàìù¢¤y«h»ï"™]ŒNŽ;ï"xàj8àk¸àbøà¢xàoøàiøà xà©¸à¨øàìøàâxà©¸àc9cëú)¥¹c%¸àexà£8à¢ù¦`¹à®xàiøà¯øàå¸àä8àï8àjùaj8à¯øàå¸àc9£àøàhøài¸àa8àj¸àa8àj:)¢ú"é¸àeøàa8àk¸àiøàdøàdøàjùéîùbåxà ‚‚KËÈYY]Û™\Ý
+
+H8àiú!ê¸à©¸à¨øàìøàâxà©¸àjøàçxà®xàâ8àexà£8à¢ÈVUÓWÕP—ÕÒS‘Õ×Ó“ÕQ–JÓ•ÐQ
+H8àkøà¯øàå¸àä8àï9/g9¢$9o£8àk¹b'yfç¸à¨¸à©8àâxàê¸àìøà¬9¦`¸àjùaé¹ä!¸àexà£8à¢øàk¸àiùânxàjùecúhc8àkùá(xàa8àkøàf¸à ‚‚ZYŠPÐ\›ÙQÜ›Ý\[™J‘Ü›Ý\
+KYY]Û™\Ý
+Ù]Û™
+
+H
+H
+^ÂKËÈŒËŒ‹Œˆž[ÚšH‘Ü›Ý\9o%y¥l:/ïyb¨‚BSÚÓY\ÜØYÙJÙ]Û™
+
+KÊÕ—ÓPVÒS‘ÕÊKPVÑQUÒS‘ÕÔÈ
+NÂ‚BNŽ‘\Ý›ÞUÚ[™ÝÊÙ]Û™
+
+H
+NÂ‚B[WÚÛ™HÛ™H[ŽÂ‚B\™]\›ˆÛ™Â‚_B‚‚KËøà¬øàè¸àìøà¬øàìøàâ8àëxàï8àêùb'y§'ùc%‚‚S^R[š]ÛÛ[[ÛÛÛ›ÛÊ
+NÂ‚‚KËøà©8àèxàï8à®8à xàæ8àêøàäxàj¸àjxàk¹/g9¢$‚[WØÓY[Q˜]Ù\‹Ü™X]J×Ð\[œÝ[˜ÙJ
+KÙ]Û™
+
+KÒXÛÛœÈ
+NÂ‚[WØÕÛÛ˜\‹Ü™X]JÒXÛÛœÈ
+NÂ‚‚KËÈ8àåøàêxà¬8à©8àìøà¬øàç¸àìøàâxà¤¹ænúc,¸àfxà¢Â‚T™YÚ\Ý\”YÚ[ÛÛ[X[™
+
+NÂ‚‚TÙ[XÝÚ\•ÚYØXÚJÕÓWÑ“Ó•ÓRS’SPTÕÓWÐÐPÒWÓÐÐS
+NÈËÈ[š]‚R[š]Ú\•ÚYØXÚJWÜÕšY]Ñ›ÛZ[šSX\O‘Ù]ÙÙ›Û
+
+KÕÓWÑ“Ó•ÓRS’SPT
+NÂ‚TÙ[XÝÚ\•ÚYØXÚJÕÓWÑ“Ó•ÑQUÙ]ÙÙ›ÛØXÚS[ÙJ
+H
+NÂ‚R[š]Ú\•ÚYØXÚJÙ]ÙÙ›Û
+
+H
+NÂ‚‚KËÈKHKHKHKH9kd8à©¸à¨øàìøàâxà©¹/g9¢$KHKHKHKHËÂ‚‚KÊˆ9b!¹bl¸àåxàë8àï8àè9/g9¢$
+‹Â‚[WØÔÜ]\•Û™Ü™X]JÙ]Û™
+
+H
+NÂ‚‚KÊˆ8àäøàéxàï
+‹Â‚QÙ]šY]Ê
+KÜ™X]JWØÔÜ]\•Û™‘Ù]Û™
+
+KÙ]ØÝ[Y[
+
+K•QK˜[ÙH
+NÂ‚QÙ]šY]Ê
+K“Û”Ù]›ØÝ\Ê
+NÂ‚‚KÊˆ9kd8à©¸à¨øàìøàâxà©¸àkº*+yk¦ˆ
+‹Â‚RÓ‘Û™\œ–Ì—NÂ‚ZÛ™\œ–ÌHHÙ]šY]Ê
+K‘Ù]Û™
+
+NÂ‚ZÛ™\œ–ÌWHH[ŽÂ‚[WØÔÜ]\•Û™”Ù]Ú[Û™\œŠÛ™\œˆ
+NÂ‚‚SVWÕPÑUSQJÔ[›š[™Õ[Y\‹•šY]ÈÜ™X]Yˆ
+NÂ‚‚KËÈKHKHKHKH9d!9ê+¸àä8àï9/g9¢$KHKHKHKHËÂ‚‚KËÈ8àèxà©8àìøàèxàâøàéxàï‚S^[Ý]XZ[“Y[J
+NÂ‚‚KÊˆ8àá8àï8àêøàä8àï
+‹Â‚S^[Ý]ÛÛ˜\Š
+NÂ‚‚KÊˆ8à®xàá¸àï8à¯øà®xàä8àï
+‹Â‚S^[Ý]Ý]\Ð˜\Š
+NÂ‚‚KÊˆ8àåxà¨xàìøà«øà­øàéøàìøà«xàï8àä8àï
+‹Â‚S^[Ý][˜ÒÙ^J
+NÂ‚‚KÊˆ8à¯øàå¸à©¸à©8àìøàâxà©ˆ
+‹Â‚S^[Ý]X˜\Š
+NÂ‚‚KËÈ8àçøàâøàç¸ààøàåÂ‚S^[Ý]Z[šSX\
+
+NÂ‚‚KÊˆ8àä8àï8àkºacyïk¹í`¹.¡ˆ
+‹Â‚Q[™^[Ý]˜\œÊSÑH
+NÂ‚‚Q\šÓ[ÙNŽœÙ]Ú[Ý›Õ[YJÛ™
+NÂ‚Q\šÓ[ÙNŽœÙ]Ú[™ÝÓY[P˜\”ÝX˜Û\ÜÊÛ™
+NÂ‚Q\šÓ[ÙNŽœÙ]Ú[Ý›ÔÝX˜Û\ÜÐ[™[YJÛ™
+NÂ‚‚KËÈKHKHKHKH8àgxàk¹.åº*¯ù¥m8àj¸àjHKHKHKHKHËÂ‚‚KËÈ9å.úghº(j9é.¹æí9bcxàjÑ\Ü]Ú]™[8à¤¹§"yb®yc%¸àfxà¢Â‚NŽ”Ù]Ú[™ÝÓÛ™ÔŠÙ]Û™
+
+KÕÓÕTÑT‘UK
+Ó‘×ÔŠ]\È
+NÂ‚‚KËÈ8àáøà®xà«øàâ8ààøàåøàbøà¢xàkøàoùaî¸àexàj¸àa8à¢8àa¸àjøàfxà¢Â‚WÐY\Ý[“[Ûš]ÜŠÕX‘Ü›Ý\[™›ÊNÂ‚‚KËÈ8àâxàëxààøàåøàexà£8àgøàåxà¨xà©8àêøà¤¹cåøàdyaixà£8à¢Â‚NŽ‘˜YÐXØÙ\š[\ÊÙ]Û™
+
+K•QH
+NÂ‚[WÜÑ›Ü\™Ù]O”™YÚ\Ý\—Ñ›Ü\™Ù]
+WÚÛ™
+NÂKËÈ9cìøàç8à¯øàìøàâxàëxààøàåùå*KËÈŒŒ‹ŒŒž[ÚšB‚‚KËøà¨¸à«øàá¸à¨øàå¹ áyh,B‚[WØ’\ÐXÝ]™P\H
+Ž‘Ù]XÝ]™UÚ[™ÝÊ
+HOHÙ]Û™
+
+H
+NÂKËÈŒËŒËŒž[ÚšB‚‚KËÈYZÓY\ÜØYÙxàk¹íd9§§8à¤¹cåøàdycå¸à¢ù©âú`(9/dÂ‚STÑÈ\ÙÞßNÂ‚‚KËÈ8àèxààøà®øàï8à®8à«xàéxàï8à¤¹/g9¢$8àfxà¢Â‚NŽ”YZÓY\ÜØYÙUÊ	›\ÙËÛ™ÓWÕTÑT‹ÓWÕTÑT‹WÓ“Ô‘SSÕ‘JNÂ‚‚KËÈ8àª8àáøà¨øà¯ûï#xàâ8àë8à©:e¤øàiøàk•Ryânyª*yb!ºfè¸àk¹è®º*£{ï"š\ÝHRTyªgú ï{ï"HŒËŒ‹ŒÈž[ÚšB‚ZYˆ
+ÛÛœÝ]]ÈÛ™˜^HHWÜÚ\™Q]KO›WÜÒ[™\Ë›WÚÛ™˜^JHÂ‚BKËÈ9¢.øà¢¹`)9cå¹o¥ùå*9i"y¥l;ï"9¢$9b§øàfxà¢øàjÛ™8àc:/å8àhøài¹§ixà¢ûï"B‚BQÓÔ‘ÔˆÔ™\ÈHÂ‚‚BKËÈ8à¬øàìøàâ8àëxàï8àêøàåøàëxà®øà®xàjÓVUÓWÕRTWÐÒPÒøà¤º` xà¢Â‚BNŽ”Ù[™Y\ÜØYÙU[Y[Ý]ÊÛ™˜^KVUÓWÕRTWÐÒPÒËTSJÛ™
+KÓU×Ó“Ô“PSL	™Ô™\ÊNÂ‚‚BKËÈ8àèxààøà®øàï8à®:/å:` xà¤¹fç¹cã¸àfxà¢ûï"8àj8à£8àj¸àa9h-9d"8à ¸à`¸à¢øàc9ecúhc8àkøàj¸àa8à »ï"B‚BNŽ”YZÓY\ÜØYÙUÊ	›\ÙËÛ™VUÓWÕRTWÐÒPÒËVUÓWÕRTWÐÒPÒËWÔ‘SSÕ‘HWÔT×ÔÑS‘QTÔÐQÑJNÂ‚‚BZYˆ
+YÔ™\ÊHÂKËÈ:` y/èyi,y¥eÂ‚BBUÜ\œ›Ü“Y\ÜØYÙJÙ]Û™
+
+K‚BBBSÊÕ—ÑT”—ÑÑQUÓ‘ŠB‚BBJNÂ‚BBNŽ‘\Ý›ÞUÚ[™ÝÊÙ]Û™
+
+H
+NÂ‚BB[WÚÛ™HÛ™H[ŽÂ‚BB\™]\›ˆÛ™Â‚B_B‚_B‚‚PÔÚ\™Q]NŽ™Ù][œÝ[˜ÙJ
+KO”Ù]˜XÙSÝ]ÛÝ\˜ÙJÙ]Û™
+
+H
+NÂKËÈ˜XÙSÝ]
+
+z-mùbåya`øà©¸à¨øàìøàâxà©¸àkº*+yk¦‚KËÈŒ‹Œ‹Œˆž[ÚšB‚‚KËÂP]YËˆŽKŒÈÛ[B‚[WÛ•[Y\ÛÝ[HÂ‚KÊˆ8à¯øà©8àç¸àï8à¤º-mùbåH
+‹ÈËÈ8à¯øà©8àç¸àï8àk’Q8àj:e¤úf¥8à¤¹i"y¦íŒŒLŽ\›ÚØB‚ZYŠOHŽ”Ù][Y\ŠÙ]Û™
+
+KQÑQUL[ˆ
+H
+^Â‚BUØ\›š[™ÓY\ÜØYÙJÙ]Û™
+
+KÊÕ—ÑT”—ÑÑQUÓ‘ÊH
+NÂ‚_B‚KËÈ8àá8àï8àêøàä8àï8àk¸à¯øà©8àç¸àï8à¤¹b!ºfè¸àeøàgÈŒŒLŽ\›ÚØB‚U[Y\—ÓÓ“Ñ‘ŠYH
+NÂ‚‚KËøàáøàåxàªxàêøàâ8àk’SQxàè¸àï8àâz*+yk¦‚‚QÙ]ØÝ[Y[
+
+KO›WØÑØÑY]Ü‹”Ù][YS[ÙJÙ]ØÝ[Y[
+
+KO›WØÑØÕ\K‘Ù]ØÝ[Y[]šX]J
+K›WÛ’[YTÝ]H
+NÂ‚‚\™]\›ˆÙ]Û™
+
+NÂŸB‚‹ËÈH:-mùbåy¦`¸àk¸àåxà¨xà©8àêøàª¸àï8àåøàìùaé¹ä!‚›ÚYÑY]Û™Ž“Ü[‘ØÝ[Y[Ú[”Ý\
+‚XÛÛœÝÓØY[™›ÉˆÜÓØY[™›ÂBKËÈOÚ[—BŠBžÂ‚ZYŠÜÓØY[™›Ë˜Ñš[T]“[™Ý
+
+H
+^Â‚BNŽ”ÚÝÕÚ[™ÝÊÙ]Û™
+
+KÕ×ÔÒÕÈ
+NÂ‚BKËÂSØÝˆËŒÙ[H8à¬øàï8àâyè®º*£xàkú*+yk¦¸àjù/§ykf‚BTÓØY[™›Â\ÓØY[™›ÈHÜÓØY[™›ÎÂ‚BX›ÛÛBX”™XY™\Ý[HÙ]ØÝ[Y[
+
+KO›WØÑØÑš[SÜ\˜][Û‹‘š[SØYÚ]Ý]]]ÓXXÜ›Ê	œÓØY[™›ÊNÂKËÈ:!ê¹båyk§ú(c8àç¸à«øàëxàkùo£8àiùb)xàk¹h-9¢`8àiùk§ú(c8àexà£8à¢Â‚BZYŠX”™XY™\Ý[
+^Â‚BBKÊˆ8àåxà¨xà©8àêøàc9¥è¸àjúe¢øàbøà£8ài¸àa8à¢È
+‹Â‚BBZYŠÓØY[™›Ë˜“Ü[™Y
+^Â‚BBBNŽ”ÜÝY\ÜØYÙP[žJÙ]Û™
+
+KÓWÐÓÔÑK
+NÂ‚BBBKËÈŒŒËŒLˆ[ØØH™]\›ˆ•S8àh8àj8à xàèxààøà®øàï8à®8àêøàï8àåøà¤º`&¸à¢xàf¸àjøàgxàk¸ào¸ào¹è-9¨á8àexà£8ài¸àeøào¸àa8à xà¯øàå¸àk¹í`¹.¡¹aé¹ä!¸àc9¢§8àdxà¢Â‚BBBKËÂxàdøàk¹o£8àkù«hùn.8àêøàï8àâ8àiøàèxààøà®øàï8à®8àêøàï8àåøàjùaixàhøàgùo£ÓWÐÓÔÑxà¤¹cåù/èxàeøài¹æí8àhxàjÐÓÔÑH	ˆTÕ“Öxàj8àj¸à¢ûï#‚‚BBBKËÂxàgxàk¹.+xàiùíê:fá¸à©¸à¨øàìøàâxà©¸àk¹bbºfi8àc:(c8à£øà£8à¢ûï#‚‚BB_B‚B_B‚_BŸB‚›ÚYÑY]Û™Ž”Ù]ØÝ[Y[\UÚ[Ü™X]J‚QPÛÙU\BB[Ú\ÛÙKBKËÈOÚ[—H9¯(¹keøà¬øàï8àâB‚X›ÛÛBBX•šY]Ó[ÙKBKËÈOÚ[—H8àäøàéxàï8àè¸àï8àâxàiúe¢øàcøàbøàjxàa¸àbÂ‚PÕ\PÛÛ™šYÂB[‘ØÝ[Y[\BKËÈOÚ[—H9¥¡ù¦î8à¯øà©8àåûï#‹Lxàk¸àj8àcyo-ùb-¹£!ùk¦¹á(xàeûï#‚ŠBžÂ‚KËÂSX\‹ˆËŒˆÙ[H9¥¡ù¦î8à¯øà©8àåøàk¹o-ùb-¹£!ùk¦‚‚KËÂR[‹ˆŒÙ[H8àåxà¨xà©8àêùd#y£!ùk¦¸àc9á(xàcøài¸à ¸à¯øà©8àåùo-ùb-¹£!ùk¦¸à¤¹§"yb®xàjøàfxà¢Â‚ZYŠ‘ØÝ[Y[\K’\Õ˜[Y\J
+H
+^Â‚BQÙ]ØÝ[Y[
+
+KO›WØÑØÕ\K”Ù]ØÝ[Y[\J‘ØÝ[Y[\KYH
+NÂ‚BKËÂLŒ‹ÌKÌÈPVRÒH8à¯øà©8àåùb)z*+yk¦¹. :)©øàk¹. 9¦`º`jyå*8àk¸à¬øàï8àâxà¤¹­`yå*‚BQÙ]ØÝ[Y[
+
+KO›WØÑØÕ\K“ØÚÑØÝ[Y[\J
+NÂ‚_B‚‚KËÈ9¥¡ùkeøà¬øàï8àâxàk¹£!ùk¦‚LŒÍ‹ÌMXÚB‚ZYŠ\Õ˜[YÛÙU\JÚ\ÛÙH
+H‘ØÝ[Y[\K’\Õ˜[Y\J
+H
+^Â‚BXÛÛœÝÕ\PÛÛ™šYÉˆ\\ÈHÙ]ØÝ[Y[
+
+KO›WØÑØÕ\K‘Ù]ØÝ[Y[]šX]J
+NÂ‚BQPÛÙU\HQY˜][Ú\ÛÙHH\\Ë›WÙ[˜ÛÙ[™Ë›WÙQY˜][ÛÙ]\NÂ‚BZYŠR\Õ˜[YÛÙU\JÚ\ÛÙH
+H
+^Â‚BB[Ú\ÛÙHHQY˜][Ú\ÛÙNÂKËÈ9æí9£©xà¬øàï8àây£!ùk¦¸àc8àj¸àdxà£8àl8à¯øà©8àåù£!ùk¦¸àk¸àáøàåxàªxàêøàâ9¥¡ùkeøà¬øàï8àâxà¤¹/oùå*‚B_B‚BZYŠÚ\ÛÙHOHQY˜][Ú\ÛÙH
+^ÂKËÈ8àáøàåxàªxàêøàâ9¥¡ùkeøà¬øàï8àâxàj9d#8àf9¥¡ùkeøà¬øàï8àâxàc:`n9¢§¸àexà£8àgøàj8àcB‚BBQÙ]ØÝ[Y[
+
+KO”Ù]ØÝ[Y[[˜ÛÙ[™ÊÚ\ÛÙK\\Ë›WÙ[˜ÛÙ[™Ë›WØ‘Y˜][›ÛH
+NÂ‚BBQÙ]ØÝ[Y[
+
+KO›WØÑØÑY]Ü‹›WØÓ™]Ó[™PÛÙHH\\Ë›WÙ[˜ÛÙ[™Ë›WÙQY˜][[Û\NÂ‚B_B‚BY[Ù^Â‚BBQÙ]ØÝ[Y[
+
+KO”Ù]ØÝ[Y[[˜ÛÙ[™ÊÚ\ÛÙKÐÛÙU\S˜[YJÚ\ÛÙH
+K’\Ð›ÛQY“ÛŠ
+H
+NÂ‚BBQÙ]ØÝ[Y[
+
+KO›WØÑØÑY]Ü‹›WØÓ™]Ó[™PÛÙHHQ[Û\NŽ˜Ü—Ø[™ÛŽÂ‚B_B‚_B‚‚KËÂR[‹ˆŒÙ[H8àåxà¨xà©8àêùd#y£!ùk¦¸àc9á(xàcøài¸à ¸àäøàéxàï8àè¸àï8àâyo-ùb-¹£!ùk¦¸à¤¹§"yb®xàjøàfxà¢Â‚PÐ\[ÙNŽ™Ù][œÝ[˜ÙJ
+KO”Ù]šY]Ó[ÙJ•šY]Ó[ÙJNÂ‚‚ZYŠ‘ØÝ[Y[\K’\Õ˜[Y\J
+H
+^Â‚BKÊˆ:*+yk¦¹i"y¦í8à¤¹cãy¦(8àexàføà¢È
+‹Â‚BQÙ]ØÝ[Y[
+
+KO“ÛÚ[™ÙTÙ][™Ê
+NÂKËÈKKH9a¡z`ê8àjÈ›ØÚÚ[™ÒÛÚÊ
+H9do8àlùaî¸àeøàc8à`¸à¢øàk¸àiù®§8ào¸àhøàgù£ãùå.øàc8àdøàdøàiùk§ú(c8àexà£8à¢Â‚_BŸB‚‹ÊˆH8àèxà©8àìøàèxàâøàéxàï8àkºacyïk¹aé¹ä!‚‚P]HŒLÌKÌMˆXÚB‚P]HŒL‹ÌLÌNÞX]9d!9fïz*§¹kï¹oçŠ‹Â›ÚYÑY]Û™Ž“^[Ý]XZ[“Y[J
+BžÂ‚UÐÒT‚B\Þ“X™[ÌÌNÂ‚UÐÒT‚B\Þ’Ù^VÌLNÂ‚‚XÛÛœÝ]]ÈÓY[HH	›WÜÚ\™Q]KO›WÐÛÛ[[Û‹›WÜÓXZ[“Y[NÂ‚‚RÓ‘BZÛ™HÙ]Û™
+
+NÂ‚Z[BZŽÂ‚Z[B[ÛÝ[Â‚SÕÔÕ‚B\Þ“˜[YNÂ‚‚XÛÛœÝ]]ÈY[HHŽÜ™X]SY[J
+NÂ‚‚Y›Üˆ
+[HHÈHPVÓPRS“QS•WÕÔ	‰ˆÓY[KO›WÛ“Y[UÜYÚWHHÈJÊÊHÂ‚B[ÛÝ[H
+HHPVÓPRS“QS•WÕÔÓY[KO›WÛ“Y[UÜYÚJÌWHÈÓY[KO›WÛ“XZ[“Y[S[HˆÓY[KO›WÛ“Y[UÜYÚJÌWH
+B‚BBBKHÓY[KO›WÛ“Y[UÜYÚWNÂBKËÈ8àèxàâøàéxàï:h!yæë¹¥l‚BXÛÛœÝ]]ÈÓXZ[“Y[HH	œÓY[KO›WØÓXZ[“Y[U›ÜÓY[KO›WÛ“Y[UÜYÚWWNÂ‚B\ÝÚ]Ú
+ÓXZ[“Y[KO›WÛ•\JHÂ‚BXØ\ÙHÓ“ÑN‚‚BBKËÈ8àêxàæxàêù§*º*+yk¦¸àbøài[˜Ý[Û¸à¬øàï8àâxàc8à`¸à¢¸àj¸à¢xà®xàâ8àê¸àìøà¬8àá¸àï8àå¸àêøàbøà¢ycå¹o¥ÈŒL‹ÌLÌNÞX]9d!9fïz*§¹kï¹oç‚BB\Þ“˜[YHH
+ÓXZ[“Y[KO›WÜÓ˜[YVÌHOH	×	È	‰ˆÓXZ[“Y[KO›WÛ‘[˜ÈOH—Ó“ÑH
+B‚BBBBBBBOÈÊÓXZ[“Y[KO›WÛ‘[˜È
+HˆÓXZ[“Y[KO›WÜÓ˜[YNÂ‚BBNŽ\[™Y[JY[KQ—ÔÔTQ—ÔÕ’S‘È
+ÛÝ[LHÈQ—ÑÔVQQˆ
+K
+RS•ÔŠPÜ™X]TÜ\Y[J
+K‚BBBPÒÙ^Pš[™Ž“XZÙSY[SX™[
+Þ“˜[YKÓXZ[“Y[KO›WÜÒÙ^H
+H
+NÂ‚BBXœ™XZÎÂ‚BXØ\ÙHÓPQŽ‚‚BBKÊˆ8àèxàâøàéxàï8àêxàæxàêøàk¹/g9¢$
+‹Â‚BBKËÈŒMŒKŒ[ØØH8àåøàêxà¬8à©8àìËøàç¸à«øàëyëbxà¤¹ïk¸àdxà¢øà¢8àa¸àjÑ[˜ØÛÙL“˜[Yxà¤¹/oøàa¸à¢8àa¸àjÂ‚BBQÙ]ØÝ[Y[
+
+KO›WØÑ[˜ÓÛÚÝ\‘[˜ØÛÙL“˜[YJÓXZ[“Y[KO›WÛ‘[˜ËÞ“X™[[
+ÝŽœÚ^™JÞ“X™[
+JH
+NÂ‚BB]ØÜØÜJÞ’Ù^KÓXZ[“Y[KO›WÜÒÙ^H
+NÂ‚BBZYˆ
+ÒÙ^Pš[™Ž‘Ù]Y[SX™[
+‚BBBQ×Ð\[œÝ[˜ÙJ
+K‚BBB[WÜÚ\™Q]KO›WÐÛÛ[[Û‹›WÜÒÙ^Pš[™›WÛ’Ù^S˜[YP\œ“[K‚BBB[WÜÚ\™Q]KO›WÐÛÛ[[Û‹›WÜÒÙ^Pš[™›WÜÙ^S˜[YP\œ‹‚BBBXÓXZ[“Y[KO›WÛ‘[˜Ë‚BBB\Þ“X™[‚BBBXÓXZ[“Y[KO›WÜÒÙ^K‚BBBQSÑK‚BBBZ[
+ÝŽœÚ^™JÞ“X™[
+JJHOH[ŠHÂ‚BBB]ØÜØÜJÞ“X™[Èˆ
+NÂ‚BB_B‚BBNŽ\[™Y[JY[KQ—ÔÕ’S‘ËÓXZ[“Y[KO›WÛ‘[˜ËÞ“X™[
+NÂ‚BBXœ™XZÎÂ‚BXØ\ÙHÔÑTTUÔŽ‚‚BBNŽ\[™Y[JY[KQ—ÔÑTTUÔ‹[ˆ
+NÂ‚BBXœ™XZÎÂ‚BXØ\ÙHÔÔPÒPS‚‚BB[ÛÝ[HÂ‚BB\ÝÚ]Ú
+ÓXZ[“Y[KO›WÛ‘[˜ÊHÂ‚BBXØ\ÙH—ÕÒS‘Õ×ÓTÕ‚BBBKËÈ8à©¸à¨øàìøàâxà©¸àê¸à®xàâ‚BBBQY]›ÙJ‚\Y]›ÙP\œŽÂ‚BBB[ÛÝ[HÐ\›ÙSX[˜YÙ\ŽŽ™Ù][œÝ[˜ÙJ
+KO‘Ù]Ü[™YÚ[™ÝÐ\œŠ	œY]›ÙP\œ‹•QH
+NÂ‚BBBY[]H×HY]›ÙP\œŽÂ‚BBBXœ™XZÎÂ‚BBXØ\ÙH—Ñ’SWÕTÑQÔ‘PÑS•N‚BKËÈ9§ :/äy/oøàhøàgøàåxà¨xà©8àêÂ‚BBB^Â‚BBBBPÔ™XÙ[š[BXÔ™XÙ[š[NÂ‚BBBB[ÛÝ[HÔ™XÙ[š[K‘Ù]šY]ÐÛÝ[
+
+NÂ‚BBB_B‚BBBXœ™XZÎÂ‚BBXØ\ÙH—Ñ“ÓT—ÕTÑQÔ‘PÑS•N‚KËÈ9§ :/äy/oøàhøàgøàåxàªxàêøàà8àï‚BBB^Â‚BBBBPÔ™XÙ[›Û\‚XÔ™XÙ[›Û\ŽÂ‚BBBB[ÛÝ[HÔ™XÙ[›Û\‹‘Ù]šY]ÐÛÝ[
+
+NÂ‚BBB_B‚BBBXœ™XZÎÂ‚BBXØ\ÙH—ÐÕTÕQS•WÓTÕ‚BBKËÈ8àªøà®xà¯øàè8àèxàâøàéxàï8àê¸à®xàâ‚BBBKËÂycìøà«øàê¸ààøà«øàèxàâøàéxàï‚BBBZYˆ
+WÜÚ\™Q]KO›WÐÛÛ[[Û‹›WÜÐÝ\ÝÛSY[K›WÛÝ\ÝY[R][S[P\œ–ÌHˆ
+HÂ‚BBBB[ÛÝ[
+ÊÎÂ‚BBB_B‚BBBKËÂxàªøà®xà¯øàè8àèxàâøàéxàï‚BBBY›Üˆ
+ˆHNÈˆPVÐÕTÕÓWÓQS•NÈ
+ÊÚŠHÂ‚BBBBZYˆ
+WÜÚ\™Q]KO›WÐÛÛ[[Û‹›WÜÐÝ\ÝÛSY[K›WÛÝ\ÝY[R][S[P\œ–Ú—Hˆ
+HÂ‚BBBBB[ÛÝ[
+ÊÎÂ‚BBBB_B‚BBB_B‚BBBXœ™XZÎÂ‚BBXØ\ÙH—ÕTÑT“PPÔ“×ÓTÕ‚BBKËÈ9ænúc,¹®"8àoøàç¸à«øàëxàê¸à®xàâ‚BBBY›Üˆ
+ˆHÈˆPVÐÕTÕPPÔ“ÎÈ
+ÊÚŠHÂ‚BBBBSXXÜ›Ô™XÈ
+›\H	›WÜÚ\™Q]KO›WÐÛÛ[[Û‹›WÜÓXXÜ›Ë›WÓXXÜ›ÕX›VÚ—NÂ‚BBBBZYˆ
+\O’\Ñ[˜X›Y
+
+JHÂ‚BBBBB[ÛÝ[
+ÊÎÂ‚BBBB_B‚BBB_B‚BBBXœ™XZÎÂ‚BBXØ\ÙH—ÔQÒS—ÓTÕ‚BBBKËÈ8àåøàêxà¬8à©8àìøà¬øàç¸àìøàâxàê¸à®xàâ‚BBBKËøàåøàêxà¬8à©8àìøà¬øàç¸àìøàâxà¤¹£ä9/¦øàfxà¢øàåøàêxà¬8à©8àìøà¤¹b%ù£&xàfxà¢Â‚BBB^Â‚BBBBXÛÛœÝÒ˜XÚÓX[˜YÙ\ŠˆÒ˜XÚÓX[˜YÙ\ˆHÒ˜XÚÓX[˜YÙ\ŽŽ™Ù][œÝ[˜ÙJ
+NÂ‚‚BBBBPÔYÎŽ\œ˜^HYÜÈHÒ˜XÚÓX[˜YÙ\‹O‘Ù]YÜÊÐÓÓSPS‘
+NÂ‚BBBBY›ÜŠÔYÎŽ\œ˜^R]\ˆ]HYÜË˜Ø™YÚ[Š
+NÈ]OHYÜË˜Ù[™
+
+NÈ]
+ÊÈ
+^Â‚BBBBB[ÛÝ[
+ÊÎÂ‚BBBB_B‚BBB_B‚BBBXœ™XZÎÂ‚BBYY˜][‚‚BBBXœ™XZÎÂ‚BB_B‚BBNŽ\[™Y[JY[KQ—ÔÔTQ—ÔÕ’S‘È
+ÛÝ[LÈQ—ÑÔVQQˆ
+K
+RS•ÔŠPÜ™X]TÜ\Y[J
+K‚BBBPÒÙ^Pš[™Ž“XZÙSY[SX™[
+ÊÓXZ[“Y[KO›WÛ¶ç-¢G§²ÚîÆ­yÓŽ
+‹Ž·Ž
+À($%•±Í”¥˜ 5å%Í¥…±½5•ÍÍ…” µ}±É•À¹•Ñ!Ý¹ ¤°$$$$$$$$™µÍœ€¤€¥íô$¼¼„óŽ1É•ÃŽ7ŽŽ
+“Ž
+‹Ž·Ž
+À($%•±Í”¥˜ 5å%Í¥…±½5•ÍÍ…” µ}!½­…¹5È¹•Ñ!Ý¹ ¤°$$$$$$$$™µÍœ€¤€¥íô$¼¼„óŽ3–—–*o¢Žs–º3Ž4($%•±Í”¥˜ µ}Q½½±‰…È¹…Ñ5•ÍÍ…” ™µÍœ€¤€¥ìô$$$$$$$$$$$$$¼¼„óŽŽóŽ¯ŽCŽð($$¼¿Ž
+‹Ž
+¿Ž
+ïŽ§Ž³ŽóŽ
+ü($%•±Í•ì($$$¼¼ƒ¢Žs–º3Ž
+›Ž
+ŽÏŽ'Ž
+›Ž3¢†£ž’ëŽWŽ
+3Ž›ŽŽ
+/Ž£Ž7Ž¿Ž
+·ŽóŽsŽóŽ'–—–*oŽ
+K–#Ž¯–›žBŽWŽoŽ
+/¾ò#Ž
+¯ŽóŽ
+÷Ž¯žžï–.W¾ò?šÆë–ºk¾ò?Ž
+·ŽŽÏŽ
+ïŽ¯Ž»–›žB¾ò$($$%¥˜€¡]5}-e=]8€ôôµÍœ¹µ•ÍÍ…”€˜˜($$$%•ÑÑ¥Ù•Y¥•Ü ¤¹µ}‰!½­…¸€˜˜($$$$´Ä€ôôµ}!½­…¹5È¹-•åAÉ½Œ¡µÍœ¹ÝA…É…´°µÍœ¹±A…É…´¤¤ì($$$$$%½¹Ñ¥¹Õ”ì$¼¼ƒ¢Žs–º3Ž
+›Ž
+ŽÏŽ'Ž
+›Ž3–›žBŽ
+K–º¢†3Ž_Ž|($$%ô($$%!]9…•±•É…Ñ½ÉQ…É•Ð€ôµÍœ¹¡Ý¹ì($$%¥˜€¡µ}‰I•…±Ñ¥µ•¥±Ñ•É5½‘”€˜˜($$$$¡µÍœ¹¡Ý¹€ôôµ}¡Ý¹‘I•…±Ñ¥µ•¥±Ñ•É%¹±Õ‘”ñðµÍœ¹¡Ý¹€ôôµ}¡Ý¹‘I•…±Ñ¥µ•¥±Ñ•Éá±Õ‘”ñð($$$$èé•Ñ½ÕÌ ¤€ôôµ}¡Ý¹‘I•…±Ñ¥µ•¥±Ñ•É%¹±Õ‘”ñð€èé•Ñ½ÕÌ ¤€ôôµ}¡Ý¹‘I•…±Ñ¥µ•¥±Ñ•Éá±Õ‘”¤¤ì($$$%…•±•É…Ñ½ÉQ…É•Ð€ô•Ñ!Ý¹ ¤ì($$%ô($$%¥˜ µ}¡•°€˜˜QÉ…¹Í±…Ñ••±•É…Ñ½È …•±•É…Ñ½ÉQ…É•Ð°µ}¡•°°€™µÍœ€¤€¥íô($$$¼¿¦k–âãŽ‡ŽŽ
+ïŽóŽ
+à($$%•±Í•ì($$$%QÉ…¹Í±…Ñ•5•ÍÍ…” €™µÍœ€¤ì($$$%¥ÍÁ…Ñ¡5•ÍÍ…” €™µÍœ€¤ì($$%ô($%ô(%ô)ô()1IMU1P‘¥Ñ]¹èé¥ÍÁ…Ñ¡Ù•¹Ð (%!]9%¡Ý¹°$¼¼¡…¹‘±”½˜Ý¥¹‘½Ü(%U%9P%Õ5Íœ°$¼¼µ•ÍÍ…”¥‘•¹Ñ¥™¥•È(%]AI4%ÝA…É…´°$¼¼™¥ÉÍÐµ•ÍÍ…”Á…É…µ•Ñ•È(%1AI4%±A…É…´€$¼¼Í•½¹µ•ÍÍ…”Á…É…µ•Ñ•È(¤)ì(%½¹ÍÐ…ÕÑ¼¡]¹€ô•Ñ!Ý¹ ¤ì((%¥¹Ð$$$$%¹I•Ðì(%1A95!H$$$%Á¹µ ì(%¥¹Ð$$$$%¹A…¹”ì(%‘¥Ñ%¹™¼¨$$%Á™¤ì((%U%9P$$$%¥‘Ñ°ì$¼¨ƒŽ
+ÏŽÏŽ#Ž·ŽóŽ¯Ž¹%€¨¼(%1AI]%Q5MQIUP%±Á‘¥Ìì$¼¨ƒ¦‚žn»š>?žRïš–‚Ä€¨¼(%U%9P$$$%Õ%Ñ•´ì(%1IMU1P$$$%±I•Ìì(%QåÁ•½¹™¥œ$$%QåÁ•9•Üì((%ÍÝ¥Ñ  Õ5Íœ€¥ì(%…Í”5e]5}UI1}Me9Qa}IMU1Pè($%•ÁÑÕÉ±Må¹Ñ…áI•ÍÕ±Ð ¤ì($%É•ÑÕÉ¸€Á0ì(%…Í”5e]5}MY}Q	1}AIM}IMU1Pè($%•ÁÑMYQ…‰±•A…ÉÍ•I•ÍÕ±Ð ¤ì($%É•ÑÕÉ¸€Á0ì(%…Í”5e]5}MY}Q	1}EUIe}IMU1Pè($%•ÁÑMYQ…‰±•EÕ•ÉåI•ÍÕ±Ð ¤ì($%É•ÑÕÉ¸€Á0ì(%…Í”5e]5}MY}Y1%Q%=9}IMU1Pè($%•ÁÑMYY…±¥‘…Ñ¥½¹I•ÍÕ±Ð ¤ì($%É•ÑÕÉ¸€Á0ì(%…Í”5e]5}I1Q%5}%1QI}IMU1Pè($%•ÁÑI•…±Ñ¥µ•¥±Ñ•ÉI•ÍÕ±Ð ¤ì($%É•ÑÕÉ¸€Á0ì(%…Í”]5}A%9Q%=8è($%É•ÑÕÉ¸€Àì(%…Í”]5}%=9IM	-9è($%É•ÑÕÉ¸€Àì(%…Í”]5}1	UQQ=9=]8è($%É•ÑÕÉ¸=¹1	ÕÑÑ½¹½Ý¸ ÝA…É…´°±A…É…´€¤ì(%…Í”]5}5=UM5=Yè($%É•ÑÕÉ¸=¹5½ÕÍ•5½Ù” ÝA…É…´°±A…É…´€¤ì(%…Í”]5}1	UQQ=9U@è($%É•ÑÕÉ¸=¹1	ÕÑÑ½¹UÀ ÝA…É…´°±A…É…´€¤ì(%…Í”]5}5=UM]!0è($%É•ÑÕÉ¸=¹5½ÕÍ•]¡••° ÝA…É…´°±A…É…´€¤ì(%…Í”]5}!MI=10è($%É•ÑÕÉ¸=¹!MÉ½±° ÝA…É…´°±A…É…´€¤ì(%…Í”]5}YMI=10è($%É•ÑÕÉ¸=¹YMÉ½±° ÝA…É…´°±A…É…´€¤ì((%…Í”]5}59U!Hè($$¼¨ƒŽ‡Ž/Ž—ŽóŽ
+‹Ž
+¿Ž
+ïŽ
+çŽ
+·Žóš*ó’â/šfŽ»–›žB¡]5}59U!K–›žB¤€¨¼($%É•ÑÕÉ¸µ}5•¹ÕÉ…Ý•È¹=¹5•¹Õ¡…È ¡Ý¹°Õ5Íœ°ÝA…É…´°±A…É…´€¤ì(%…Í”]5}9I	UQQ=9U@è($%¥˜€¡ÝA…É…´€ôô!QAQ%=8¤ì($$%¹ÍÕÉ•Q¥Ñ±•	…É½Áå5•¹Ô¡¡Ý¹°($$$%•Ñ½Õµ•¹Ð ¤€˜˜•Ñ½Õµ•¹Ð ¤´ùµ}½¥±”¹•Ñ¥±•A…Ñ¡±…ÍÌ ¤¹%ÍY…±¥‘A…Ñ  ¤¤ì($%ô($%É•ÑÕÉ¸€èé•™]¥¹‘½ÝAÉ½Œ¡¡Ý¹°Õ5Íœ°ÝA…É…´°±A…É…´¤ì(($¼¼€ÈÀÀÜ¸Àä¸Àä5½„ƒ’êKš>m	5CŽ¯Ž
+#Ž
+/žRï¦v‹ŽCŽŽWŽ
+„(%…Í”]5}M!=]]%9=\è($%¥˜ €…ÝA…É…´€¥ì($$%Y¥•ÝÍ}•±•Ñ•½µÁ…Ñ¥‰±•	¥Ñµ…À ¤ì($%ô($%É•ÑÕÉ¸€èé•™]¥¹‘½ÝAÉ½Œ ¡Ý¹°Õ5Íœ°ÝA…É…´°±A…É…´€¤ì((%…Í”]5}59UM1Pè($%¥˜ ¹Õ±±ÁÑÈ€ôôµ}MÑ…ÑÕÍ	…È¹•ÑMÑ…ÑÕÍ!Ý¹ ¤€¥ì($$%É•ÑÕÉ¸€Äì($%ô($%Õ%Ñ•´€ô€¡U%9P¤1=]=I¡ÝA…É…´¤ì$$¼¼µ•¹Ô¥Ñ•´½ÈÍÕ‰µ•¹Ô¥¹‘•à($%ì($$$¼¨ƒŽ‡Ž/Ž—Žóš¦¢÷Ž»ŽŽ
+·Ž
+çŽ#Ž
+KŽ
+ïŽŽ €¨¼($$%9…Ñ¥Ù•\%µ•µ]½É¬ì(($$$¼¨ƒš¦¢÷Ž¯–¾û–þsŽgŽ
+/Ž
+·Žó–B7Ž»–>[–ú\£¢’šVÀ¤€¨¼($$%9…Ñ¥Ù•\¨¨%ÁÁÍÍ¥¹•‘-•å1¥ÍÐì($$%¥¹Ð$$%¹ÍÍ¥¹•‘-•å9Õ´ì($$%¥¹Ð$$%¨ì($$%¹ÍÍ¥¹•‘-•å9Õ´€ô-•å	¥¹èé•Ñ-•åMÑÉ1¥ÍÐ ($$$%}ÁÁ%¹ÍÑ…¹” ¤°($$$%µ}ÁM¡…É•…Ñ„´ùµ}½µµ½¸¹µ}Í-•å	¥¹¹µ}¹-•å9…µ•ÉÉ9Õ´°($$$$¡-eQ¨¥µ}ÁM¡…É•…Ñ„´ùµ}½µµ½¸¹µ}Í-•å	¥¹¹µ}Á-•å9…µ•ÉÈ°($$$$™ÁÁÍÍ¥¹•‘-•å1¥ÍÐ°($$$%Õ%Ñ•´($$$¤ì($$%¥˜ €À€ð¹ÍÍ¥¹•‘-•å9Õ´€¥ì($$$%™½È ¨€ô€Àì¨€ð¹ÍÍ¥¹•‘-•å9Õ´ì€¬­¨€¥ì($$$$%¥˜ ¨€ø€À€¥ì($$$$$%µ•µ]½É¬¹ÁÁ•¹‘MÑÉ¥¹œ¡0ˆ€°€ˆ¤ì($$$$%ô($$$$%µ•µ]½É¬¹ÁÁ•¹‘9…Ñ¥Ù•…Ñ„ €©ÁÁÍÍ¥¹•‘-•å1¥ÍÑm©t€¤ì($$$$%‘•±•Ñ”ÁÁÍÍ¥¹•‘-•å1¥ÍÑm©tì($$$%ô($$$%‘•±•Ñ”mtÁÁÍÍ¥¹•‘-•å1¥ÍÐì($$%ô(($$%½¹ÍÐ]!H¨ÁÍé%Ñ•µMÑÈ€ôµ•µ]½É¬¹•ÑMÑÉ¥¹AÑÈ ¤ì(($$%µ}MÑ…ÑÕÍ	…È¹M•ÑMÑ…ÑÕÍQ•áÐ À°M	Q}9=	=IIL°ÁÍé%Ñ•µMÑÈ¤ì($%ô($%É•ÑÕÉ¸€Àì((%…Í”]5}I]%Q4è($%¥‘Ñ°€ô€¡U%9P¤ÝA…É…´ì$$$$¼¨ƒŽ
+ÏŽÏŽ#Ž·ŽóŽ¯Ž¹%€¨¼($%±Á‘¥Ì€ô€¡I]%Q5MQIUP¨¤±A…É…´ì$¼¨ƒ¦‚žn»š>?žRïš–‚Ä€¨¼($%¥˜ %]}MQQUM	H€ôô¥‘Ñ°€¥ì($$%¥˜ €Ô€ôô±Á‘¥Ì´ù¥Ñ•µ%€¥ì€¼¼€ÈÀÀÌ¸Àà¸ÈØ5½„¥“Ž3ŽkŽ
+3Ž›’ösžRïŽWŽ
+3Ž«Ž/ŽŽ|($$$%¥¹Ð%¹½±½Èì($$$%¥˜ µ}ÁM¡…É•…Ñ„´ùµ}Í±…Ì¹µ}‰I•½É‘¥¹-•å5…É¼$¼¨ƒŽ
+·ŽóŽsŽóŽ'Ž{Ž
+¿Ž·Ž»¢¢c¦2Ë’â´€¨¼($$$$€˜˜µ}ÁM¡…É•…Ñ„´ùµ}Í±…Ì¹µ}¡Ý¹‘I•½É‘¥¹-•å5…É¼€ôô•Ñ!Ý¹ ¤$¼¨ƒŽ
+·ŽóŽsŽóŽ'Ž{Ž
+¿Ž·Ž
+K¢¢c¦2Ë’â·Ž»Ž
+›Ž
+ŽÏŽ'Ž
+˜€¨¼($$$$¥ì($$$$%¹½±½È€ô=1=I}	Q9QaPì($$$%õ•±Í•ì($$$$%¹½±½È€ô=1=I|ÍM!=\ì($$$%ô($$$$èéM•ÑQ•áÑ½±½È ±Á‘¥Ì´ù¡°€èé•ÑMåÍ½±½È ¹½±½È€¤€¤ì($$$$èéM•Ñ	­5½‘” ±Á‘¥Ì´ù¡°QI9MAI9P€¤ì(($$$$¼¼€ÈÀÀÌ¸Àà¸ÈØ5½„ƒ’â+’â/’â·–’»’ö7žö»Ž¯’ösžRì($$$%QaQ5QI%Ñ´ì($$$$èé•ÑQ•áÑ5•ÑÉ¥Ì ±Á‘¥Ì´ù¡°€™Ñ´€¤ì($$$%¥¹Ðä€ô€ ±Á‘¥Ì´ùÉ%Ñ•´¹‰½ÑÑ½´€´±Á‘¥Ì´ùÉ%Ñ•´¹Ñ½À€´Ñ´¹Ñµ!•¥¡Ð€¬€Ä€¤€¼€È€¬±Á‘¥Ì´ùÉ%Ñ•´¹Ñ½Àì($$$$èéQ•áÑ=ÕÑ\¡±Á‘¥Ì´ù¡°±Á‘¥Ì´ùÉ%Ñ•´¹±•™Ð°ä°AMi}IL¡0‰Iˆ¤¤ì($$$%¥˜ =1=I}	Q9QaP€ôô¹½±½È€¥ì($$$$$èéQ•áÑ=ÕÑ\¡±Á‘¥Ì´ù¡°±Á‘¥Ì´ùÉ%Ñ•´¹±•™Ð€¬€Ä°ä°AMi}IL¡0‰Iˆ¤¤ì($$$%ô($$%ô($$%É•ÑÕÉ¸€Àì($%ô($%É•ÑÕÉ¸1Mì(%…Í”]5}A%9Pè($%É•ÑÕÉ¸=¹A…¥¹Ð ¡Ý¹°Õ5Íœ°ÝA…É…´°±A…É…´€¤ì((%…Í”]5}AMQè($%É•ÑÕÉ¸•ÑÑ¥Ù•Y¥•Ü ¤¹•Ñ½µµ…¹‘•È ¤¹!…¹‘±•½µµ…¹ }AMQ°ÑÉÕ”°€À°€À°€À°€À€¤ì((%…Í”]5}=Adè($%É•ÑÕÉ¸•ÑÑ¥Ù•Y¥•Ü ¤¹•Ñ½µµ…¹‘•È ¤¹!…¹‘±•½µµ…¹ }=Ad°ÑÉÕ”°€À°€À°€À°€À€¤ì((%…Í”]5}!1@è($%¥˜€¡½¹ÍÐ…ÕÑ¼±Á¡¤€ô€¡1A!1A%9<¤±A…É…´ì±Á¡¤€˜˜!1A%9=}59U%Q4€ôô±Á¡¤´ù¥½¹Ñ•áÑQåÁ”¤ì($$%5å]¥¹!•±À ¡Ý¹°!1A}=9QaP°Õ¹%}Q½}!•±Á½¹Ñ•áÑ% €¡Õ¹Ñ¥½¹½‘”¥±Á¡¤´ù¥ÑÉ±%€¤€¤ì($%ô($%É•ÑÕÉ¸QIUì((%…Í”]5}Q%YQA@è($%µ}‰%ÍÑ¥Ù•ÁÀ€ô€¡ÝA…É…´€„ô€À¤ì$¼¼ƒ¢«Ž
+‹Ž_Ž«Ž3Ž
+‹Ž
+¿ŽŽ
+Ž[Ž/Ž§ŽŽ,(($$¼¼ƒŽ
+‹Ž
+¿ŽŽ
+Ž[–2[Ž«Ž
+'žÞ£¦nŽ
+›Ž
+ŽÏŽ'Ž
+›Ž«Ž
+çŽ#Ž»–#¦‚·Ž¯žžï–.WŽgŽ
+,$$¼¼€ÈÀÀÜ¸ÀÐ¸ÀàÉå½©¤]5}MQ=ULƒŽ/Ž
+'žžï–.T($%¥˜ µ}‰%ÍÑ¥Ù•ÁÀ€¥ì($$%ÁÁ9½‘•É½ÕÁ!…¹‘±” À¤¹‘‘‘¥Ñ]¹‘1¥ÍÐ •Ñ!Ý¹ ¤€¤ì$¼¼ƒŽ«Ž
+çŽ#žžï–.W–›žB(($$$¼¼€ÈÀÀä¸ÀÄ¸ÄÜ¹…ÍÕ­½©¤'ŽoŽ
+“ŽóŽ¯Ž
+çŽ
+¿Ž·ŽóŽ¯šr'ž‡ž*Ûš/Ž
+KŽ
+¿Ž«Ž
+ˆ($$%±•…É5½ÕÍ•MÑ…Ñ” ¤ì($%ô(($$¼¼ƒŽ
+·ŽŽ_Ž
+ßŽŸŽÏ¢¢·–ºkŽŽ
+ÿŽ
+“Ž{Žñ=8½=$$¼¼€ÈÀÀÜ¸ÀÌ¸ÀàÉå½©¤]5}Q%YQŽ/Ž
+'žžï–.T($%UÁ‘…Ñ•…ÁÑ¥½¸ ¤ì($%µ}Õ¹-•å]¹¹Q¥µ•É}=9= µ}‰%ÍÑ¥Ù•ÁÀ€¤ì€¼¼€ÈÀÀØÀÄÈØ…É½­„($%Ñ¡¥Ì´ùQ¥µ•É}=9= µ}‰%ÍÑ¥Ù•ÁÀ€¤ì€¼¼€ÈÀÀØÀÄÈà…É½­„(($%É•ÑÕÉ¸€Á0ì((%…Í”]5}9	1è($$¼¼ƒ–>ÏŽ'Ž·ŽŽ_ŽWŽ
+‡Ž
+“Ž¯Ž»–>_ŽG–—Ž
+3¢¢·–ºk¾ò?¢ž¦f$¼¼€ÈÀÀä¸ÀÄ¸ÀäÉå½©¤($$¼¼9½Ñ”èÉ…•ÁÑ¥±•ÏŽ
+K¦§žR£Ž_Ž–Þ›Ž'Ž·ŽŽ_Ž¯Ž“ŽŽ›Ž¼¹…‰±”½¥Í…‰±”ƒŽŸ¢«–.WžjŽ¯–>_ŽG–—Ž
+3¢¢·–ºk¾ò?¢ž¦f“Ž3–"Ž
++šnÿŽ
+?Ž
+,($%¥˜ €¡	==0¥ÝA…É…´€¥ì($$%µ}ÁÉ½ÁQ…É•Ð´ùI•¥ÍÑ•É}É½ÁQ…É•Ð µ}¡]¹€¤ì($%õ•±Í•ì($$%µ}ÁÉ½ÁQ…É•Ð´ùI•Ù½­•}É½ÁQ…É•Ð ¤ì($%ô($%É•ÑÕÉ¸€Á0ì((%…Í”]5}]%9=]A=M!9è($$¼¼ƒŽwŽŽ_Ž
+‹ŽŽ_Ž
+›Ž
+ŽÏŽ'Ž
+›Ž»¢†£ž’ë–"šnÿš2ž’ëŽ
+KŽwŽ
+çŽ#ŽgŽ
+,$¼¼€ÈÀÀÜ¸ÄÀ¸ÈÈÉå½©¤($$¼¼ƒŽí]5}M!=]]%9=_Ž¿ŽgŽçŽ›Ž»¢†£ž’ë–"šnÿŽŸ–FóŽÃŽ
+3Ž
+/Ž
+?ŽGŽŸŽ¿Ž«ŽŽ»Ž]5}]%9=]A=M!9ŽŸ–›žB($$¼¼€€ƒ¾ò#Ž
+ÿŽ[Ž
+ÃŽ¯ŽóŽ_¢ž¦f“Ž«Ž§Ž»¢¢·–ºk–’'šnÓšfŽ½]5}M!=]]%9=_Ž¿–FóŽÃŽ
+3Ž«Ž¾ò$($$¼¼ƒŽï–6Ïšf–"šnÿŽƒŽ£Ž
+ÿŽ[–"šnÿŽ¯–æËšâ'Ž_Ž›–Ž»Ž
+ÿŽ[Ž¯š"ïŽŽ›Ž_ŽûŽŽOŽ£Ž3ŽŽ
+/Ž»ŽŸ–ú3ŽŸ–"Ž
++šnÿŽ#Ž
+,($%¥˜€¡½¹ÍÐ…ÕÑ¼ÁÝÀ€ô€¡]%9=]A=L¨¥±A…É…´ì($$%ÁÝÀ´ù™±…Ì€˜M]A}M!=]]%9=\¤($$$èéA½ÍÑ5•ÍÍ…” ¡Ý¹°5e]5}M!=]=]9A=AUAL°QIU°€À€¤ì($%•±Í”¥˜ ÁÝÀ´ù™±…Ì€˜M]A}!%]%9=\€¤($$$èéA½ÍÑ5•ÍÍ…” ¡Ý¹°5e]5}M!=]=]9A=AUAL°1M°€À€¤ì(($%É•ÑÕÉ¸€èé•™]¥¹‘½ÝAÉ½Œ ¡Ý¹°Õ5Íœ°ÝA…É…´°±A…É…´€¤ì((%…Í”5e]5}M!=]=]9A=AUALè($$èéM¡½Ý=Ý¹•‘A½ÁÕÁÌ µ}¡]¹°€¡	==0¥ÝA…É…´€¤ì$¼¼€ÈÀÀÜ¸ÄÀ¸ÈÈÉå½©¤($%É•ÑÕÉ¸€Á0ì((%…Í”]5}M%iè(¼¼$%5eQI 0‰]5}M%iq¸ˆ€¤ì($$¼¨]5}M%iƒ–›žB€¨¼($%¥˜ M%i}5%9%5%i€ôôÝA…É…´€¥ì($$%Ñ¡¥Ì´ùUÁ‘…Ñ•…ÁÑ¥½¸ ¤ì($%ô($%É•ÑÕÉ¸=¹M¥é” ÝA…É…´°±A…É…´€¤ì(($¼½É½´¡•É”€ÈÀÀÌ¸ÀÔ¸ÌÄ5%,(%…Í”]5}5=Yè($$¼¼É½´!•É”€ÈÀÀÐ¸ÀÔ¸ÄÌ5½„ƒŽ
+›Ž
+ŽÏŽ'Ž
+›’ö7žö»žÚgš&ü($$¼¼'šr–ú3Ž»’ö7žö»Ž
+K–ú§–ŽgŽ
+/ŽŽ
+¾ò3žžï–.WŽWŽ
+3Ž
+/ŽŽÏŽ¯–Çšr'Ž‡Ž‹Ž«Ž¯’ö7žö»Ž
+K’þw–¶cŽgŽ
+/¾ò8($%¥˜€¡]%9M%i5=}MY€ôôµ}ÁM¡…É•…Ñ„´ùµ}½µµ½¸¹µ}Í]¥¹‘½Ü¹µ}•M…Ù•]¥¹‘½ÝA½Ì€˜˜($$$„èé%Íi½½µ•¡¡]¹¤€˜˜($$$„èé%Í%½¹¥Œ¡¡]¹¤¤ì($$$$¼¼€ÈÀÀÔ¸ÄÄ¸ÈÌ5½„ƒŽ¿ŽóŽ
+¿Ž
+£Ž«Ž
+‹–êŸš¢gŽƒŽ£ŽkŽ
+3Ž
+/Ž»ŽŸŽ
+çŽ
+¿Ž«ŽóŽÏ–êŸš¢gŽ¯–’'šnÐ($$$$¼¼•É¼M¹…ÃŽŸžâ›šZç–BGšr–’Ÿ–2[ŽŸžÖ’êŽ_Ž›š²‡–n{¢Öß–.WŽgŽ
+/Ž£Ž7Ž¿–Ž»Ž
+×Ž
+“Ž
+ëŽ¯ŽgŽ
+/–þ¢šŽ3ŽŽ
+/Ž»ŽŸŽ($$$$¼¼•Ñ]¥¹‘½ÝI•Ð §ŽŸŽ¿Ž«Ž=•Ñ]¥¹‘½ÝA±…•µ•¹Ð §ŽŸ–ú_ŽŽ¿ŽóŽ
+¿Ž
+£Ž«Ž
+‹–êŸš¢gŽ
+KŽ
+çŽ
+¿Ž«ŽóŽÏ–êŸš¢gŽ¯–’'š>oŽ_Ž›¢¢cšÛŽgŽ
+,$¼¼€ÈÀÀä¸Àä¸ÀÈÉå½©¤($$$%IPÉ]¥¸ì($$$%]%9=]A159PÝÀì($$$%ÝÀ¹±•¹Ñ €ôÍ¥é•½˜¡ÝÀ¤ì($$$$èé•Ñ]¥¹‘½ÝA±…•µ•¹Ð •Ñ!Ý¹ ¤°€™ÝÀ€¤ì$¼¼ƒŽ¿ŽóŽ
+¿Ž
+£Ž«Ž
+‹–êŸš¢d($$$%É]¥¸€ôÝÀ¹É9½Éµ…±A½Í¥Ñ¥½¸ì($$$%IPÉ]½É¬°É5½¸ì($$$%•Ñ5½¹¥Ñ½É]½É­I•Ð •Ñ!Ý¹ ¤°€™É]½É¬°€™É5½¸€¤ì($$$$èé=™™Í•ÑI•Ð ™É]¥¸°É]½É¬¹±•™Ð€´É5½¸¹±•™Ð°É]½É¬¹Ñ½À€´É5½¸¹Ñ½À¤ì$¼¼ƒŽ
+çŽ
+¿Ž«ŽóŽÏ–êŸš¢gŽ¯–’'š>l($$$%µ}ÁM¡…É•…Ñ„´ùµ}½µµ½¸¹µ}Í]¥¹‘½Ü¹µ}¹]¥¹A½Í`€ôÉ]¥¸¹±•™Ðì($$$%µ}ÁM¡…É•…Ñ„´ùµ}½µµ½¸¹µ}Í]¥¹‘½Ü¹µ}¹]¥¹A½Íd€ôÉ]¥¸¹Ñ½Àì($%ô($$¼¼Q¼!•É”€ÈÀÀÐ¸ÀÔ¸ÄÌ5½„ƒŽ
+›Ž
+ŽÏŽ'Ž
+›’ö7žö»žÚgš&ü($%É•ÑÕÉ¸•™]¥¹‘½ÝAÉ½Œ ¡Ý¹°Õ5Íœ°ÝA…É…´°±A…É…´€¤ì($¼½Q¼¡•É”€ÈÀÀÌ¸ÀÔ¸ÌÄ5%,(%…Í”]5}MeM=559è($%¥˜€ ¡ÝA…É…´€˜€ÁáÀ¤€ôôM}=Ae}=U59Q}%195¤ì($$%É•ÑÕÉ¸•ÑÑ¥Ù•Y¥•Ü ¤¹•Ñ½µµ…¹‘•È ¤¹!…¹‘±•½µµ…¹¡}=Ae95°ÑÉÕ”°€À°€À°€À°€À¤ì($%ô($%¥˜€ ¡ÝA…É…´€˜€ÁáÀ¤€ôôM}=Ae}=U59Q}U11}AQ ¤ì($$%É•ÑÕÉ¸•ÑÑ¥Ù•Y¥•Ü ¤¹•Ñ½µµ…¹‘•È ¤¹!…¹‘±•½µµ…¹¡}=AeAQ °ÑÉÕ”°€À°€À°€À°€À¤ì($%ô($$¼¼ƒŽ
+ÿŽ[ŽûŽ£Ž
+¢†£ž’ëŽŸŽ¿¦Z'ŽcŽ
+/–.W’ösŽ¿Ž
+«Ž_Ž
+ßŽŸŽÏš2–ºkŽ¯–úOŽ$¼¼€ÈÀÀØ¸ÀÈ¸ÄÌÉå½©¤($$¼¼%•ˆ¸€ÄÄ°€ÈÀÀÜ•¹Ñ„ƒ–.W’ösŽ
+K¦ãŽçŽ
+/Ž
+#ŽŽ¬¡5'¦Š£Ž£–úOšv—–.W’öp¤($$¼¼€ÈÀÀÜ¸ÀÈ¸ÈÈÉå½©¤±Ð­ÐƒŽ»ŽŽWŽ
+§Ž¯Ž#š¦¢÷ŽŸŽ‹ŽóŽ'š¾;Ž»–.W’ösŽ3–ú_Ž
+'Ž
+3Ž
+/Ž
+#ŽŽ¯Ž«ŽŽ|($%¥˜ ÝA…É…´€ôôM}1=M€¥ì($$$¼¼ƒ–6Ã–"ßŽ_Ž³ŽOŽ—ŽóŽ‹ŽóŽ'ŽŸŽ
+›Ž
+ŽÏŽ'Ž
+›Ž
+K¦Z'ŽcŽ
+/šN7’ösŽ»Ž£Ž7Ž¿Ž_Ž³ŽOŽ—ŽóŽ
+K¦Z'ŽcŽ
+,$¼¼€ÈÀÀÜ¸ÀÌ¸ÀÐÉå½©¤($$%¥˜ µ}ÁAÉ¥¹ÑAÉ•Ù¥•Ü€¥ì($$$%AÉ¥¹ÑAÉ•Ù¥•Ý5½‘•=9= ¤ì$¼¼ƒ–6Ã–"ßŽ_Ž³ŽOŽ—ŽóŽ‹ŽóŽ'Ž»Ž
+«ŽÌ¿Ž
+«ŽT($$$%É•ÑÕÉ¸€Á0ì($$%ô($$%=¹½µµ…¹ €À°€¡]=I¥-•å	¥¹èé•Ñ•™Õ¹½‘” Y-}Ð°}1P€¤°¹Õ±±ÁÑÈ€¤ì($$%É•ÑÕÉ¸€Á0ì($%ô($%É•ÑÕÉ¸•™]¥¹‘½ÝAÉ½Œ ¡Ý¹°Õ5Íœ°ÝA…É…´°±A…É…´€¤ì(¥˜€À(%…Í”]5}%5}=5A=M%Q%=8è($%¥˜€ ±A…É…´€˜M}IMU1QMQH€¤ì($$$¼¨ƒŽ‡ŽŽ
+ïŽóŽ
+ãŽ»¦7¦€¨¼($$%É•ÑÕÉ¸Y¥•ÝÍ}¥ÍÁ…Ñ¡Ù•¹Ð ¡Ý¹°Õ5Íœ°ÝA…É…´°±A…É…´€¤ì($%õ•±Í•ì($$%É•ÑÕÉ¸•™]¥¹‘½ÝAÉ½Œ ¡Ý¹°Õ5Íœ°ÝA…É…´°±A…É…´€¤ì($%ô(•¹‘¥˜($¼½…Í”]5}-%11=ULè(%…Í”]5}!Hè(%…Í”]5}%5}!Hè(%…Í”]5}-eU@è(%…Í”]5}MeM-eU@è$¼¼€ÈÀÀÐ¸ÀÐ¸Èà5½„1P¯Ž
+·ŽóŽ»Ž
+·ŽóŽ«ŽSŽóŽ#–›žBŽ»ŽŽ
+¢þ÷–*€(%…Í”]5}9QI59U1==@è(¥˜€À(%…Í”5e]5}%5}IEUMPè€€€¼¨€ƒ–7–’'š>o–¾û–þp‰äµ¥¹™Ô€ÈÀÀÈ¸ÀÌ¸ÈÜ€€¨¼€¼¼€ÈÀÀÈÀÌÌÄ…É½­„(•¹‘¥˜($%¥˜ •ÑÑ¥Ù•Y¥•Ü ¤¹µ}¹ÕÑ½MÉ½±±5½‘”€¥ì($$%•ÑÑ¥Ù•Y¥•Ü ¤¹ÕÑ½MÉ½±±á¥Ð ¤ì($%ô($$¼¨ƒŽ‡ŽŽ
+ïŽóŽ
+ãŽ»¦7¦€¨¼($%É•ÑÕÉ¸Y¥•ÝÍ}¥ÍÁ…Ñ¡Ù•¹Ð ¡Ý¹°Õ5Íœ°ÝA…É…´°±A…É…´€¤ì((%…Í”]5}a%Q59U1==@è(¼¼$%5eQI 0‰]5}a%Q59U1==Aq¸ˆ€¤ì($%¥˜ ¹Õ±±ÁÑÈ€„ôµ}MÑ…ÑÕÍ	…È¹•ÑMÑ…ÑÕÍ!Ý¹ ¤€¥ì($$%µ}MÑ…ÑÕÍ	…È¹M•ÑMÑ…ÑÕÍQ•áÐ À°M	Q}9=	=IIL°0ˆˆ¤ì($%ô($$¼¨ƒŽ‡ŽŽ
+ïŽóŽ
+ãŽ»¦7¦€¨¼($%É•ÑÕÉ¸Y¥•ÝÍ}¥ÍÁ…Ñ¡Ù•¹Ð ¡Ý¹°Õ5Íœ°ÝA…É…´°±A…É…´€¤ì((%…Í”]5}MQ=ULè(¼¼$%5eQI 0‰]5}MQ=UMq¸ˆ€¤ì(($$¼¼Õœ¸€Èä°€ÈÀÀÌÝµ±¡Ä€˜Éå½©§ŽWŽ
+‡Ž
+“Ž¯Ž»Ž
+ÿŽ
+“ŽƒŽ
+çŽ
+ÿŽÏŽ_Ž»ŽŽ
+ŸŽŽ
+¿–›žB=¹Q¥µ•ÈƒŽ¯žžï¢†0($%µ}¹Q¥µ•É½Õ¹Ð€ô€äì(($$¼¼ƒŽOŽ—ŽóŽ¯ŽWŽ
+§ŽóŽ
+¯Ž
+çŽ
+Kžžï–.WŽgŽ
+,$¼¼€ÈÀÀÜ¸ÄÀ¸ÄØÉå½©¤($%¥˜ €…µ}ÁAÉ¥¹ÑAÉ•Ù¥•Ü€¥ì($$%½¹ÍÐ‰½½°™½ÕÍ¥±Ñ•ÉI•ÍÕ±ÑÌ€ôµ}‰I•…±Ñ¥µ•¥±Ñ•É5½‘”€˜˜µ}¡Ý¹‘I•…±Ñ¥µ•¥±Ñ•É1¥ÍÐ€˜˜($$$$èé%Í]¥¹‘½ÝY¥Í¥‰±”¡µ}¡Ý¹‘I•…±Ñ¥µ•¥±Ñ•É1¥ÍÐ¤ì($$%½¹ÍÐ‰½½°™½ÕÍMYQ…‰±”€ôµ}‰MYQ…‰±•5½‘”€˜˜µ}¡Ý¹‘MYQ…‰±”€˜˜€èé%Í]¥¹‘½ÝY¥Í¥‰±”¡µ}¡Ý¹‘MYQ…‰±”¤ì($$$èéM•Ñ½ÕÌ¡™½ÕÍ¥±Ñ•ÉI•ÍÕ±ÑÌ€üµ}¡Ý¹‘I•…±Ñ¥µ•¥±Ñ•É1¥ÍÐ€è($$$%™½ÕÍMYQ…‰±”€üµ}¡Ý¹‘MYQ…‰±”€è•ÑÑ¥Ù•Y¥•Ü ¤¹•Ñ!Ý¹ ¤¤ì($%ô($%±I•Ì€ô€Àì((¼½ €ÈÀÀÈ¸ÀÄ¸ÄÐei-$ƒ–6Ã–"ßŽ_Ž³ŽOŽ—ŽóŽ
+IAÉ¥¹ÑAÉ•Ù¥•ßŽ¯ž.³ž®/ŽWŽoŽŽOŽ£Ž¯Ž
+#Ž
+/–’'šnÐ($$¼¨ƒ–6Ã–"ßŽ_Ž³ŽOŽ—ŽóŽ‹ŽóŽ'Ž»Ž£Ž7Ž¿ŽŽ
+·ŽóšN7’ösŽ¿–£¦¡AÉ¥¹ÑAÉ•Ù¥•Ý	…ËŽã¢î‹¦€¨¼($%¥˜ µ}ÁAÉ¥¹ÑAÉ•Ù¥•Ü€¥ì($$%µ}ÁAÉ¥¹ÑAÉ•Ù¥•Ü´ùM•Ñ½ÕÍQ½AÉ¥¹ÑAÉ•Ù¥•Ý	…È ¤ì($%ô(($%É•ÑÕÉ¸±I•Ìì((%…Í”]5}9=Q%dè($%Á¹µ €ô€¡1A95!H¤±A…É…´ì($%¥˜€ …Á¹µ ¤É•ÑÕÉ¸€Á0ì($%ì($$%1IMU1PÑ½½±‰…É9½Ñ¥™åI•ÍÕ±Ð€ô€Àì($$%¥˜€¡µ}Q½½±‰…È¹!…¹‘±•¹¡…¹•µ•¹ÑQ½½±‰…É9½Ñ¥™ä¡Á¹µ °€™Ñ½½±‰…É9½Ñ¥™åI•ÍÕ±Ð¤¤($$$%É•ÑÕÉ¸Ñ½½±‰…É9½Ñ¥™åI•ÍÕ±Ðì($%ô($%¥˜€¡µ}‰I•…±Ñ¥µ•¥±Ñ•É5½‘”€˜˜µ}¡Ý¹‘I•…±Ñ¥µ•¥±Ñ•É1¥ÍÐ€˜˜($$%Á¹µ ´ù¡Ý¹‘É½´€ôôµ}¡Ý¹‘I•…±Ñ¥µ•¥±Ñ•É1¥ÍÐ€˜˜Á¹µ ´ù½‘”€ôô1Y9}Q%MA%9=\¤ì($$%…ÕÑ¼¨‘¥ÍÁ±…ä€ôÉ•¥¹Ñ•ÉÁÉ•Ñ}…ÍÐñ951Y%MA%9=\¨ø¡±A…É…´¤ì($$%¥˜€ ¡‘¥ÍÁ±…ä´ù¥Ñ•´¹µ…Í¬€˜1Y%}QaP¤€„ô€À€˜˜‘¥ÍÁ±…ä´ù¥Ñ•´¹¥%Ñ•´€øô€À€˜˜($$$%•Ñ½Õµ•¹Ð ¤€˜˜•Ñ½Õµ•¹Ð ¤´ùµ}ÕÕÉ±Må¹Ñ…áY•ÉÍ¥½¸€ôôµ}ÕI•…±Ñ¥µ•¥±Ñ•É½Õµ•¹ÑY•ÉÍ¥½¸¤ì($$$%½¹ÍÐ…ÕÑ¼Í½ÕÉ•1¥¹”€ôÑ•áÑ™¥±Ñ•ÈèéM½ÕÉ•1¥¹•½ÉY¥Í¥‰±•%¹‘•à ($$$$%µ}ÙI•…±Ñ¥µ•¥±Ñ•ÉY¥Í¥‰±•I…¹•Ì°ÍÑ…Ñ¥}…ÍÐñÍÑèéÍ¥é•}Ðø¡‘¥ÍÁ±…ä´ù¥Ñ•´¹¥%Ñ•´¤¤ì($$$%¥˜€¡Í½ÕÉ•1¥¹”€˜˜€©Í½ÕÉ•1¥¹”€ðµ}ÙI•…±Ñ¥µ•¥±Ñ•É1¥¹•%¹‘•à¹Í¥é” ¤¤ì($$$$%½¹ÍÐ½1¥¹”¨±¥¹”€ôµ}ÙI•…±Ñ¥µ•¥±Ñ•É1¥¹•%¹‘•ál©Í½ÕÉ•1¥¹•tì($$$$%¥˜€¡±¥¹”¤ì($$$$$%ÑÉäì($$$$$$%½¹ÍÐÍÑèéÍ¥é•}Ð±¥¹•1•¹Ñ €ôÍÑ…Ñ¥}…ÍÐñÍÑèéÍ¥é•}Ðø¡±¥¹”´ù•Ñ1•¹Ñ¡]¥Ñ¡½ÕÑ=0 ¤¤ì($$$$$$%µ}ÍÑÉI•…±Ñ¥µ•¥±Ñ•É¥ÍÁ±…åQ•áÐ€ôÍÑèéÑ½}ÝÍÑÉ¥¹œ ©Í½ÕÉ•1¥¹”€¬€Ä¤€¬0ˆè€ˆì($$$$$$%µ}ÍÑÉI•…±Ñ¥µ•¥±Ñ•É¥ÍÁ±…åQ•áÐ¹…ÁÁ•¹¡±¥¹”´ù•ÑAÑÈ ¤°±¥¹•1•¹Ñ ¤ì($$$$$$%‘¥ÍÁ±…ä´ù¥Ñ•´¹ÁÍéQ•áÐ€ôµ}ÍÑÉI•…±Ñ¥µ•¥±Ñ•É¥ÍÁ±…åQ•áÐ¹‘…Ñ„ ¤ì($$$$$%ô…Ñ € ¸¸¸¤ì($$$$$$%µ}ÍÑÉI•…±Ñ¥µ•¥±Ñ•É¥ÍÁ±…åQ•áÐ¹±•…È ¤ì($$$$$$%‘¥ÍÁ±…ä´ù¥Ñ•´¹ÁÍéQ•áÐ€ôµ}ÍÑÉI•…±Ñ¥µ•¥±Ñ•É¥ÍÁ±…åQ•áÐ¹‘…Ñ„ ¤ì($$$$$%ô($$$$%ô($$$%ô($$%ô($$%É•ÑÕÉ¸€Àì($%ô($%¥˜€¡µ}‰I•…±Ñ¥µ•¥±Ñ•É5½‘”€˜˜µ}¡Ý¹‘I•…±Ñ¥µ•¥±Ñ•É1¥ÍÐ€˜˜($$%Á¹µ ´ù¡Ý¹‘É½´€ôôµ}¡Ý¹‘I•…±Ñ¥µ•¥±Ñ•É1¥ÍÐ€˜˜($$$¡Á¹µ ´ù½‘”€ôô95}	11,ñðÁ¹µ ´ù½‘”€ôô1Y9}-e=]8¤¤ì($$%¥˜€¡Á¹µ ´ù½‘”€ôô1Y9}-e=]8€˜˜($$$%É•¥¹Ñ•ÉÁÉ•Ñ}…ÍÐñ½¹ÍÐ951Y-e=]8¨ø¡±A…É…´¤´ùÝY-•ä€„ôY-}IQUI8¤É•ÑÕÉ¸€Àì($$%½¹ÍÐ¥¹ÐÍ•±•Ñ•€ôÁ¹µ ´ù½‘”€ôô95}	11,($$$$üÉ•¥¹Ñ•ÉÁÉ•Ñ}…ÍÐñ½¹ÍÐ95%Q5Q%YQ¨ø¡±A…É…´¤´ù¥%Ñ•´($$$$è1¥ÍÑY¥•Ý}•Ñ9•áÑ%Ñ•´¡µ}¡Ý¹‘I•…±Ñ¥µ•¥±Ñ•É1¥ÍÐ°€´Ä°1Y9%}M1Qð1Y9%}=UM¤ì($$%¥˜€¡Í•±•Ñ•€øô€À€˜˜•Ñ½Õµ•¹Ð ¤€˜˜($$$%•Ñ½Õµ•¹Ð ¤´ùµ}ÕÕÉ±Må¹Ñ…áY•ÉÍ¥½¸€ôôµ}ÕI•…±Ñ¥µ•¥±Ñ•É½Õµ•¹ÑY•ÉÍ¥½¸¤ì($$$%½¹ÍÐ…ÕÑ¼Í½ÕÉ•1¥¹”€ôÑ•áÑ™¥±Ñ•ÈèéM½ÕÉ•1¥¹•½ÉY¥Í¥‰±•%¹‘•à ($$$$%µ}ÙI•…±Ñ¥µ•¥±Ñ•ÉY¥Í¥‰±•I…¹•Ì°ÍÑ…Ñ¥}…ÍÐñÍÑèéÍ¥é•}Ðø¡Í•±•Ñ•¤¤ì($$$%¥˜€¡Í½ÕÉ•1¥¹”€˜˜€©Í½ÕÉ•1¥¹”€ðµ}ÙI•…±Ñ¥µ•¥±Ñ•É1¥¹•%¹‘•à¹Í¥é” ¤¤ì($$$$%±½Í•I•…±Ñ¥µ•¥±Ñ•È ¤ì($$$$%1…å½ÕÑA½¥¹ÐÁ½Í¥Ñ¥½¸ì($$$$%•Ñ½Õµ•¹Ð ¤´ùµ}1…å½ÕÑ5È¹1½¥Q½1…å½ÕÐ ($$$$$%1½¥A½¥¹Ð¡1½¥%¹Ð À¤°1½¥%¹Ð ©Í½ÕÉ•1¥¹”¤¤°€™Á½Í¥Ñ¥½¸¤ì($$$$%‘¥ÑY¥•Ü˜Ù¥•Ü€ô•ÑÑ¥Ù•Y¥•Ü ¤ì($$$$%Ù¥•Ü¹•Ñ…É•Ð ¤¹5½Ù•ÕÉÍ½È¡Á½Í¥Ñ¥½¸°ÑÉÕ”¤ì($$$$%Ù¥•Ü¹•Ñ…É•Ð ¤¹µ}¹…É•ÑA½Ía}AÉ•Ø€ôÁ½Í¥Ñ¥½¸¹àì($$$$$èéM•Ñ½ÕÌ¡Ù¥•Ü¹•Ñ!Ý¹ ¤¤ì($$$$%Ù¥•Ü¹I•‘É…Ü ¤ì($$$%ô($$%ô($$%É•ÑÕÉ¸€Àì($%ô($%¥˜€¡µ}¡Ý¹‘MYQ…‰±”€˜˜Á¹µ ´ù¡Ý¹‘É½´€ôôµ}¡Ý¹‘MYQ…‰±”€˜˜Á¹µ ´ù½‘”€ôô95}I1%,¤ì($$%½¹ÍÐ…ÕÑ¼¨…Ñ¥Ù…Ñ”€ôÉ•¥¹Ñ•ÉÁÉ•Ñ}…ÍÐñ½¹ÍÐ95%Q5Q%YQ¨ø¡±A…É…´¤ì($$%¥˜€¡…Ñ¥Ù…Ñ”´ù¥MÕ‰%Ñ•´€ø€À¤µ}¹MYÕÉÉ•¹Ñ½±Õµ¸€ô…Ñ¥Ù…Ñ”´ù¥MÕ‰%Ñ•´ì($$%A=%9PÍÉ••¹A½¥¹Ñíôì($$$èé•ÑÕÉÍ½ÉA½Ì ™ÍÉ••¹A½¥¹Ð¤ì($$%M¡½ÝMYQ…‰±•½¹Ñ•áÑ5•¹Ô¡ÍÉ••¹A½¥¹Ð°…Ñ¥Ù…Ñ”´ù¥%Ñ•´°…Ñ¥Ù…Ñ”´ù¥MÕ‰%Ñ•´¤ì($$%É•ÑÕÉ¸€Àì($%ô($%¥˜€¡µ}¡Ý¹‘MYQ…‰±”€˜˜Á¹µ ´ù¡Ý¹‘É½´€ôôµ}¡Ý¹‘MYQ…‰±”€˜˜Á¹µ ´ù½‘”€ôô1Y9}Q%MA%9=\€˜˜µ}ÍÙQ…‰±•5½‘•°¤ì($$%…ÕÑ¼¨‘¥ÍÁ±…ä€ôÉ•¥¹Ñ•ÉÁÉ•Ñ}…ÍÐñ951Y%MA%9=\¨ø¡±A…É…´¤ì($$%¥˜€ ¡‘¥ÍÁ±…ä´ù¥Ñ•´¹µ…Í¬€˜1Y%}QaP¤€„ô€À€˜˜‘¥ÍÁ±…ä´ù¥Ñ•´¹¥%Ñ•´€øô€À¤ì($$$%ÑÉäì($$$$%¥˜€¡‘¥ÍÁ±…ä´ù¥Ñ•´¹¥MÕ‰%Ñ•´€ôô€À¤ì($$$$$%µ}ÍÙQ…‰±•¥ÍÁ±…åQ•áÐ€ôÍÑèéÑ½}ÝÍÑÉ¥¹œ¡ÍÑ…Ñ¥}…ÍÐñÍÑèéÍ¥é•}Ðø¡‘¥ÍÁ±…ä´ù¥Ñ•´¹¥%Ñ•´¤€¬€Ä¤ì($$$$%ô•±Í”ì($$$$$%½¹ÍÐÍÑèéÍ¥é•}ÐÍ½ÕÉ•I½Ü€ôMYM½ÕÉ•I½Ü¡ÍÑ…Ñ¥}…ÍÐñÍÑèéÍ¥é•}Ðø¡‘¥ÍÁ±…ä´ù¥Ñ•´¹¥%Ñ•´¤¤ì($$$$$%µ}ÍÙQ…‰±•¥ÍÁ±…åQ•áÐ€ôÍ½ÕÉ•I½Ü€ðµ}ÍÙQ…‰±•5½‘•°´ùI½Ý½Õ¹Ð ¤($$$$$$$üµ}ÍÙQ…‰±•5½‘•°´ù•±±Q•áÐ¡Í½ÕÉ•I½Ü°ÍÑ…Ñ¥}…ÍÐñÍÑèéÍ¥é•}Ðø¡‘¥ÍÁ±…ä´ù¥Ñ•´¹¥MÕ‰%Ñ•´€´€Ä¤¤($$$$$$$èÍÑèéÝÍÑÉ¥¹íôì($$$$$%ÍÑèéÉ•Á±…”¡µ}ÍÙQ…‰±•¥ÍÁ±…åQ•áÐ¹‰•¥¸ ¤°µ}ÍÙQ…‰±•¥ÍÁ±…åQ•áÐ¹•¹ ¤°0qÈœ°0œ€œ¤ì($$$$$%ÍÑèéÉ•Á±…”¡µ}ÍÙQ…‰±•¥ÍÁ±…åQ•áÐ¹‰•¥¸ ¤°µ}ÍÙQ…‰±•¥ÍÁ±…åQ•áÐ¹•¹ ¤°0q¸œ°0œ€œ¤ì($$$$%ô($$$%ô…Ñ € ¸¸¸¤ì($$$$%µ}ÍÙQ…‰±•¥ÍÁ±…åQ•áÐ¹±•…È ¤ì($$$%ô($$$%‘¥ÍÁ±…ä´ù¥Ñ•´¹ÁÍéQ•áÐ€ôµ}ÍÙQ…‰±•¥ÍÁ±…åQ•áÐ¹‘…Ñ„ ¤ì($$%ô($$%É•ÑÕÉ¸€Àì($%ô($%¥˜€¡µ}¡Ý¹‘MYQ…‰±”€˜˜Á¹µ ´ù¡Ý¹‘É½´€ôôµ}¡Ý¹‘MYQ…‰±”€˜˜Á¹µ ´ù½‘”€ôô95}1%,¤ì($$%½¹ÍÐ…ÕÑ¼¨±¥¬€ôÉ•¥¹Ñ•ÉÁÉ•Ñ}…ÍÐñ½¹ÍÐ95%Q5Q%YQ¨ø¡±A…É…´¤ì($$%¥˜€¡±¥¬´ù¥MÕ‰%Ñ•´€ø€À¤µ}¹MYÕÉÉ•¹Ñ½±Õµ¸€ô±¥¬´ù¥MÕ‰%Ñ•´ì($$$èéM•ÑQ¥µ•È¡•Ñ!Ý¹ ¤°%Q}MY}M1Q%=9}MQQL°€ÄÔÀ°¹Õ±±ÁÑÈ¤ì($$%É•ÑÕÉ¸€Àì($%ô($%¥˜€¡µ}¡Ý¹‘MYQ…‰±”€˜˜Á¹µ ´ù¡Ý¹‘É½´€ôôµ}¡Ý¹‘MYQ…‰±”€˜˜Á¹µ ´ù½‘”€ôô1Y9}%Q5!9¤ì($$%½¹ÍÐ…ÕÑ¼¨¡…¹”€ôÉ•¥¹Ñ•ÉÁÉ•Ñ}…ÍÐñ½¹ÍÐ951%MQY%\¨ø¡±A…É…´¤ì($$%¥˜€ ¡¡…¹”´ùÕ¡…¹•€˜1Y%}MQQ¤€„ô€À€˜˜($$$$ ¡¡…¹”´ùÕ=±‘MÑ…Ñ”x¡…¹”´ùÕ9•ÝMÑ…Ñ”¤€˜1Y%M}M1Q¤€„ô€À¤ì($$$$èéM•ÑQ¥µ•È¡•Ñ!Ý¹ ¤°%Q}MY}M1Q%=9}MQQL°€ÄÔÀ°¹Õ±±ÁÑÈ¤ì($$%ô($$%É•ÑÕÉ¸€Àì($%ô($%¥˜€¡µ}¡Ý¹‘MYQ…‰±”€˜˜Á¹µ ´ù¡Ý¹‘É½´€ôôµ}¡Ý¹‘MYQ…‰±”€˜˜Á¹µ ´ù½‘”€ôô95}	11,¤ì($$%½¹ÍÐ…ÕÑ¼¨…Ñ¥Ù…Ñ”€ôÉ•¥¹Ñ•ÉÁÉ•Ñ}…ÍÐñ½¹ÍÐ95%Q5Q%YQ¨ø¡±A…É…´¤ì($$%¥˜€¡…Ñ¥Ù…Ñ”´ù¥%Ñ•´€øô€À€˜˜…Ñ¥Ù…Ñ”´ù¥MÕ‰%Ñ•´€ø€À¤ì($$$%µ}¹MYÕÉÉ•¹Ñ½±Õµ¸€ô…Ñ¥Ù…Ñ”´ù¥MÕ‰%Ñ•´ì($$$%	•¥¹MY•±±‘¥Ð¡…Ñ¥Ù…Ñ”´ù¥%Ñ•´°…Ñ¥Ù…Ñ”´ù¥MÕ‰%Ñ•´¤ì($$%ô($$%É•ÑÕÉ¸€Àì($%ô($%¥˜€¡µ}¡Ý¹‘MYQ…‰±”€˜˜Á¹µ ´ù¡Ý¹‘É½´€ôôµ}¡Ý¹‘MYQ…‰±”€˜˜Á¹µ ´ù½‘”€ôô1Y9}-e=]8¤ì($$%½¹ÍÐ…ÕÑ¼¨­•ä€ôÉ•¥¹Ñ•ÉÁÉ•Ñ}…ÍÐñ½¹ÍÐ951Y-e=]8¨ø¡±A…É…´¤ì($$%¥˜€¡­•ä´ùÝY-•ä€ôôY-}È¤ì($$$%½¹ÍÐ¥¹ÐÉ½Ü€ô1¥ÍÑY¥•Ý}•Ñ9•áÑ%Ñ•´¡µ}¡Ý¹‘MYQ…‰±”°€´Ä°1Y9%}=UM¤ì($$$%¥˜€¡É½Ü€øô€À¤	•¥¹MY•±±‘¥Ð¡É½Ü°µ}¹MYÕÉÉ•¹Ñ½±Õµ¸¤ì($$$%É•ÑÕÉ¸€Àì($$%ô($%ô($%¥˜€¡µ}¡Ý¹‘MYQ…‰±”€˜˜Á¹µ ´ù¡Ý¹‘É½´€ôô1¥ÍÑY¥•Ý}•Ñ!•…‘•È¡µ}¡Ý¹‘MYQ…‰±”¤€˜˜($$%Á¹µ ´ù½‘”€ôô95}I1%,¤ì($$%A=%9PÁ½¥¹Ñíôì($$$èé•ÑÕÉÍ½ÉA½Ì ™Á½¥¹Ð¤ì($$%!]9¡•…‘•È€ô1¥ÍÑY¥•Ý}•Ñ!•…‘•È¡µ}¡Ý¹‘MYQ…‰±”¤ì($$%A=%9P±¥•¹ÑA½¥¹Ð€ôÁ½¥¹Ðì($$$èéMÉ••¹Q½±¥•¹Ð¡¡•…‘•È°€™±¥•¹ÑA½¥¹Ð¤ì($$%!!%QQMQ%9<¡¥Ñíôì($$%¡¥Ð¹ÁÐ€ô±¥•¹ÑA½¥¹Ðì($$$èéM•¹‘5•ÍÍ…•\¡¡•…‘•È°!5}!%QQMP°€À°É•¥¹Ñ•ÉÁÉ•Ñ}…ÍÐñ1AI4ø ™¡¥Ð¤¤ì($$%¥˜€¡¡¥Ð¹¥%Ñ•´€ø€À¤ì($$$%M¡½ÝMY¥±Ñ•É5•¹Ô¡ÍÑ…Ñ¥}…ÍÐñÍÑèéÍ¥é•}Ðø¡¡¥Ð¹¥%Ñ•´€´€Ä¤°Á½¥¹Ð¤ì($$%ô($$%É•ÑÕÉ¸€Àì($%ô($%¥˜€¡µ}¡Ý¹‘MYQ…‰±”€˜˜Á¹µ ´ù¡Ý¹‘É½´€ôô1¥ÍÑY¥•Ý}•Ñ!•…‘•È¡µ}¡Ý¹‘MYQ…‰±”¤€˜˜($$%Á¹µ ´ù½‘”€ôô!9}9QI-\¤ì($$%½¹ÍÐ…ÕÑ¼¨¡•…‘•ÉI•Í¥é”€ôÉ•¥¹Ñ•ÉÁÉ•Ñ}…ÍÐñ½¹ÍÐ95!I\¨ø¡±A…É…´¤ì($$%¥˜€¡¡•…‘•ÉI•Í¥é”´ù¥%Ñ•´€ø€À€˜˜¡•…‘•ÉI•Í¥é”´ù¥%Ñ•´€ðô€ÔÄÈ€˜˜¡•…‘•ÉI•Í¥é”´ùÁ¥Ñ•´¤ì($$$%…ÕÑ¼˜Ý¥‘Ñ¡Ì€ôÍÙÑ…‰±”èé•ÑUÍ•ÉM•ÑÑ¥¹Ì ¤¹½±Õµ¹]¥‘Ñ¡Ìì($$$%½¹ÍÐÍÑèéÍ¥é•}Ð½±Õµ¸€ôÍÑ…Ñ¥}…ÍÐñÍÑèéÍ¥é•}Ðø¡¡•…‘•ÉI•Í¥é”´ù¥%Ñ•´€´€Ä¤ì($$$%¥˜€¡Ý¥‘Ñ¡Ì¹Í¥é” ¤€ðô½±Õµ¸¤Ý¥‘Ñ¡Ì¹É•Í¥é”¡½±Õµ¸€¬€Ä°€À¤ì($$$%Ý¥‘Ñ¡Ím½±Õµ¹t€ôÍÑ…Ñ¥}…ÍÐñ¥¹Ðø¡ÍÑèé±…µÀñ1=9ø¡Á¥U¹Í…±•`¡¡•…‘•ÉI•Í¥é”´ùÁ¥Ñ•´´ùáä¤°€ÈÑ0°€ÐÀÀÁ0¤¤ì($$%ô($$%É•ÑÕÉ¸€Àì($%ô($%¥˜€¡µ}¡Ý¹‘MYQ…‰±”€˜˜Á¹µ ´ù¡Ý¹‘É½´€ôô1¥ÍÑY¥•Ý}•Ñ!•…‘•È¡µ}¡Ý¹‘MYQ…‰±”¤€˜˜($$$¡Á¹µ ´ù½‘”€ôô!9}%Q51%-\ñðÁ¹µ ´ù½‘”€ôô!9}%Q51%,¤¤ì($$%½¹ÍÐ…ÕÑ¼¨¡•…‘•É±¥¬€ôÉ•¥¹Ñ•ÉÁÉ•Ñ}…ÍÐñ½¹ÍÐ95!I\¨ø¡±A…É…´¤ì($$%¥˜€¡¡•…‘•É±¥¬´ù¥%Ñ•´€ø€À¤ì($$$%½¹ÍÐ¥¹Ð™½ÕÍ•‘I½Ü€ô1¥ÍÑY¥•Ý}•Ñ9•áÑ%Ñ•´¡µ}¡Ý¹‘MYQ…‰±”°€´Ä°1Y9%}=UM¤ì($$$%µ}¹MYM½ÉÑA•¹‘¥¹M½ÕÉ•I½Ü€ô™½ÕÍ•‘I½Ü€øô€À($$$$$üÍÑ…Ñ¥}…ÍÐñ¥¹Ðø¡MYM½ÕÉ•I½Ü¡ÍÑ…Ñ¥}…ÍÐñÍÑèéÍ¥é•}Ðø¡™½ÕÍ•‘I½Ü¤¤¤($$$$$è€´Äì($$$%½¹ÍÐ¥¹Ð½±Õµ¸€ô¡•…‘•É±¥¬´ù¥%Ñ•´€´€Äì($$$%µ}¹MYÕÉÉ•¹Ñ½±Õµ¸€ô½±Õµ¸€¬€Äì($$$$èéM•ÑQ¥µ•È¡•Ñ!Ý¹ ¤°%Q}MY}M1Q%=9}MQQL°€ÄÔÀ°¹Õ±±ÁÑÈ¤ì($$$%½¹ÍÐ‰½½°…‘‘M½ÉÑ-•ä€ô€ èé•Ñ-•åMÑ…Ñ”¡Y-}M!%P¤€˜€ÁààÀÀÀ¤€„ô€Àì($$%…ÕÑ¼­•ä€ôÍÑèé™¥¹‘}¥˜¡µ}ÙMYM½ÉÑ-•åÌ¹‰•¥¸ ¤°µ}ÙMYM½ÉÑ-•åÌ¹•¹ ¤°($$$%m½±Õµ¹t¡½¹ÍÐÍÙÑ…‰±”èéM½ÉÑ-•ä˜¥Ñ•´¤ìÉ•ÑÕÉ¸¥Ñ•´¹½±Õµ¸€ôôÍÑ…Ñ¥}…ÍÐñÍÑèéÍ¥é•}Ðø¡½±Õµ¸¤ìô¤ì($$%¥˜€ ……‘‘M½ÉÑ-•ä¤ì($$$%½¹ÍÐ‰½½°Ñ½±••Í•¹‘¥¹œ€ôµ}ÙMYM½ÉÑ-•åÌ¹Í¥é” ¤€ôô€Ä€˜˜­•ä€„ôµ}ÙMYM½ÉÑ-•åÌ¹•¹ ¤ì($$$%½¹ÍÐÍÙÑ…‰±”èéM½ÉÑ-¥¹­¥¹€ô­•ä€„ôµ}ÙMYM½ÉÑ-•åÌ¹•¹ ¤($$$$$ü­•ä´ù­¥¹€èÍÙÑ…‰±”èéM½ÉÑ-¥¹èéMÑÉ¥¹œì($$$%½¹ÍÐ‰½½°‘•Í•¹‘¥¹œ€ôÑ½±••Í•¹‘¥¹œ€˜˜€…­•ä´ù‘•Í•¹‘¥¹œì($$$%µ}ÙMYM½ÉÑ-•åÌ¹…ÍÍ¥¸ Ä°ìÍÑ…Ñ¥}…ÍÐñÍÑèéÍ¥é•}Ðø¡½±Õµ¸¤°­¥¹°‘•Í•¹‘¥¹œô¤ì($$%ô•±Í”¥˜€¡­•ä€ôôµ}ÙMYM½ÉÑ-•åÌ¹•¹ ¤¤ì($$$%µ}ÙMYM½ÉÑ-•åÌ¹ÁÕÍ¡}‰…¬¡ìÍÑ…Ñ¥}…ÍÐñÍÑèéÍ¥é•}Ðø¡½±Õµ¸¤°ÍÙÑ…‰±”èéM½ÉÑ-¥¹èéMÑÉ¥¹œ°™…±Í”ô¤ì($$%ô•±Í”ì($$$%­•ä´ù‘•Í•¹‘¥¹œ€ô€…­•ä´ù‘•Í•¹‘¥¹œì($$%ô($$$%µ}¹MYA•¹‘¥¹‘¥ÑI½Ü€ôµ}¹MYA•¹‘¥¹‘¥Ñ½±Õµ¸€ô€´Äì($$$%UÁ‘…Ñ•MYM½ÉÑ%¹‘¥…Ñ½È ¤ì($$$%M¡•‘Õ±•MYQ…‰±•EÕ•Éä ¤ì($$%ô($$%É•ÑÕÉ¸€Àì($%ô($%¥˜€¡µ}¡Ý¹‘ÕÉ±Må¹Ñ…áÉÉ½É1¥ÍÐ€˜˜Á¹µ ´ù¡Ý¹‘É½´€ôôµ}¡Ý¹‘ÕÉ±Må¹Ñ…áÉÉ½É1¥ÍÐ€˜˜Á¹µ ´ù½‘”€ôô95}	11,¤ì($$%½¹ÍÐ¥¹ÐÍ•±•Ñ•€ô1¥ÍÑY¥•Ý}•Ñ9•áÑ%Ñ•´¡µ}¡Ý¹‘ÕÉ±Må¹Ñ…áÉÉ½É1¥ÍÐ°€´Ä°1Y9%}M1Q¤ì($$%¥˜€¡Í•±•Ñ•€øô€À¤ì($$$%1Y%Q5\¥Ñ•µíôì($$$%¥Ñ•´¹µ…Í¬€ô1Y%}AI4ì($$$%¥Ñ•´¹¥%Ñ•´€ôÍ•±•Ñ•ì($$$%¥˜€¡1¥ÍÑY¥•Ý}•Ñ%Ñ•´¡µ}¡Ý¹‘ÕÉ±Må¹Ñ…áÉÉ½É1¥ÍÐ°€™¥Ñ•´¤¤ì($$$$%¥˜€¡µ}‰MYY…±¥‘…Ñ¥½¹1¥ÍÑÑ¥Ù”¤½Q½MYY…±¥‘…Ñ¥½¹¥…¹½ÍÑ¥Œ¡ÍÑ…Ñ¥}…ÍÐñÍÑèéÍ¥é•}Ðø¡¥Ñ•´¹±A…É…´¤¤ì($$$$%•±Í”½Q½ÕÉ±Må¹Ñ…á¥…¹½ÍÑ¥Œ¡ÍÑ…Ñ¥}…ÍÐñÍ¥é•}Ðø¡¥Ñ•´¹±A…É…´¤¤ì($$$%ô($$%ô($$%É•ÑÕÉ¸€Àì($%ô($$¼¼%É½´!•É”•ˆ¸€ÄÔ°€ÈÀÀÐ•¹Ñ„($$¼¼'Ž
+çŽŽóŽ
+ÿŽ
+çŽCŽóŽ»ŽŽ[Ž¯Ž
+¿Ž«ŽŽ
+¿ŽŸŽ‹ŽóŽ'–"šnÿŽ3ŽŸŽ7Ž
+/Ž
+#ŽŽ¯ŽgŽ
+,($%¥˜ µ}MÑ…ÑÕÍ	…È¹•ÑMÑ…ÑÕÍ!Ý¹ ¤€˜˜Á¹µ ´ù¡Ý¹‘É½´€ôôµ}MÑ…ÑÕÍ	…È¹•ÑMÑ…ÑÕÍ!Ý¹ ¤€¥ì($$%¥˜ Á¹µ ´ù½‘”€ôô95}	11,€¥ì($$$%1A955=UMµÀ€ô€¡1A955=UM¤±A…É…´ì($$$%¥˜ µÀ´ù‘Ý%Ñ•µMÁ•Œ€ôô€Ø€¥ì$¼¼'’â+šnãŽ4¿š2ÿ–”($$$$%•Ñ½Õµ•¹Ð ¤´ù!…¹‘±•½µµ…¹ }!5=}%9L€¤ì($$$%ô($$$%•±Í”¥˜ µÀ´ù‘Ý%Ñ•µMÁ•Œ€ôô€Ô€¥ì$¼¼'Ž{Ž
+¿Ž·Ž»¢¢c¦2Ë¦Z/–ž/ŽïžÖ’ê($$$$%•Ñ½Õµ•¹Ð ¤´ù!…¹‘±•½µµ…¹ }I-e5I<€¤ì($$$%ô($$$%•±Í”¥˜ µÀ´ù‘Ý%Ñ•µMÁ•Œ€ôô€Ä€¥ì$¼¼'š†’ö7žö»ŠK¢†3žV«–>ßŽ
+ãŽŽÏŽ\($$$$%•Ñ½Õµ•¹Ð ¤´ù!…¹‘±•½µµ…¹ })U5A}%1=€¤ì($$$%ô($$$%•±Í”¥˜ µÀ´ù‘Ý%Ñ•µMÁ•Œ€ôô€Ì€¥ì$¼¼'šZ–¶_Ž
+ÏŽóŽ'ŠK–Bž¢»Ž
+ÏŽóŽ$($$$$%M¡½Ý½‘•	½à •Ñ!Ý¹ ¤°•Ñ½Õµ•¹Ð ¤€¤ì($$$%ô($$$%•±Í”¥˜ µÀ´ù‘Ý%Ñ•µMÁ•Œ€ôô€Ð€¥ì$¼¼'šZ–¶_Ž
+ÏŽóŽ'Ž
+ïŽŽ#ŠKšZ–¶_Ž
+ÏŽóŽ'Ž
+ïŽŽ#š2–ºh($$$$%•Ñ½Õµ•¹Ð ¤´ù!…¹‘±•½µµ…¹ }!}!IMP€¤ì($$$%ô($$%ô($$%•±Í”¥˜ Á¹µ ´ù½‘”€ôô95}I1%,€¥ì($$$%1A955=UMµÀ€ô€¡1A955=UM¤±A…É…´ì($$$%¥˜ µÀ´ù‘Ý%Ñ•µMÁ•Œ€ôô€È€¥ì$¼¼'–—–*ošRç¢†3Ž‹ŽóŽ$($$$$%µ}5•¹ÕÉ…Ý•È¹I•Í•Ñ½¹Ñ•¹ÑÌ ¤ì($$$$%!59T¡5•¹ÕA½ÁUÀ€ô€èéÉ•…Ñ•A½ÁÕÁ5•¹Ô ¤ì($$$$%µ}5•¹ÕÉ…Ý•È¹5åÁÁ•¹‘5•¹Ô ¡5•¹ÕA½ÁUÀ°5}	eA=M%Q%=8ð5}MQI%9°}!5=}=1}I1°($$$$$%1L }!5=}=1}I1€¤°0‰ˆ€¤ì€¼¼ƒ–—–*ošRç¢†3Ž
+ÏŽóŽ'š2–ºh¡I1¤($$$$%µ}5•¹ÕÉ…Ý•È¹5åÁÁ•¹‘5•¹Ô ¡5•¹ÕA½ÁUÀ°5}	eA=M%Q%=8ð5}MQI%9°}!5=}=1}1°($$$$$%1L }!5=}=1}1€¤°0‰0ˆ€¤ì€¼¼ƒ–—–*ošRç¢†3Ž
+ÏŽóŽ'š2–ºh¡1¤($$$$%µ}5•¹ÕÉ…Ý•È¹5åÁÁ•¹‘5•¹Ô ¡5•¹ÕA½ÁUÀ°5}	eA=M%Q%=8ð5}MQI%9°}!5=}=1}H°($$$$$%1L }!5=}=1}H€¤°0‰Hˆ€¤ì€¼¼ƒ–—–*ošRç¢†3Ž
+ÏŽóŽ'š2–ºh¡H¤($$$$$¼¼ƒš.‡–òÕ=3Ž3šr'–*çŽ»šfŽƒŽG¢†£ž’è($$$$%¥˜ •Ñ±±M¡…É•…Ñ„ ¤¹µ}½µµ½¸¹µ}Í‘¥Ð¹µ}‰¹…‰±•áÑ½°€¥ì($$$$$%µ}5•¹ÕÉ…Ý•È¹5åÁÁ•¹‘5•¹Ô ¡5•¹ÕA½ÁUÀ°5}	eA=M%Q%=8ð5}MQI%9°}!5=}=1}90°($$$$$$%1L¡MQI}%Q]9}59U}90¤°0ˆˆ°QIU°€´È€¤ì€¼¼ƒ–—–*ošRç¢†3Ž
+ÏŽóŽ'š2–ºh¡90¤($$$$$%µ}5•¹ÕÉ…Ý•È¹5åÁÁ•¹‘5•¹Ô ¡5•¹ÕA½ÁUÀ°5}	eA=M%Q%=8ð5}MQI%9°}!5=}=1}1L°($$$$$$%1L¡MQI}%Q]9}59U}1L¤°0ˆˆ°QIU°€´È€¤ì€¼¼ƒ–—–*ošRç¢†3Ž
+ÏŽóŽ'š2–ºh¡1L¤($$$$$%µ}5•¹ÕÉ…Ý•È¹5åÁÁ•¹‘5•¹Ô ¡5•¹ÕA½ÁUÀ°5}	eA=M%Q%=8ð5}MQI%9°}!5=}=1}AL°($$$$$$%1L¡MQI}%Q]9}59U}AL¤°0ˆˆ°QIU°€´È€¤ì€¼¼ƒ–—–*ošRç¢†3Ž
+ÏŽóŽ'š2–ºh¡AL¤($$$$%ô(($$$$$¼¼%µÀ´ùÁÓŽ¿Ž
+çŽŽóŽ
+ÿŽ
+çŽCŽó–¦£Ž»–êŸš¢gŽ«Ž»ŽŸ¾ò3Ž
+çŽ
+¿Ž«ŽóŽÏ–êŸš¢gŽãŽ»–’'š>oŽ3–þ¢š($$$$%A=%9P%Á¼€ôµÀ´ùÁÐì($$$$$èé±¥•¹ÑQ½MÉ••¸ µ}MÑ…ÑÕÍ	…È¹•ÑMÑ…ÑÕÍ!Ý¹ ¤°€™Á¼€¤ì($$$$%Õ¹Ñ¥½¹½‘”¹%€ô€¡Õ¹Ñ¥½¹½‘”¤èéQÉ…­A½ÁÕÁ5•¹Ô ($$$$$%¡5•¹ÕA½ÁUÀ°($$$$$%QA5}9QI1%8($$$$$%ðQA5}	=QQ=51%8($$$$$%ðQA5}IQUI95($$$$$%ðQA5}1Q	UQQ=8($$$$$$°($$$$$%Á¼¹à°($$$$$%Á¼¹ä°($$$$$$À°($$$$$%•Ñ!Ý¹ ¤°($$$$$%¹Õ±±ÁÑÈ($$$$$¤ì($$$$$èé•ÍÑÉ½å5•¹Ô ¡5•¹ÕA½ÁUÀ€¤ì($$$$%½±QåÁ”¹=1½‘”ì($$$$%ÍÝ¥Ñ ¡¹%¥ì($$$$%…Í”}!5=}=1}I1è%¹=1½‘”€ô½±QåÁ”èéÉ}…¹‘}±˜ì‰É•…¬ì($$$$%…Í”}!5=}=1}Hè%¹=1½‘”€ô½±QåÁ”èé…ÉÉ¥…•}É•ÑÕÉ¸ì‰É•…¬ì($$$$%…Í”}!5=}=1}1è%¹=1½‘”€ô½±QåÁ”èé±¥¹•}™••ì‰É•…¬ì($$$$%…Í”}!5=}=1}90è%¹=1½‘”€ô½±QåÁ”èé¹•áÑ}±¥¹”ì‰É•…¬ì($$$$%…Í”}!5=}=1}ALè%¹=1½‘”€ô½±QåÁ”èéÁ…É…É…Á¡}Í•Á…É…Ñ½Èì‰É•…¬ì($$$$%…Í”}!5=}=1}1Lè%¹=1½‘”€ô½±QåÁ”èé±¥¹•}Í•Á…É…Ñ½Èì‰É•…¬ì($$$$%‘•™…Õ±Ðè($$$$$%¹=1½‘”€ô½±QåÁ”èé¹½¹”ì($$$$%ô($$$$%¥˜ €…½°èé%Í9½¹” ¹=1½‘”€¤€¥ì($$$$$%•ÑÑ¥Ù•Y¥•Ü ¤¹•Ñ½µµ…¹‘•È ¤¹!…¹‘±•½µµ…¹ }!5=}=0°ÑÉÕ”°ÍÑ…Ñ¥}…ÍÐñ1AI4ø¡¹=1½‘”¤°€À°€À°€À€¤ì($$$$%ô($$$%ô($$%ô($$%É•ÑÕÉ¸€Á0ì($%ô($$¼¼%Q¼!•É”•ˆ¸€ÄÔ°€ÈÀÀÐ•¹Ñ„(($%ÍÝ¥Ñ  Á¹µ ´ù½‘”€¥ì($$¼¼€ÈÀÀÜ¸Àä¸Àà­½‰…­”QQ9}9QaSŽ»–›žBŽ
+Iž&#Ž¡_ž&#Ž¯–"ŽGŽ›šb;ž’ëžjŽ¯–›žBŽgŽ
+/Ž
+#ŽŽ¯Ž_ŽûŽ_ŽŽ($$¼¼€€€€€€€€€€€€€€€€€€ƒŠïŽŽ
+·Ž
+çŽ#Ž0àÃšZ–¶_Ž
+K¢ÚŽ#ŽwŽŽ«Ž
+%Q==1Q%AQaPèé±ÁÍéQ•áÓŽ
+K–"§žR£Ž_Ž›Ž?ŽƒŽWŽŽ($$¼¼€ÈÀÀà¸ÄÄ¸ÀÌÍå…Ð€€ƒž~§–ö‹ž¾–nË¦ãš*{¦Z/–ž/Ž»ŽŽóŽ¯ŽŽŽ_ŽœàÃšZ–¶_¢ÚŽ#Ž›ŽŽŽ»Ž±ÁÍéQ•áÓŽ¯–’'šnÓŽ($%…Í”QQ9}9QaPè($$%ì($$$%ÍÑ…Ñ¥Œ]!HÍéQ•áÑlÈÔÙtì($$$%µ•µÍ•Ð¡ÍéQ•áÐ°€À°Í¥é•½˜¡ÍéQ•áÐ¤¤ì(($$$$¼¿ŽŽóŽ¯ŽŽŽ_ŽŽ
+·Ž
+çŽ#–>[–ú_Ž¢¢·–ºh($$$%1AQ==1Q%AQaP±ÁÑ¥À€ô€¡1AQ==1Q%AQaP¥Á¹µ ì($$$%¥˜€ …µ}Q½½±‰…È¹•Ñ¹¡…¹•µ•¹ÑQ½½±Ñ¥ÁQ•áÐ¡±ÁÑ¥À´ù¡‘È¹¡Ý¹‘É½´°±ÁÑ¥À´ù¡‘È¹¥‘É½´°($$$$%ÍéQ•áÐ°ÍÑèéÍ¥é”¡ÍéQ•áÐ¤¤¤ì($$$$%•ÑQ½½±Ñ¥ÁQ•áÐ¡ÍéQ•áÐ°¥¹Ð¡ÍÑèéÍ¥é”¡ÍéQ•áÐ¤¤°±ÁÑ¥À´ù¡‘È¹¥‘É½´¤ì($$$%ô($$$%±ÁÑ¥À´ù±ÁÍéQ•áÐ€ôÍéQ•áÐì($$%ô($$%‰É•…¬ì(($%…Í”Q	9}I=A=]8è($$%ì($$$%¥¹Ð%¹%ì($$$%¹%€ôÉ•…Ñ•¥±•É½Á½Ý¹5•¹Ô Á¹µ ´ù¡Ý¹‘É½´€¤ì($$$%¥˜ ¹%€„ô€À€¤=¹½µµ…¹ €¡]=I¤À€¼«Ž‡Ž/Ž—Žð¨¼°€¡]=I¥¹%°¹Õ±±ÁÑÈ€¤ì($$%ô($$%É•ÑÕÉ¸1Mì($%‘•™…Õ±Ðè($$%‰É•…¬ì($%ô($%É•ÑÕÉ¸€Á0ì(%…Í”]5}=559è($$¼¼Q½½±‰…ÈÙ¥Í¥‰¥±¥Ñäµ•¹Ô½µµ…¹‘Ì…É”½¹ÍÕµ•‰ä5…¥¹Q½½±	…È¸-••À($$¼¼Ñ¡•´½ÕÐ½˜Ñ¡”•‘¥Ñ½È½µµ…¹‘¥ÍÁ…Ñ¡•È•Ù•¸¥˜½µµ½¸µ½¹ÑÉ½±Ì($$¼¼™½ÉÝ…É‘Ì„Í•±•Ñ¥½¸‘•ÍÁ¥Ñ”QA5}IQUI95ðQA5}9=9=Q%d¸($%¥˜€¡!%]=I¡ÝA…É…´¤€ôô€À€˜˜±A…É…´€ôô€À€˜˜($$%1=]=I¡ÝA…É…´¤€øô€ÁáØÀÄ€˜˜1=]=I¡ÝA…É…´¤€ðô€ÁáØÀØ¤É•ÑÕÉ¸€Á0ì($%=¹½µµ…¹ !%]=I¡ÝA…É…´¤°1=]=I¡ÝA…É…´¤°€¡!]9¤±A…É…´€¤ì($%É•ÑÕÉ¸€Á0ì(%…Í”]5}%9%Q59Tè($%¥˜€ ¡!59T¥ÝA…É…´€ôô€èé•ÑMåÍÑ•µ5•¹Ô¡¡Ý¹°1M¤¤ì($$%¹ÍÕÉ•Q¥Ñ±•	…É½Áå5•¹Ô¡¡Ý¹°($$$%•Ñ½Õµ•¹Ð ¤€˜˜•Ñ½Õµ•¹Ð ¤´ùµ}½¥±”¹•Ñ¥±•A…Ñ¡±…ÍÌ ¤¹%ÍY…±¥‘A…Ñ  ¤¤ì($%ô($%É•ÑÕÉ¸€èé•™]¥¹‘½ÝAÉ½Œ¡¡Ý¹°Õ5Íœ°ÝA…É…´°±A…É…´¤ì(%…Í”]5}%9%Q59UA=AU@è($%¥˜€ ¡!59T¥ÝA…É…´€ôô€èé•ÑMåÍÑ•µ5•¹Ô¡¡Ý¹°1M¤¤ì($$%¹ÍÕÉ•Q¥Ñ±•	…É½Áå5•¹Ô¡¡Ý¹°($$$%•Ñ½Õµ•¹Ð ¤€˜˜•Ñ½Õµ•¹Ð ¤´ùµ}½¥±”¹•Ñ¥±•A…Ñ¡±…ÍÌ ¤¹%ÍY…±¥‘A…Ñ  ¤¤ì($%ô($%%¹¥Ñ5•¹Ô €¡!59T¥ÝA…É…´°€¡U%9P¥1=]=I ±A…É…´€¤°€¡	==0¥!%]=I ±A…É…´€¤€¤ì($%É•ÑÕÉ¸€Á0ì(%…Í”]5}I=A%1Lè($$¼¨ƒŽWŽ
+‡Ž
+“Ž¯Ž3Ž'Ž·ŽŽ_ŽWŽ
+3Ž|€¨¼($%=¹É½Á¥±•Ì €¡!I=@¤ÝA…É…´€¤ì($%É•ÑÕÉ¸€Á0ì(%…Í”]5}EUIe9MMM%=8è$¼½=OŽ»žÖ’ê($%¥˜ =¹±½Í” ¹Õ±±ÁÑÈ°™…±Í”€¤€¥ì($$$èé•ÍÑÉ½å]¥¹‘½Ü ¡Ý¹€¤ì($$%É•ÑÕÉ¸QIUì($%ô($%•±Í•ì($$%É•ÑÕÉ¸1Mì($%ô(%…Í”]5}1=Mè($%¥˜ =¹±½Í” ¹Õ±±ÁÑÈ°™…±Í”€¤€¥ì($$$èé•ÍÑÉ½å]¥¹‘½Ü ¡Ý¹€¤ì($%ô($%É•ÑÕÉ¸€Á0ì(%…Í”]5}MQI=dè($$èé-¥±±Q¥µ•È¡•Ñ!Ý¹ ¤°%Q}UI1}Me9Q`¤ì($$$èé-¥±±Q¥µ•È¡•Ñ!Ý¹ ¤°%Q}I1Q%5}%1QI}M8¤ì($%¥˜€¡µ}ÁI•…±Ñ¥µ•¥±Ñ•ÉM•ÉÙ¥”¤µ}ÁI•…±Ñ¥µ•¥±Ñ•ÉM•ÉÙ¥”´ù…¹•° ¤ì($%¥˜€¡µ}ÁÕÉ±Må¹Ñ…á¡•­M•ÉÙ¥”¤µ}ÁÕÉ±Må¹Ñ…á¡•­M•ÉÙ¥”´ù…¹•° ¤ì($%¥˜€¡µ}ÁMYQ…‰±•A…ÉÍ•M•ÉÙ¥”¤µ}ÁMYQ…‰±•A…ÉÍ•M•ÉÙ¥”´ù…¹•° ¤ì($%¥˜€¡µ}ÁMYQ…‰±•EÕ•ÉåM•ÉÙ¥”¤µ}ÁMYQ…‰±•EÕ•ÉåM•ÉÙ¥”´ù…¹•° ¤ì($%¥˜€¡µ}ÁMYY…±¥‘…Ñ¥½¹M•ÉÙ¥”¤µ}ÁMYY…±¥‘…Ñ¥½¹M•ÉÙ¥”´ù…¹•° ¤ì($%¥˜ µ}ÁM¡…É•…Ñ„´ùµ}Í±…Ì¹µ}‰I•½É‘¥¹-•å5…É¼€¥ì$$$$$¼¨ƒŽ
+·ŽóŽsŽóŽ'Ž{Ž
+¿Ž·Ž»¢¢c¦2Ë’â´€¨¼($$%¥˜ µ}ÁM¡…É•…Ñ„´ùµ}Í±…Ì¹µ}¡Ý¹‘I•½É‘¥¹-•å5…É¼€ôô•Ñ!Ý¹ ¤€¥ì$¼¨ƒŽ
+·ŽóŽsŽóŽ'Ž{Ž
+¿Ž·Ž
+K¢¢c¦2Ë’â·Ž»Ž
+›Ž
+ŽÏŽ'Ž
+˜€¨¼($$$%µ}ÁM¡…É•…Ñ„´ùµ}Í±…Ì¹µ}‰I•½É‘¥¹-•å5…É¼€ô1Mì$$$¼¨ƒŽ
+·ŽóŽsŽóŽ'Ž{Ž
+¿Ž·Ž»¢¢c¦2Ë’â´€¨¼($$$%µ}ÁM¡…É•…Ñ„´ùµ}Í±…Ì¹µ}¡Ý¹‘I•½É‘¥¹-•å5…É¼€ô¹Õ±±ÁÑÈì$$¼¨ƒŽ
+·ŽóŽsŽóŽ'Ž{Ž
+¿Ž·Ž
+K¢¢c¦2Ë’â·Ž»Ž
+›Ž
+ŽÏŽ'Ž
+˜€¨¼($$%ô($%ô(($$¼¨ƒŽ
+ÿŽ
+“Ž{ŽóŽ
+K–&+¦f€¨¼($$èé-¥±±Q¥µ•È •Ñ!Ý¹ ¤°%Q}Q==1	H€¤ì(($$¼¨ƒŽ'Ž·ŽŽ_ŽWŽ
+3ŽŽWŽ
+‡Ž
+“Ž¯Ž
+K–>_ŽG–—Ž
+3Ž
+/Ž»Ž
+K¢ž¦f€¨¼($$èéÉ…•ÁÑ¥±•Ì ¡Ý¹°1M€¤ì($%µ}ÁÉ½ÁQ…É•Ð´ùI•Ù½­•}É½ÁQ…É•Ð ¤ì$¼¼ƒ–>ÏŽsŽ
+ÿŽÏŽ'Ž·ŽŽ_žR $¼¼€ÈÀÀà¸ÀØ¸ÈÀÉå½©¤(($$¼¨ƒžÞ£¦nŽ
+›Ž
+ŽÏŽ'Ž
+›Ž«Ž
+çŽ#Ž/Ž
+'Ž»–&+¦f€¨¼($%ÁÁ9½‘•É½ÕÁ!…¹‘±”¡•Ñ!Ý¹ ¤¤¹•±•Ñ•‘¥Ñ]¹‘1¥ÍÐ •Ñ!Ý¹ ¤€¤ì(($%¥˜ µ}ÁM¡…É•…Ñ„´ùµ}Í!…¹‘±•Ì¹µ}¡Ý¹‘•‰Õœ€ôô•Ñ!Ý¹ ¤€¥ì($$%µ}ÁM¡…É•…Ñ„´ùµ}Í!…¹‘±•Ì¹µ}¡Ý¹‘•‰Õœ€ô¹Õ±±ÁÑÈì($%ô($%µ}¡]¹€ô¹Õ±±ÁÑÈì(($$¼¨ƒžÞ£¦nŽ
+›Ž
+ŽÏŽ'Ž
+›Ž
+«Ž[Ž
+ãŽ
+ŸŽ
+¿Ž#Ž/Ž
+'Ž»Ž
+«Ž[Ž
+ãŽ
+ŸŽ
+¿Ž#–&+¦f“¢ššÆ€¨¼($$èéA½ÍÑ5•ÍÍ…•¹ä µ}ÁM¡…É•…Ñ„´ùµ}Í!…¹‘±•Ì¹µ}¡Ý¹‘QÉ…ä°5e]5}1Q}5°€À°€À€¤ì(($$¼¨]¥¹‘½ÝÌƒŽ¯Ž
+çŽ³ŽŽ'Ž»žÖ’êŽ
+K¢ššÆŽ_ŽûŽd€¨¼($$èéA½ÍÑEÕ¥Ñ5•ÍÍ…” €À€¤ì(($%É•ÑÕÉ¸€Á0ì((%…Í”]5}Q!5!9è($$¼¼€ÈÀÀØ¸ÀØ¸ÄÜÉå½©¤($$¼¼ƒŽOŽ
+ãŽ—Ž
+‹Ž¯Ž
+çŽ
+ÿŽ
+“Ž¯¾ò?Ž
+¿Ž§Ž
+ßŽŽ
+¿Ž
+çŽ
+ÿŽ
+“Ž¯Ž3–"Ž
++šnÿŽ
+?ŽŽŽ
+'ŽŽóŽ¯ŽCŽóŽ
+K–7’ösš"CŽgŽ
+,($$¼¼ƒ¾ò#ŽOŽ
+ãŽ—Ž
+‹Ž¯Ž
+çŽ
+ÿŽ
+“Ž¬èI•‰…Èƒšr'Ž
++ŽŽ
+¿Ž§Ž
+ßŽŽ
+¿Ž
+çŽ
+ÿŽ
+“Ž¬èI•‰…Èƒž‡Ž_¾ò$($%¥˜ µ}Q½½±‰…È¹•ÑQ½½±‰…É!Ý¹ ¤€¥ì($$%¥˜ %ÍY¥ÍÕ…±MÑå±” ¤€ôô€¡¹Õ±±ÁÑÈ€ôôµ}Q½½±‰…È¹•ÑI•‰…É!Ý¹ ¤¤€¥ì($$$%µ}Q½½±‰…È¹•ÍÑÉ½åQ½½±	…È ¤ì($$$%1…å½ÕÑQ½½±	…È ¤ì($$$%¹‘1…å½ÕÑ	…ÉÌ ¤ì($$%ô($%ô($%É•ÑÕÉ¸€Á0ì((%…Í”5e]5}U%A%}!,è($$¼¨ƒŽ
+£ŽŽ
+Ž
+ÿ¾ò7Ž#Ž³Ž
+“¦ZOŽŸŽ¹U'ž&çš¢§–"¦n‹Ž»žŠë¢ª7Ž‡ŽŽ
+ïŽóŽ
+à€¨¼$¼¼€ÈÀÀÜ¸ÀØ¸ÀÜÉå½©¤($%É•ÑÕÉ¸1IMU1P¡±A…É…´¤ì((%…Í”5e]5}1=Mè($$¼¨ƒŽ
+£ŽŽ
+Ž
+ÿŽãŽ»žÖ’ê¢ššÆ€¨¼($%¥˜ 1M€„ô€ ¹I•Ð€ô=¹±½Í” €¡!]9¥±A…É…´°($$$%A5}1=M}IA9==9%I4€ôô€¡A5}1=M}IA9==9%I4€˜ÝA…É…´¤€¤¤€¥ì$¼¼)…¸¸€ÈÌ°€ÈÀÀÈ•¹Ñ„ƒ¢¶›–F+š*G–"Ø($$$¼¿Ž_Ž§Ž
+ÃŽ
+“ŽÏ¾òi½Õµ•¹Ñ±½Í—Ž
+“ŽgŽÏŽ#–º¢†0($$%)…­5…¹…•Èèé•Ñ%¹ÍÑ…¹” ¤´ù%¹Ù½­•A±Õ¥¹Ì AA}=U59Q}1=M°€™•ÑÑ¥Ù•Y¥•Ü ¤€¤ì(($$$¼¿Ž_Ž§Ž
+ÃŽ
+“ŽÏ¾òi‘¥Ñ½É¹“Ž
+“ŽgŽÏŽ#–º¢†0($$%)…­5…¹…•Èèé•Ñ%¹ÍÑ…¹” ¤´ù%¹Ù½­•A±Õ¥¹Ì AA}%Q=I}9°€™•ÑÑ¥Ù•Y¥•Ü ¤€¤ì(($$$¼¼ƒŽ
+ÿŽ[ŽûŽ£Ž
+¢†£ž’ëŽŸŽ¿¦Z'ŽcŽ
+/–.W’ösŽ¿Ž
+«Ž_Ž
+ßŽŸŽÏš2–ºkŽ¯–úOŽ$¼¼€ÈÀÀØ¸ÀÈ¸ÄÌÉå½©¤($$%¥˜€¡A5}1=M}a%P€„ô€¡A5}1=M}a%P€˜ÝA…É…´¤€˜˜$¼¼ƒ–£žÖ’ê¢ššÆŽŸŽ«Ž–‚Ó–B ($$$$¼¼ƒŽ
+ÿŽ[ŽûŽ£Ž
+¢†£ž’ëŽœ£ž‡¦†0§Ž
+Kšº/Žgš2–ºkŽ»–‚Ó–B#Žšº/Ž
+›Ž
+ŽÏŽ'Ž
+›Ž3¾òG–/Ž«Ž
+'šZÃ¢š?Ž
+£ŽŽ
+Ž
+ÿŽ
+K¢Öß–.WŽ_Ž›žÖ’êŽgŽ
+,($$$%µ}ÁM¡…É•…Ñ„´ùµ}½µµ½¸¹µ}ÍQ…‰	…È¹µ}‰¥ÍÁQ…‰]¹€˜˜($$$$…µ}ÁM¡…É•…Ñ„´ùµ}½µµ½¸¹µ}ÍQ…‰	…È¹µ}‰¥ÍÁQ…‰]¹‘5Õ±Ñ¥]¥¸€˜˜($$$%µ}ÁM¡…É•…Ñ„´ùµ}½µµ½¸¹µ}ÍQ…‰	…È¹µ}‰Q…‰}I•Ñ…¥¹µÁÑå]¥¸($$$$$¥ì($$$$$¼¼ƒ¢«Ž
+ÃŽ¯ŽóŽ_–Ž»šº/Ž
+›Ž
+ŽÏŽ'Ž
+›šVÃŽ
+K¢ªÿŽçŽ
+,$¼¼€ÈÀÀÜ¸ÀØ¸ÈÀÉå½©¤($$$$%¥¹Ð¹É½ÕÀ€ôÁÁ9½‘•5…¹…•Èèé•Ñ%¹ÍÑ…¹” ¤´ù•Ñ‘¥Ñ9½‘” •Ñ!Ý¹ ¤€¤´ù•ÑÉ½ÕÀ ¤ì($$$$%¥˜ €Ä€ôôÁÁ9½‘•É½ÕÁ!…¹‘±”¡¹É½ÕÀ¤¹•Ñ‘¥Ñ½É]¥¹‘½ÝÍ9Õ´ ¤€¥ì($$$$$%‘¥Ñ9½‘”¨Á‘¥Ñ9½‘”€ôÁÁ9½‘•5…¹…•Èèé•Ñ%¹ÍÑ…¹” ¤´ù•Ñ‘¥Ñ9½‘” •Ñ!Ý¹ ¤€¤ì($$$$$%¥˜ Á‘¥Ñ9½‘”€¤($$$$$$%Á‘¥Ñ9½‘”´ùµ}‰±½Í¥¹œ€ôQIUì$¼¼ƒ¢«–"Ž¿Ž
+ÿŽ[¢†£ž’ëŽ_Ž›Ž
+Ž
+'Ž
+?Ž«Ž?Ž›ŽŽ($$$$$%M1½…‘%¹™¼Í1½…‘%¹™¼ì($$$$$%Í1½…‘%¹™¼¹¥±•A…Ñ €ô0ˆˆì($$$$$%Í1½…‘%¹™¼¹•¡…É½‘”€ô=}9=9ì($$$$$%Í1½…‘%¹™¼¹‰Y¥•Ý5½‘”€ô™…±Í”ì($$$$$%½¹ÑÉ½±QÉ…äèé=Á•¹9•Ý‘¥Ñ½È ($$$$$$%}ÁÁ%¹ÍÑ…¹” ¤°($$$$$$%•Ñ!Ý¹ ¤°($$$$$$%Í1½…‘%¹™¼°($$$$$$%¹Õ±±ÁÑÈ°($$$$$$%ÑÉÕ”($$$$$$¤ì($$$$%ô($$%ô($$$èé•ÍÑÉ½å]¥¹‘½Ü ¡Ý¹€¤ì($%ô($%É•ÑÕÉ¸¹I•Ðì(%…Í”5e]5}11=]Q%YQè($$èé±±½ÝM•Ñ½É•É½Õ¹‘]¥¹‘½Ü ¡]=I¥ÝA…É…´¤ì($%É•ÑÕÉ¸€Á0ì((%…Í”5e]5}Q%1%9<è($$¼¨ƒŽ#Ž³Ž
+“Ž/Ž
+'Ž
+£ŽŽ
+Ž
+ÿŽãŽ»žÞ£¦nŽWŽ
+‡Ž
+“Ž¯–B7¢ššÆ¦kž~”€¨¼($%Á™¤€ô€¡‘¥Ñ%¹™¼¨¤™µ}ÁM¡…É•…Ñ„´ùµ}Í]½É­	Õ™™•È¹µ}‘¥Ñ%¹™½}5e]5}Q%1%9<ì(($$¼¨ƒžÞ£¦nŽWŽ
+‡Ž
+“Ž¯š–‚ÇŽ
+Kš‚óžÒ4€¨¼($%•Ñ½Õµ•¹Ð ¤´ù•Ñ‘¥Ñ%¹™¼ Á™¤€¤ì($%É•ÑÕÉ¸€Á0ì(%…Í”5e]5}!9MQQ%9è($$¼¨ƒ¢¢·–ºk–’'šnÓŽ»¦kž~”€¨¼($%ÍÝ¥Ñ  €¡•}A5}!9MQQ%9}M1P¥±A…É…´€¥ì($%…Í”A5}!9MQQ%9}10èì($$$¼¨ƒŽŽóŽ
+¿Ž‹ŽóŽ'¢¢·–ºkŽ
+K–>7šbƒŽgŽ
+,€¨¼($$%ì($$$%¥˜ €¡µ}ÁM¡…É•…Ñ„´ùµ}½µµ½¸¹µ}Í]¥¹‘½Ü¹µ}‰…É­5½‘”€„ô1M¤€„ô%Í…É­5½‘•Ñ¥Ù” ¤€¥ì($$$$%ÁÁ±å…É­5½‘•M•ÑÑ¥¹œ¡µ}ÁM¡…É•…Ñ„´ùµ}½µµ½¸¹µ}Í]¥¹‘½Ü¹µ}‰…É­5½‘”¤ì($$$$$¼¼ƒŽ
+ÿŽ
+“Ž#Ž¯ŽCŽóŽ£Ž‡Ž/Ž—ŽóŽCŽóŽ
+KšnÓšZÃŽgŽ
+,($$$$%…É­5½‘”èéÍ•Ñ…É­Q¥Ñ±•	…Éà¡•Ñ!Ý¹ ¤°ÑÉÕ”¤ì($$$$%…É­5½‘”èéÍ•Ñ]¥¹‘½Ý5•¹Õ	…ÉMÕ‰±…ÍÌ¡•Ñ!Ý¹ ¤¤ì(($$$$$¼¼ƒ–¶CŽ
+ÏŽÏŽ#Ž·ŽóŽ¯Ž»ŽŽóŽ{Ž
+KšnÓšZÃŽgŽ
+,($$$$%…É­5½‘”èéÍ•Ñ¡¥±‘ÑÉ±ÍQ¡•µ”¡•Ñ!Ý¹ ¤¤ì(($$$$$¼¼ƒŽ
+ÿŽ[ŽCŽóŽ»ŽŽóŽ{Ž
+KšnÓšZÃŽgŽ
+/¾ò#ŽŽóŽ¯ŽŽŽ_ž¶'¾ò$($$$$%¥˜ µ}Q…‰]¹¹•Ñ!Ý¹ ¤€¥ì($$$$$%µ}Q…‰]¹¹UÁ‘…Ñ•Q¡•µ” ¤ì($$$$%ô(($$$$$¼¼ƒŽ
+£ŽŽ
+ŽŽ#ŽOŽ—ŽóŽ¹]M}a}MQQ%Ž
+K–"Ž
++šnÿŽ#Ž
+,($$$$%™½È ¥¹ÐØ€ô€ÀìØ€ð•Ñ±±Y¥•Ý½Õ¹Ð ¤ìØ¬¬€¥ì($$$$$%!]9¡Ý¹‘Y¥•Ü€ô•ÑY¥•Ü¡Ø¤¹•Ñ!Ý¹ ¤ì($$$$$%…É­5½‘”èéÍ•Ñ]¥¹‘½ÝáMÑå±”¡¡Ý¹‘Y¥•Ü°€…%Í…É­5½‘•Ñ¥Ù” ¤°]M}a}MQQ%¤ì($$$$$$èéM•Ñ]¥¹‘½ÝA½Ì¡¡Ý¹‘Y¥•Ü°¹Õ±±ÁÑÈ°€À°€À°€À°€À°($$$$$$%M]A}9=5=YðM]A}9=M%iðM]A}9=i=IHðM]A}I5!9¤ì($$$$%ô(($$$$$¼¼ƒŽ
+çŽŽóŽ
+ÿŽ
+çŽCŽóŽ
+K–7’ösš"CŽgŽ
+/¾ò#Ž
+×Ž[Ž
+¿Ž§Ž
+çŽ
+KšnÓšZÃŽgŽ
+/ŽŽ
+¾ò$($$$$%µ}MÑ…ÑÕÍ	…È¹•ÍÑÉ½åMÑ…ÑÕÍ	…È ¤ì($$$%ô($$%ô(($$$¼¨ƒ¢¢¢ª{Ž
+K¦ãš*{ŽgŽ
+,€¨¼($$%M•±•Ñ1…¹œèé¡…¹•1…¹œ •Ñ±±M¡…É•…Ñ„ ¤¹µ}½µµ½¸¹µ}Í]¥¹‘½Ü¹µ}Íé1…¹Õ…•±°€¤ì($$%M¡…É•…Ñ„èé•Ñ%¹ÍÑ…¹” ¤´ùI•™É•Í¡MÑÉ¥¹œ ¤ì(($$$¼¼€ÈÀÄÔ¸Àà¸ÈÀƒŽ_Ž«ŽÏŽ#Ž_Ž³ŽOŽ—ŽóŽ»Ž£Ž7¢¢·–ºkŽ
+K–îÛšrŽgŽ
+,£š"ïŽ
+/Ž£Ž7¦§žR ¤($$%¥˜€ …µ}ÁAÉ¥¹ÑAÉ•Ù¥•Ü¤ì($$$$¼¼ƒŽ‡Ž
+“ŽÏŽ‡Ž/Ž—Žð$ÈÀÄÀ¼Ô¼ÄØU¡¤($$$%1…å½ÕÑ5…¥¹5•¹Ô ¤ì($$%ô(($$$¼¼=Ð€ÄÀ°€ÈÀÀÀ…¼($$$¼¨ƒ¢¢·–ºk–’'šnÓšfŽŽŽóŽ¯ŽCŽóŽ
+K–7’ösš"CŽgŽ
+/Ž
+#ŽŽ¯ŽgŽ
+/¾ò#ŽCŽóŽ»––ºç–’'šnÓŽ
+–>7šbƒ¾ò$€¨¼($$%µ}Q½½±‰…È¹•ÍÑÉ½åQ½½±	…È ¤ì($$%1…å½ÕÑQ½½±	…È ¤ì($$$¼¼=Ð€ÄÀ°€ÈÀÀÀ…¼ƒŽOŽOŽûŽœ(($$$¼¼€ÈÀÀà¸ÄÀ¸ÀÔ¹…ÍÕ­½©¤'¦v{Ž
+‹Ž
+¿ŽŽ
+Ž[Ž«Ž
+›Ž
+ŽÏŽ'Ž
+›Ž»ŽŽóŽ¯ŽCŽóŽ
+KšnÓšZÃŽgŽ
+,($$$¼¼ƒŽ
+‹Ž
+¿ŽŽ
+Ž[Ž«Ž
+›Ž
+ŽÏŽ'Ž
+›Ž¿Ž
+ÿŽ
+“Ž{Ž¯Ž
+#Ž
++šnÓšZÃŽWŽ
+3Ž
+/Ž3ŽŽwŽ
+3’î—–’[Ž»Ž
+›Ž
+ŽÏŽ'Ž
+›Ž¼($$$¼¼ƒŽ
+ÿŽ
+“Ž{Ž
+K–sš¶‹ŽWŽoŽ›Ž+Ž
++¢¢·–ºk–’'šnÓŽgŽ
+/Ž£–£¦£šr'–*çŽ£Ž«ŽŽ›Ž_ŽûŽŽŽ
+ŽŽOŽOŽœ($$$¼¼ƒŽŽóŽ¯ŽCŽóŽ
+KšnÓšZÃŽgŽ
+,($$%¥˜ €…µ}‰%ÍÑ¥Ù•ÁÀ€¤($$$%µ}Q½½±‰…È¹UÁ‘…Ñ•Q½½±‰…È ¤ì(($$$¼¼ƒŽWŽ
+‡ŽÏŽ
+¿Ž
+ßŽŸŽÏŽ
+·ŽóŽ
+K–7’ösš"CŽgŽ
+/¾ò#ŽCŽóŽ»––ºçŽ’ö7žö»ŽŽ
+ÃŽ¯ŽóŽ_ŽsŽ
+ÿŽÏšVÃŽ»–’'šnÓŽ
+–>7šbƒ¾ò$$¼¼€ÈÀÀØ¸ÄÈ¸ÄäÉå½©¤($$%µ}Õ¹-•å]¹¹±½Í” ¤ì($$%1…å½ÕÑÕ¹-•ä ¤ì(($$$¼¼ƒŽ
+ÿŽ[ŽCŽóŽ»¢†£ž’ë¾ò?¦v{¢†£ž’ë–"Ž
++šnÿŽ $¼¼€ÈÀÀØ¸ÄÈ¸ÄäÉå½©¤($$%1…å½ÕÑQ…‰	…È ¤ì(($$$¼¼ƒŽ
+çŽŽóŽ
+ÿŽ
+çŽCŽóŽ»¢†£ž’ë¾ò?¦v{¢†£ž’ë–"Ž
++šnÿŽ $¼¼€ÈÀÀØ¸ÄÈ¸ÄäÉå½©¤($$%1…å½ÕÑMÑ…ÑÕÍ	…È ¤ì(($$$¼¼ƒšÂÓ–æÏŽ
+çŽ
+¿Ž·ŽóŽ¯ŽCŽóŽ»¢†£ž’ë¾ò?¦v{¢†£ž’ë–"Ž
++šnÿŽ $¼¼€ÈÀÀØ¸ÄÈ¸ÄäÉå½©¤($$%ì($$$%¥¹Ð¤ì($$$%‰½½°ˆÄì($$$%‰½½°ˆÈì($$$%ˆÄ€ô€¡µ}ÁM¡…É•…Ñ„´ùµ}½µµ½¸¹µ}Í]¥¹‘½Ü¹µ}‰MÉ½±±	…É!½Éè€ôô1M¤ì($$$%™½È ¤€ô€Àì¤€ð•Ñ±±Y¥•Ý½Õ¹Ð ¤ì¤¬¬€¤($$$%ì($$$$%ˆÈ€ô€¡•ÑY¥•Ü¡¤¤¹µ}¡Ý¹‘!MÉ½±±	…È€ôô¹Õ±±ÁÑÈ¤ì($$$$%¥˜ ˆÄ€„ôˆÈ€¤$$¼¨ƒšÂÓ–æÏŽ
+çŽ
+¿Ž·ŽóŽ¯ŽCŽóŽ
+K’öÿŽ€¨¼($$$$%ì($$$$$%•ÑY¥•Ü¡¤¤¹•ÍÑÉ½åMÉ½±±	…È ¤ì($$$$$%•ÑY¥•Ü¡¤¤¹É•…Ñ•MÉ½±±	…È ¤ì($$$$%ô($$$%ô($$%ô(($$%1…å½ÕÑ5¥¹¥5…À ¤ì(($$$¼¼ƒŽCŽó–’'šnÓŽŸžRï¦v‹Ž3’æÇŽ
+3Ž«ŽŽ
+#ŽŽ¬$¼¼€ÈÀÀØ¸ÄÈ¸ÄäÉå½©¤($$%¹‘1…å½ÕÑ	…ÉÌ ¤ì(($$$¼¼ƒŽ
+‹Ž
+¿Ž
+ïŽ§Ž³ŽóŽ
+ÿŽŽóŽ[Ž¯Ž
+K–7’ösš"CŽgŽ
+,($$$¼¼ƒŽ
+›Ž
+ŽÏŽ'Ž
+›š¾;Ž¯’ösš"CŽ_ŽŽ
+‹Ž
+¿Ž
+ïŽ§Ž³ŽóŽ
+ÿŽŽóŽ[Ž¯Ž
+Kž‚ÓšŽŽgŽ
+,($$%•±•Ñ••±Q‰° ¤ì($$$¼¼ƒŽ
+›Ž
+ŽÏŽ'Ž
+›š¾;Ž¯Ž
+‹Ž
+¿Ž
+ïŽ§Ž³ŽóŽ
+ÿŽŽóŽ[Ž¯Ž
+K’ösš"CŽgŽ
+,($$%É•…Ñ••±Q‰° ¤ì(($$%¥˜ µ}ÁM¡…É•…Ñ„´ùµ}½µµ½¸¹µ}ÍQ…‰	…È¹µ}‰¥ÍÁQ…‰]¹€¤($$%ì($$$$¼¼ƒŽ
+ÿŽ[¢†£ž’ëŽ»ŽûŽûŽ
+ÃŽ¯ŽóŽ_–2[ŽgŽ
+/¾ò?Ž_Ž«ŽŽ3–’'šnÓŽWŽ
+3Ž›ŽŽŽ
+'Ž
+ÿŽ[Ž
+KšnÓšZÃŽgŽ
+/–þ¢šŽ3ŽŽ
+,($$$%µ}Q…‰]¹¹I•™É•Í  1M€¤ì($$%ô($$%¥˜ µ}ÁM¡…É•…Ñ„´ùµ}½µµ½¸¹µ}ÍQ…‰	…È¹µ}‰¥ÍÁQ…‰]¹€˜˜€…µ}ÁM¡…É•…Ñ„´ùµ}½µµ½¸¹µ}ÍQ…‰	…È¹µ}‰¥ÍÁQ…‰]¹‘5Õ±Ñ¥]¥¸€¤($$%ì($$$%¥˜ ÁÁ9½‘•5…¹…•Èèé•Ñ%¹ÍÑ…¹” ¤´ù•Ñ‘¥Ñ9½‘” •Ñ!Ý¹ ¤€¤´ù%ÍQ½Á%¹É½ÕÀ ¤€¤($$$%ì($$$$%¥˜ €„èé%Í]¥¹‘½ÝY¥Í¥‰±” •Ñ!Ý¹ ¤€¤€¤($$$$%ì($$$$$$¼¼€èéM¡½Ý]¥¹‘½Ü •Ñ!Ý¹ ¤°M]}M!=]9€¤ƒŽƒŽ£¦v{¢†£ž’ëŽ/Ž
+'¢†£ž’ëŽ¯–"Ž
++šnÿŽ
+?Ž
+/Ž£Ž7Ž¬hµ½É‘•ÈƒŽ3Ž+Ž/Ž_Ž?Ž«Ž
+/ŽOŽ£Ž3ŽŽ
+/Ž»Žœ€èéM•Ñ]¥¹‘½ÝA½ÌƒŽ
+K’öÿŽ($$$$$$èéM•Ñ]¥¹‘½ÝA½Ì •Ñ!Ý¹ ¤°¹Õ±±ÁÑÈ°À°À°À°À°($$$$$$$$$%M]A}M!=]]%9=\ðM]A}9=Q%YQ($$$$$$$$$%ðM]A}9=5=YðM]A}9=M%iðM]A}9=i=IH€¤ì(($$$$$$¼¼ƒŽOŽ»Ž
+›Ž
+ŽÏŽ'Ž
+›Ž¸]M}a}Q=A5=MPƒž*Ûš/Ž
+K–£Ž
+›Ž
+ŽÏŽ'Ž
+›Ž¯–>7šbƒŽgŽ
+,$¼¼€ÈÀÀÜ¸ÀÔ¸ÄàÉå½©¤($$$$$%]¥¹‘½ÝQ½Á5½ÍÐ € ¡]=I¤èé•Ñ]¥¹‘½Ý1½¹AÑÈ •Ñ!Ý¹ ¤°]1}aMQe1€¤€˜]M}a}Q=A5=MP¤ü€Äè€È€¤ì($$$$%ô($$$%ô($$$%•±Í”($$$%ì($$$$%¥˜ €èé%Í]¥¹‘½ÝY¥Í¥‰±” •Ñ!Ý¹ ¤€¤€¤($$$$%ì($$$$$$èéM¡½Ý]¥¹‘½Ü •Ñ!Ý¹ ¤°M]}!%€¤ì($$$$%ô($$$%ô($$%ô($$%•±Í”($$%ì($$$%¥˜ €„èé%Í]¥¹‘½ÝY¥Í¥‰±” •Ñ!Ý¹ ¤€¤€¤($$$%ì($$$$$¼¼€èéM¡½Ý]¥¹‘½Ü •Ñ!Ý¹ ¤°M]}M!=]9€¤ƒŽƒŽ£¦v{¢†£ž’ëŽ/Ž
+'¢†£ž’ëŽ¯–"Ž
++šnÿŽ
+?Ž
+/Ž£Ž7Ž¬hµ½É‘•ÈƒŽ3Ž+Ž/Ž_Ž?Ž«Ž
+/ŽOŽ£Ž3ŽŽ
+/Ž»Žœ€èéM•Ñ]¥¹‘½ÝA½ÌƒŽ
+K’öÿŽ($$$$$èéM•Ñ]¥¹‘½ÝA½Ì •Ñ!Ý¹ ¤°¹Õ±±ÁÑÈ°À°À°À°À°($$$$$$$$%M]A}M!=]]%9=\ðM]A}9=Q%YQ($$$$$$$$%ðM]A}9=5=YðM]A}9=M%iðM]A}9=i=IH€¤ì($$$%ô($$%ô(($$$¼¼%Õœ°€ÈÄ°€ÈÀÀÀ•¹Ñ„($$%•Ñ½Õµ•¹Ð ¤´ùµ}ÕÑ½M…Ù••¹Ð¹I•±½…‘ÕÑ½M…Ù•A…É…´ ¤ì($$%¥˜€ …•¹¡…¹•µ•¹ÑÑ½½±‰…Èèé%Í¹…‰±•¡•¹¡…¹•µ•¹ÑÑ½½±‰…ÈèéÉ½ÕÀèéI•…±Ñ¥µ•¥±Ñ•È¤€˜˜µ}‰I•…±Ñ¥µ•¥±Ñ•É5½‘”¤($$$%Q½±•I•…±Ñ¥µ•¥±Ñ•È ¤ì($$%¥˜€ …•¹¡…¹•µ•¹ÑÑ½½±‰…Èèé%Í¹…‰±•¡•¹¡…¹•µ•¹ÑÑ½½±‰…ÈèéÉ½ÕÀèéMYQ…‰±”¤€˜˜µ}‰MYQ…‰±•5½‘”¤($$$%Q½±•MYQ…‰±•5½‘” ¤ì($$$¼¼¥Í…‰±¥¹œÑ¡”™½±‘¥¹œ™•…ÑÕÉ”¡¥‘•Ì™½±µ…É­•ÉÌ…¹™½±‘•±¥¹•Ì°($$$¼¼‰ÕÐµÕÍÐ¹½Ð‘¥Í…ÉÑ¡”‘½Õµ•¹ÐÌ½±±…ÁÍ•É•¥½¹Ì¸I”µ•¹…‰±¥¹œ($$$¼¼Ñ¡”Ñ½½±‰…È™•…ÑÕÉ”Í¡½Õ±É•ÍÑ½É”Ñ¡”Í…µ”™½±ÍÑ…Ñ”¸($$%½¹ÍÐ‰½½°ÕÉ±Må¹Ñ…áIÕ¹Ñ¥µ•¹…‰±•€ôÕÉ±Íå¹Ñ…àèé%ÍI•…±Ñ¥µ•¹…‰±• ¤ì($$%¥˜€¡ÕÉ±Må¹Ñ…áIÕ¹Ñ¥µ•¹…‰±•€„ôµ}‰ÕÉ±Må¹Ñ…áIÕ¹Ñ¥µ•¹…‰±•¤ì($$$%µ}‰ÕÉ±Må¹Ñ…áIÕ¹Ñ¥µ•¹…‰±•€ôÕÉ±Må¹Ñ…áIÕ¹Ñ¥µ•¹…‰±•ì($$$%I•™É•Í¡ÕÉ±Må¹Ñ…áI•…±Ñ¥µ” ¤ì($$%ô($$%™½È€¡¥¹ÐÙ¥•Ý%¹‘•à€ô€ÀìÙ¥•Ý%¹‘•à€ð•Ñ±±Y¥•Ý½Õ¹Ð ¤ì€¬­Ù¥•Ý%¹‘•à¤ì($$$%…ÕÑ¼˜Ù¥•Ü€ô•ÑY¥•Ü¡Ù¥•Ý%¹‘•à¤ì($$$%Ù¥•Ü¹I•™É•Í¡MÉ½±±	…É5…É­•É•…ÑÕÉ” ¤ì($$$%¥˜€ …•¹¡…¹•µ•¹ÑÑ½½±‰…Èèé%Í¹…‰±•¡•¹¡…¹•µ•¹ÑÑ½½±‰…ÈèéÉ½ÕÀèé5Õ±Ñ¥ÕÉÍ½È¤¤($$$$%Ù¥•Ü¹±•…ÉáÑÉ…ÕÉÍ½ÉÌ ¤ì($$%ô($$%µ}Q½½±‰…È¹UÁ‘…Ñ•Q½½±‰…È ¤ì(($$%•Ñ½Õµ•¹Ð ¤´ù=¹¡…¹•M•ÑÑ¥¹œ ¤ì$¼¼ƒŽOŽ—ŽóŽ¯¢¢·–ºk–’'šnÓŽ
+K–>7šbƒŽWŽoŽ
+,($$%•Ñ½Õµ•¹Ð ¤´ùµ}½QåÁ”¹M•Ñ½Õµ•¹Ñ%½¸ ¤ì$¼¼M•À¸€ÄÀ°€ÈÀÀÈ•¹Ñ„ƒšZšnãŽ
+‹Ž
+“Ž
+ÏŽÏŽ»–7¢¢·–ºh(($$%‰É•…¬ì($%ô($%…Í”A5}!9MQQ%9}=9Pè($$%•Ñ½Õµ•¹Ð ¤´ù=¹¡…¹•M•ÑÑ¥¹œ ÑÉÕ”€¤ì$¼¼ƒŽWŽ
+§ŽÏŽ#ŽŸšZ–¶_–æŽ3–’'Ž
+?Ž
+/Ž»ŽŸŽŽ³Ž
+“Ž
+‹Ž
+›Ž#–7šž/ž¾$($$%‘•±•Ñ”mtµ}Á½ÍM…Ù•Éäì($$%µ}Á½ÍM…Ù•Éä€ô¹Õ±±ÁÑÈì($$%‰É•…¬ì($%…Í”A5}!9MQQ%9}=9QM%iè($$%¥˜ € ´Ä€ôôÝA…É…´€˜˜]5}!}M!I€ôô•Ñ1½™½¹Ñ…¡•5½‘” ¤¤($$$$%ñð•Ñ½Õµ•¹Ð ¤´ùµ}½QåÁ”¹•Ñ½Õµ•¹ÑQåÁ” ¤¹•Ñ%¹‘•à ¤€ôôÝA…É…´€¥ì($$$$¼¼ƒšZ–¶_–æŽŸ–æŽ
+–’'Ž
+?Ž
+/Ž»ŽŸ–7šž/ž¾'ŽgŽ
+,($$$$¼¼ƒ–’'šnÓ’â·Ž¯ŽWŽ
+'Ž¯–’'šnÓŽWŽ
+3Ž
+/Ž£–nÃŽ
+/Ž»Ž	±½­¥¹!½½¯Ž¿ž‡–*ä($$$%•Ñ½Õµ•¹Ð ¤´ù=¹¡…¹•M•ÑÑ¥¹œ ÑÉÕ”°™…±Í”€¤ì($$%ô($$%‘•±•Ñ”mtµ}Á½ÍM…Ù•Éäì($$%µ}Á½ÍM…Ù•Éä€ô¹Õ±±ÁÑÈì($$%‰É•…¬ì($%…Í”A5}!9MQQ%9}QeAè($$%QåÁ•9•Ü€ô½QåÁ•5…¹…•È ¤¹•Ñ½Õµ•¹ÑQåÁ•=™A…Ñ ¡•Ñ½Õµ•¹Ð ¤´ùµ}½¥±”¹•Ñ¥±•A…Ñ  ¤¤ì($$%¥˜€¡•Ñ½Õµ•¹Ð ¤´ùµ}½QåÁ”¹•Ñ½Õµ•¹ÑQåÁ” ¤¹•Ñ%¹‘•à ¤€ôôÝA…É…´($$$%ñðQåÁ•9•Ü¹•Ñ%¹‘•à ¤€ôôÝA…É…´¥ì($$$%•Ñ½Õµ•¹Ð ¤´ù=¹¡…¹•M•ÑÑ¥¹œ ¤ì(($$$$¼¼ƒŽ
+‹Ž
+›Ž#Ž§Ž
+“ŽÏ¢žšzCžRï¦v‹–›žB($$$%‰½½°‰¹…±åé•€ô1Mì(¥˜€À($$$%¥˜ €¼¨ƒ–þ¢šŽ«Ž
+'–’'šnÓšv‡’îÛŽ
+KŽOŽOŽ¯¢¢c¢þÃŽgŽ
+/¾ò#–Âšv—žR£¾ò$€¨¼€¤($$$%ì($$$$$¼¼ƒŽ
+‹Ž
+›Ž#Ž§Ž
+“ŽÏ¢žšzCžRï¦v‹Ž»’ö7žö»Ž
+Kž>û–r£Ž»¢¢·–ºkŽ¯–B#Ž
+?ŽoŽ
+,($$$$%‰¹…±åé•€ôµ}±Õ¹1¥ÍÐ¹¡…¹•1…å½ÕÐ =UQ1%9}1e=UQ}	-I=U9€¤ì$¼¼ƒ–’[¦£Ž/Ž
+'Ž»–’'šnÓ¦kž~—Ž£–B3ž¶'Ž»š&ÇŽ($$$%ô(•¹‘¥˜($$$%¥˜ µ}±Õ¹1¥ÍÐ¹•Ñ!Ý¹ ¤€˜˜€…‰¹…±åé•€¥ì$¼¼ƒŽ
+‹Ž
+›Ž#Ž§Ž
+“ŽÏŽ
+K¦Z/ŽŽ›ŽŽ
+3ŽÃ–7¢žšz@($$$$$¼¼M!=]}9=I50èƒ¢žšzCšZçšÎWŽ3–’'–2[Ž_Ž›ŽŽ
+3ŽÃ–7¢žšzCŽWŽ
+3Ž
+/ŽŽwŽŽŸŽ«ŽGŽ
+3ŽÃš>?žRïšnÓšZÃ¾ò#–’'šnÓŽWŽ
+3ŽŽ
+¯Ž§ŽóŽ»¦§žR£¾ò'Ž»ŽÿŽ($$$$%Õ¹Ñ¥½¹½‘”¹Õ¹½‘”€ôµ}±Õ¹1¥ÍÐ¹•ÑÕ¹½‘•I•‘É…Ü¡µ}±Õ¹1¥ÍÐ¹µ}¹=ÕÑ±¥¹•QåÁ”¤ì($$$$%•ÑÑ¥Ù•Y¥•Ü ¤¹•Ñ½µµ…¹‘•È ¤¹!…¹‘±•½µµ…¹ ¹Õ¹½‘”°ÑÉÕ”°M!=]}9=I50°€À°€À°€À€¤ì($$$%ô($$$%¥˜ 5å•Ñ¹•ÍÑ½È €èé•Ñ½É•É½Õ¹‘]¥¹‘½Ü ¤°}I==Q=]9HÈ€¤€ôô•Ñ!Ý¹ ¤€¤($$$$$èéM•Ñ½ÕÌ •ÑÑ¥Ù•Y¥•Ü ¤¹•Ñ!Ý¹ ¤€¤ì$¼¼ƒŽWŽ
+§ŽóŽ
+¯Ž
+çŽ
+Kš"ïŽd($$%ô($$%‰É•…¬ì($%…Í”A5}!9MQQ%9}QeAÈè($$%QåÁ•9•Ü€ô½QåÁ•5…¹…•È ¤¹•Ñ½Õµ•¹ÑQåÁ•=™A…Ñ ¡•Ñ½Õµ•¹Ð ¤´ùµ}½¥±”¹•Ñ¥±•A…Ñ  ¤¤ì($$%¥˜€¡•Ñ½Õµ•¹Ð ¤´ùµ}½QåÁ”¹•Ñ½Õµ•¹ÑQåÁ” ¤¹•Ñ%¹‘•à ¤€ôôÝA…É…´($$$%ñðQåÁ•9•Ü¹•Ñ%¹‘•à ¤€ôôÝA…É…´¥ì($$$$¼¼¥¹‘•ãŽ»ŽÿšnÓšZÀ($$$%•Ñ½Õµ•¹Ð ¤´ùµ}½QåÁ”¹M•Ñ½Õµ•¹ÑQåÁ•%‘à ¤ì($$$$¼¼ƒŽ
+ÿŽ
+“Ž_Ž3–’'šnÓŽ¯Ž«ŽŽ–‚Ó–B#Ž¿¦§žR£ŽgŽ
+,($$$%¥˜€¡•Ñ½Õµ•¹Ð ¤´ùµ}½QåÁ”¹•Ñ½Õµ•¹ÑQåÁ” ¤¹•Ñ%¹‘•à ¤€„ôÝA…É…´¤ì($$$$$èéM•¹‘5•ÍÍ…”¡µ}¡]¹°5e]5}!9MQQ%9°ÝA…É…´°A5}!9MQQ%9}QeA¤ì($$$%ô($$%ô($$%‰É•…¬ì($%…Í”A5}AI%9QMQQ%9è($$%ì($$$%¥˜ µ}ÁAÉ¥¹ÑAÉ•Ù¥•Ü€¥ì($$$$%µ}ÁAÉ¥¹ÑAÉ•Ù¥•Ü´ù=¹¡…¹•M•ÑÑ¥¹œ ¤ì($$$%ô($$%ô($$%‰É•…¬ì($%‘•™…Õ±Ðè($$%‰É•…¬ì($%ô($%É•ÑÕÉ¸€Á0ì(%…Í”5e]5}MY%QMQQè($%ì($$%¥˜ µ}ÁAÉ¥¹ÑAÉ•Ù¥•Ü€¥ì($$$$¼¼ƒ’âšfžjŽ¯¢¢·–ºkŽ
+Kš"ïŽd($$$%M•±•Ñ¡…É]¥‘Ñ¡…¡” ]5}=9Q}%P°]5}!}9UQI0€¤ì($$%ô($$$¼¼ƒŽWŽ
+§ŽÏŽ#–’'šnÓ–&7Ž»–êŸš¢gŽ»’þw–¶`($$%µ}Á½ÍM…Ù•Éä€ôM…Ù•A¡åÍA½Í=™±±Y¥•Ü ¤ì($$%¥˜ µ}ÁAÉ¥¹ÑAÉ•Ù¥•Ü€¥ì($$$$¼¼ƒ¢¢·–ºkŽ
+Kš"ïŽd($$$%M•±•Ñ¡…É]¥‘Ñ¡…¡” ]5}=9Q}AI%9P°]5}!}1=0€¤ì($$%ô($%ô($%É•ÑÕÉ¸€Á0ì(%…Í”5e]5}MQQ%YA9è($%¥˜ €´Ä€ôô€¡¥¹Ð¥ÝA…É…´€¥ì($$%¥˜ €À€ôô±A…É…´€¥ì($$$%¹A…¹”€ôµ}MÁ±¥ÑÑ•É]¹¹•Ñ¥ÉÍÑA…¹” ¤ì($$%õ•±Í•ì($$$%¹A…¹”€ôµ}MÁ±¥ÑÑ•É]¹¹•Ñ1…ÍÑA…¹” ¤ì($$%ô($$%Ñ¡¥Ì´ùM•ÑÑ¥Ù•A…¹” ¹A…¹”€¤ì($%ô($%É•ÑÕÉ¸€Á0ì((%…Í”5e]5}MQIQA=Lè$¼¨ƒŽ
+¯ŽóŽ
+÷Ž¯’ö7žö»–’'šnÓ¦kž~”€¨¼($%ì($$$¼¼$ÈÀÀØ¸ÀÜ¸Àä•¹Ñ„1AI7Ž¯šZÃŽŽ«š?–FÏŽ
+K¢þ÷–*€($$$¼¼%‰¥Ð€À€¡5M,€Ä¤è€¡‰¥Ð€ÄôôÃŽ»Ž£Ž4¤€À¿¦ãš*{Ž
+¿Ž«Ž
+ˆ°€Ä¿¦ãš*{¦Z/–ž/Žï–’'šnÐ($$$¼¼%‰¥Ð€Ä€¡5M,€È¤è€Àè‰¥Ð€ÃŽ»¢¢·–ºkŽ¯–úOŽ¾ò8Äëž>û–r£Ž»¦ãš*{Ž·ŽŽ
+½Ïž*Ûš/Ž
+KžÚgžÚh($$$¼¼'š^‹–¶cŽ»–º¢ŽŽŸŽ¼ƒŽ§Ž‡Ž
+'Ž
+ÃŽ«Ž»ŽŸ–òß–"Û¢ž¦f“Ž£¢ž¦#ŽWŽ
+3Ž
+/¾ò8($$$¼¼'–FóŽÏ–ëŽ_šfŽ½•}A5}MQIQA=M}M1QMQQŽ»–“Ž
+K’öÿŽŽOŽ£¾ò8($$%‰½½°‰M•±•Ð€ô€ À„ô€¡±A…É…´€˜€Ä¤¤ì($$%¥˜ ±A…É…´€˜€È€¥ì($$$$¼¼ƒž>û–r£Ž»ž*Ûš/Ž
+I-@($$$%‰M•±•Ð€ô•ÑÑ¥Ù•Y¥•Ü ¤¹•ÑM•±•Ñ¥½¹%¹™¼ ¤¹µ}‰M•±•Ñ¥¹1½¬ì($$%ô(($$$¼¼$ÈÀÀØ¸ÀÜ¸Àä•¹Ñ„ƒ–òß–"Û¢ž¦f“Ž_Ž«Ž($$$¼¨($$'Ž
+¯ŽóŽ
+÷Ž¯’ö7žö»–’'š>l($$$ƒž&§žB’ö7žö¸£¢†3¦‚·Ž/Ž
+'Ž»ŽCŽ
+“Ž#šVÃŽš*cŽ
++¢þSŽ_ž‡Ž_¢†3’ö7žö¸¤($$'ŠH($$$ƒŽ³Ž
+“Ž
+‹Ž
+›Ž#’ö7žö¸£¢†3¦‚·Ž/Ž
+'Ž»¢†£ž’ëš†’ö7žö»Žš*cŽ
++¢þSŽ_ŽŽ
++¢†3’ö7žö¸¤($$$¨¼($$%1½¥A½¥¹Ð¨ÁÁ½…É•Ð€ô€˜¡µ}ÁM¡…É•…Ñ„´ùµ}Í]½É­	Õ™™•È¹µ}1½¥A½¥¹Ð¤ì($$%1…å½ÕÑA½¥¹ÐÁÑ…É•ÑA½Ìì($$%•Ñ½Õµ•¹Ð ¤´ùµ}1…å½ÕÑ5È¹1½¥Q½1…å½ÕÐ ($$$$©ÁÁ½…É•Ð°($$$$™ÁÑ…É•ÑA½Ì($$$¤ì($$$¼¼ƒšRç¢†3Ž»žrŽ
+O’â·Ž¯Ž
+¯ŽóŽ
+÷Ž¯Ž3šv—Ž«ŽŽ
+#ŽŽ¬$¼¼€ÈÀÀÜ¸Àà¸ÈÈÉå½©¤($$$¼¼9½Ñ”¸ƒŽ
+Ž£Ž3šRç¢†3–6c’ö7Ž»š†’ö7žö»Ž«Ž»ŽŸŽ³Ž
+“Ž
+‹Ž
+›Ž#š*cŽ
++¢þSŽ_Ž»š†’ö7žö»Ž
+K¢ÚŽ#Ž
+/ŽOŽ£Ž¿Ž«ŽŽ($$$¼¼€€€€€€ƒ¦ãš*{š2–ºh¡‰M•±•ÐôõQIU§Ž»–‚Ó–B#Ž¯Ž¿Ž§ŽŽgŽ
+/Ž»Ž3–š—–öOŽ/Ž
+#Ž?Ž
+?Ž/Ž
+'Ž«ŽŽ3Ž($$$¼¼€€€€€€€ÈÀÀÜ¸Àà¸ÈËž>û–r£ŽŸŽ¿Ž
+‹Ž
+›Ž#Ž§Ž
+“ŽÏ¢žšzCŽŽ
+“Ž
+‹Ž·Ž
+ÃŽ/Ž
+'š†’ö7žö¸ÃŽŸ–FóŽÏ–ëŽWŽ
+3Ž
+,($$$¼¼€€€€€€ƒŽGŽ
+ÿŽóŽÏŽ_Ž/Ž«ŽŽ»ŽŸ–ºžR£’â+ž&çŽ¯–V?¦†3Ž¿ž‡ŽŽ($$%¥˜ €…‰M•±•Ð€¥ì($$$%½¹ÍÐ½1¥¹”€©ÁQµÁ½1¥¹”€ô•Ñ½Õµ•¹Ð ¤´ùµ}½1¥¹•5È¹•Ñ1¥¹” ÁÁ½…É•Ð´ù•ÑdÈ ¤€¤ì($$$%¥˜ ÁQµÁ½1¥¹”€¥ì($$$$%¥˜ ÁQµÁ½1¥¹”´ù•Ñ1•¹Ñ¡]¥Ñ¡½ÕÑ=0 ¤€ðÁÁ½…É•Ð´ùà€¤ÁÑ…É•ÑA½Ì¹à´´ì($$$%ô($$%ô($$$¼¼$ÈÀÀØ¸ÀÜ¸Àä•¹Ñ„ƒ¦ãš*{ž¾–nËŽ
+K¢š»Ž_Ž›žžï–.T($$$¼¼%5½Ù•ÕÉÍ½ËŽ»’ö7žö»¢ªÿšVÓš¦¢÷Ž3ŽŽ
+/Ž»ŽŸ¾ò3šržÖ¢†3’î—¦f7ŽãŽ¸($$$¼¼'žžï–.Wš2ž’ëŽ»¢ªÿšVÓŽ
+	5½Ù•ÕÉÍ½ËŽ¯ŽûŽ/ŽoŽ
+,($$%•ÑÑ¥Ù•Y¥•Ü ¤¹5½Ù•ÕÉÍ½ÉM•±•Ñ¥¹œ ÁÑ…É•ÑA½Ì°‰M•±•Ð°}IQ5I%9IQ€¼€Ì€¤ì($%ô($%É•ÑÕÉ¸€Á0ì((%…Í”5e]5}QIQA=Lè$¼¨ƒŽ
+¯ŽóŽ
+÷Ž¯’ö7žö»–>[–ú_¢ššÆ€¨¼($$¼¨($'Ž
+¯ŽóŽ
+÷Ž¯’ö7žö»–’'š>l($$ƒŽ³Ž
+“Ž
+‹Ž
+›Ž#’ö7žö¸£¢†3¦‚·Ž/Ž
+'Ž»¢†£ž’ëš†’ö7žö»Žš*cŽ
++¢þSŽ_ŽŽ
++¢†3’ö7žö¸¤($'ŠH($'ž&§žB’ö7žö¸£¢†3¦‚·Ž/Ž
+'Ž»ŽCŽ
+“Ž#šVÃŽš*cŽ
++¢þSŽ_ž‡Ž_¢†3’ö7žö¸¤($$¨¼($%ì($$%1½¥A½¥¹Ð¨ÁÁ½…É•Ð€ô€˜¡µ}ÁM¡…É•…Ñ„´ùµ}Í]½É­	Õ™™•È¹µ}1½¥A½¥¹Ð¤ì($$%•Ñ½Õµ•¹Ð ¤´ùµ}1…å½ÕÑ5È¹1…å½ÕÑQ½1½¥Œ ($$$%•ÑÑ¥Ù•Y¥•Ü ¤¹•Ñ…É•Ð ¤¹•Ñ…É•Ñ1…å½ÕÑA½Ì ¤°($$$%ÁÁ½…É•Ð($$$¤ì($%ô($%É•ÑÕÉ¸€Á0ì((%…Í”5e]5}Q1%9Qè$¼¨ƒ¢†0£šRç¢†3–6c’ö4§ŽŽóŽ
+ÿŽ»¢ššÆ€¨¼(%ì($$¼¼ƒ–Çšr'ŽŽóŽ
+ÿ¾òk¢«–"]É¥Ñ—ŠKžnãš&-I•…($$¼¼É•ÑÕÉ¸€Ã’î—’â+¾òk¢†3ŽŽóŽ
+ÿŽŽ
++Ž	ÝA…É…·Ž
+«ŽWŽ
+ïŽŽ#Ž
+K¦f“ŽŽ¢†3ŽŽóŽ
+ÿ¦VßŽÃŽ½=Ž-=™™Í•ÓŽ3Ž‡Ž
+ŽŽ§ŽCŽŽWŽ
+‡¦VßŽƒŽŽ|($$¼¼€€€€€€€´Ç’î—’â/¾òkŽ
+£Ž§Žð($%1½¥%¹Ð%¹1¥¹•9Õ´€ô1½¥%¹Ð¡ÝA…É…´¤ì($%1½¥%¹Ð%¹1¥¹•=™™Í•Ð€ô1½¥%¹Ð¡±A…É…´¤ì($%¥˜ ¹1¥¹•9Õ´€ð€Àñð•Ñ½Õµ•¹Ð ¤´ùµ}½1¥¹•5È¹•Ñ1¥¹•½Õ¹Ð ¤€ð¹1¥¹•9Õ´€¥ì($$%É•ÑÕÉ¸€´Èì€¼¼ƒ¢†3žV«–>ß’â7š¶Ž	1¥¹•½Õ¹Ð€ôô¹1¥¹•9Õ´ƒŽ½=¢†3Ž£Ž_Ž›’â/ŽŸ–›žB($%ô($%1½¥%¹Ð%¹1¥¹•1•¸€ô1½¥%¹Ð À¤ì($%½¹ÍÐÝ¡…É}Ð¨%Á1¥¹”€ô•Ñ½Õµ•¹Ð ¤´ùµ}½1¥¹•5È¹•Ñ1¥¹”¡¹1¥¹•9Õ´¤´ù•Ñ½1¥¹•MÑÉ]¥Ñ¡=0 €™¹1¥¹•1•¸€¤ì($%¥˜ ¹1¥¹•=™™Í•Ð€ð€Àñð¹1¥¹•1•¸€ð¹1¥¹•=™™Í•Ð€¥ì($$%É•ÑÕÉ¸€´Ìì€¼¼ƒŽ
+«ŽWŽ
+ïŽŽ#’ö7žö»’â7š¶Œ($%ô($%¥˜ ¹1¥¹•9Õ´€ôô•Ñ½Õµ•¹Ð ¤´ùµ}½1¥¹•5È¹•Ñ1¥¹•½Õ¹Ð ¤€¥ì($$%É•ÑÕÉ¸€Àì€¼¼=š¶–âãžÖ’ê($%ô(€$%¥˜ ¹Õ±±ÁÑÈ€ôôÁ1¥¹”€¥ì($$%É•ÑÕÉ¸€´Ðì€¼¼ƒ’â7šb;Ž«Ž
+£Ž§Žð($%ô($%¥˜ ¹1¥¹•1•¸€ôô¹1¥¹•=™™Í•Ð€¥ì(€$$%É•ÑÕÉ¸€Àì(€$%ô($%Á1¥¹”€ô•Ñ½Õµ•¹Ð ¤´ùµ}½1¥¹•5È¹•Ñ1¥¹”¡1½¥%¹Ð¡ÝA…É…´¤¤´ù•Ñ½1¥¹•MÑÉ]¥Ñ¡=0 €™¹1¥¹•1•¸€¤ì($%Á1¥¹”€¬ô¹1¥¹•=™™Í•Ðì($%¹1¥¹•1•¸€´ô¹1¥¹•=™™Í•Ðì($%Í¥é•}Ð¹¹€ôÑ}µ¥¸ñÍ¥é•}Ðø¡¹1¥¹•1•¸°µ}ÁM¡…É•…Ñ„´ùµ}Í]½É­	Õ™™•È¹•Ñ]½É­	Õ™™•É½Õ¹Ðñ%Q}!Hø ¤¤ì($%Ýµ•µÁä µ}ÁM¡…É•…Ñ„´ùµ}Í]½É­	Õ™™•È¹•Ñ]½É­	Õ™™•Èñ%Q}!Hø ¤°Á1¥¹”°¹¹€¤ì($%É•ÑÕÉ¸¹1¥¹•1•¸ì(%ô(%…Í”5e]5}Q1%9=U9Pè(%ì($%É•ÑÕÉ¸•Ñ½Õµ•¹Ð ¤´ùµ}½1¥¹•5È¹•Ñ1¥¹•½Õ¹Ð ¤ì(%ô(($¼¼€ÈÀÄÀ¸ÀÔ¸ÄÄ5½„5e]5}MQI%919}_Ž
+K¢þ÷–*€9U3Ž
+ïŽóŽT(%…Í”5e]5}MQI%919}\è($%ì($$%%Q}!H¨Á]½É¬€ôµ}ÁM¡…É•…Ñ„´ùµ}Í]½É­	Õ™™•È¹•Ñ]½É­	Õ™™•Èñ%Q}!Hø ¤ì($$%Í¥é•}Ð…‘‘M¥é”€ôÑ}µ¥¸ ¡Í¥é•}Ð¥ÝA…É…´°µ}ÁM¡…É•…Ñ„´ùµ}Í]½É­	Õ™™•È¹•Ñ]½É­	Õ™™•É½Õ¹Ðñ%Q}!Hø ¤€¤ì($$%•ÑÑ¥Ù•Y¥•Ü ¤¹•Ñ½µµ…¹‘•È ¤¹!…¹‘±•½µµ…¹ }Q%1}\°ÑÉÕ”°€¡1AI4¥Á]½É¬°€¡1AI4¥…‘‘M¥é”°€À°€À€¤ì($$%•ÑÑ¥Ù•Y¥•Ü ¤¹•Ñ½µµ…¹‘•È ¤¹!…¹‘±•½µµ…¹ }=%19°ÑÉÕ”°€À°€À°€À°€À€¤ì($%ô($%É•ÑÕÉ¸€Á0ì(($¼¿Ž
+ÿŽ[Ž
+›Ž
+“ŽÏŽ'Ž
+˜$¼½ €ÈÀÀÌ¸ÀÔ¸ÌÄ5%,(%…Í”5e]5}Q	}]%9=]}9=Q%dè($%µ}Q…‰]¹¹Q…‰]¥¹‘½Ý9½Ñ¥™ä ÝA…É…´°±A…É…´€¤ì($%ì($$%IP$%ÉŒì($$$èé•Ñ±¥•¹ÑI•Ð •Ñ!Ý¹ ¤°€™ÉŒ€¤ì($$%=¹M¥é”È µ}¹]¥¹M¥é•QåÁ”°5-1=9 ÉŒ¹É¥¡Ð€´ÉŒ¹±•™Ð°ÉŒ¹‰½ÑÑ½´€´ÉŒ¹Ñ½À€¤°™…±Í”€¤ì($$%•ÑÑ¥Ù•Y¥•Ü ¤¹M•Ñ%5½µÁ½ÉµA½Ì ¤ì($%ô($%É•ÑÕÉ¸€Á0ì(($¼¿Ž
+‹Ž
+›Ž#Ž§Ž
+“ŽÌ$¼¼€ÈÀÄÀ¸ÀØ¸ÀØÉå½©¤(%…Í”5e]5}=UQ1%9}9=Q%dè($%µ}±Õ¹1¥ÍÐ¹=¹=ÕÑ±¥¹•9½Ñ¥™ä ÝA…É…´°±A…É…´€¤ì($%É•ÑÕÉ¸€Á0ì(($¼¿ŽCŽóŽ»¢†£ž’ëŽï¦v{¢†£ž’è$¼½ €ÈÀÀÌ¸ÀØ¸ÄÀ5%,(%…Í”5e]5}	I}!9}9=Q%dè($%¥˜ •Ñ!Ý¹ ¤€„ô€¡!]9¥±A…É…´€¤($%ì($$%ÍÝ¥Ñ  ÝA…É…´€¤($$%ì($$%…Í”5e	9}Q==1	Hè($$$%1…å½ÕÑQ½½±	…È ¤ì$¼¼€ÈÀÀØ¸ÄÈ¸ÄäÉå½©¤($$$%‰É•…¬ì($$%…Í”5e	9}U9-dè($$$%1…å½ÕÑÕ¹-•ä ¤ì$¼¼€ÈÀÀØ¸ÄÈ¸ÄäÉå½©¤($$$%‰É•…¬ì($$%…Í”5e	9}Qè($$$%1…å½ÕÑQ…‰	…È ¤ì$$¼¼€ÈÀÀØ¸ÄÈ¸ÄäÉå½©¤($$$%¥˜ µ}ÁM¡…É•…Ñ„´ùµ}½µµ½¸¹µ}ÍQ…‰	…È¹µ}‰¥ÍÁQ…‰]¹($$$$$˜˜€…µ}ÁM¡…É•…Ñ„´ùµ}½µµ½¸¹µ}ÍQ…‰	…È¹µ}‰¥ÍÁQ…‰]¹‘5Õ±Ñ¥]¥¸€¤($$$%ì($$$$$èéM¡½Ý]¥¹‘½Ü¡•Ñ!Ý¹ ¤°M]}!%¤ì($$$%ô($$$%•±Í”($$$%ì($$$$$¼¼€èéM¡½Ý]¥¹‘½Ü ¡Ý¹°M]}M!=]9€¤ƒŽƒŽ£¦v{¢†£ž’ëŽ/Ž
+'¢†£ž’ëŽ¯–"Ž
++šnÿŽ
+?Ž
+/Ž£Ž7Ž¬hµ½É‘•ÈƒŽ3Ž+Ž/Ž_Ž?Ž«Ž
+/ŽOŽ£Ž3ŽŽ
+/Ž»Žœ€èéM•Ñ]¥¹‘½ÝA½ÌƒŽ
+K’öÿŽ($$$$$èéM•Ñ]¥¹‘½ÝA½Ì ¡Ý¹°¹Õ±±ÁÑÈ°À°À°À°À°($$$$$$$$%M]A}M!=]]%9=\ðM]A}9=Q%YQ($$$$$$$$%ðM]A}9=5=YðM]A}9=M%iðM]A}9=i=IH€¤ì($$$%ô($$$%‰É•…¬ì($$%…Í”5e	9}MQQUM	Hè($$$%1…å½ÕÑMÑ…ÑÕÍ	…È ¤ì$$¼¼€ÈÀÀØ¸ÄÈ¸ÄäÉå½©¤($$$%‰É•…¬ì($$%…Í”5e	9}5%9%5@è($$$%1…å½ÕÑ5¥¹¥5…À ¤ì($$$%‰É•…¬ì($$%‘•™…Õ±Ðè($$$%‰É•…¬ì($$%ô($$%¹‘1…å½ÕÑ	…ÉÌ ¤ì$¼¼€ÈÀÀØ¸ÄÈ¸ÄäÉå½©¤($%ô($%…É­5½‘”èéÍ•Ñ¡¥±‘ÑÉ±ÍMÕ‰±…ÍÍ¹‘Q¡•µ”¡¡Ý¹¤ì($%É•ÑÕÉ¸€Á0ì(($¼½‰äƒ¦²ð€ È¤5e]5}!-MeM59U	11/Ž¿’â7¢šŽ¬°]5}1	UQQ=9	11/¢þ÷–*€(%…Í”]5}91	UQQ=9=]8è($%É•ÑÕÉ¸=¹91	ÕÑÑ½¹½Ý¸¡ÝA…É…´°±A…É…´¤ì((%…Í”]5}91	UQQ=9U@è($%É•ÑÕÉ¸=¹91	ÕÑÑ½¹UÀ¡ÝA…É…´°±A…É…´¤ì((%…Í”]5}1	UQQ=9	11,è($%É•ÑÕÉ¸=¹1	ÕÑÑ½¹‰±±¬¡ÝA…É…´°±A…É…´¤ì((¥˜€À(%…Í”]5}%5}9=Q%dè$¼¼9½Ø¸€ÈØ°€ÈÀÀØ•¹Ñ„($%¥˜ ÝA…É…´€ôô%59}MQ=9YIM%=95=ñðÝA…É…´€ôô%59}MQ=A9MQQUL¥ì($$%•ÑÑ¥Ù•Y¥•Ü ¤¹•Ñ…É•Ð ¤¹M¡½Ý‘¥Ñ…É•Ð ¤ì($%ô($%É•ÑÕÉ¸•™]¥¹‘½ÝAÉ½Œ ¡Ý¹°Õ5Íœ°ÝA…É…´°±A…É…´€¤ì(•¹‘¥˜((%…Í”]5}9A%9Pè($%•™]¥¹‘½ÝAÉ½Œ ¡Ý¹°Õ5Íœ°ÝA…É…´°±A…É…´€¤ì($%¥˜ ¹Õ±±ÁÑÈ€ôôµ}MÑ…ÑÕÍ	…È¹•ÑMÑ…ÑÕÍ!Ý¹ ¤€¥ì($$%AÉ¥¹Ñ5•¹Õ‰…É5•ÍÍ…” ¹Õ±±ÁÑÈ€¤ì($%ô($%É•ÑÕÉ¸€Àì((%…Í”]5}9Q%YQè($$¼¼ƒžÞ£¦nŽ
+›Ž
+ŽÏŽ'Ž
+›–"šnÿ’â·¾ò#Ž
+ÿŽ[ŽûŽ£Ž
+šf¾ò'Ž¿Ž
+ÿŽ
+“Ž#Ž¯ŽCŽóŽ»Ž
+‹Ž
+¿ŽŽ
+Ž[¾ò?¦v{Ž
+‹Ž
+¿ŽŽ
+Ž[ž*Ûš/Ž
+KŽŸŽ7Ž
+/ŽƒŽG–’'šnÓŽ_Ž«ŽŽ
+#ŽŽ¯¾ò#¾òG¾ò$$¼¼€ÈÀÀÜ¸ÀÐ¸ÀÌÉå½©¤($$¼¼ƒ–&7¦v‹Ž¯ŽŽ
+/Ž»Ž3žÞ£¦nŽ
+›Ž
+ŽÏŽ'Ž
+›Ž«Ž
+'Ž
+‹Ž
+¿ŽŽ
+Ž[ž*Ûš/Ž
+K’þwš2ŽgŽ
+,($%¥˜ µ}ÁM¡…É•…Ñ„´ùµ}Í±…Ì¹µ}‰‘¥Ñ]¹‘¡…¹¥¹œ€˜˜%ÍM…­ÕÉ…5…¥¹]¥¹‘½Ü èé•Ñ½É•É½Õ¹‘]¥¹‘½Ü ¤¤€¥ì($$%ÝA…É…´€ôQIUì$¼¼ƒŽ
+‹Ž
+¿ŽŽ
+ŽX($%ô($%±I•Ì€ô•™]¥¹‘½ÝAÉ½Œ ¡Ý¹°Õ5Íœ°ÝA…É…´°±A…É…´€¤ì($%¥˜ ¹Õ±±ÁÑÈ€ôôµ}MÑ…ÑÕÍ	…È¹•ÑMÑ…ÑÕÍ!Ý¹ ¤€¥ì($$%AÉ¥¹Ñ5•¹Õ‰…É5•ÍÍ…” ¹Õ±±ÁÑÈ€¤ì($%ô($%É•ÑÕÉ¸±I•Ìì((%…Í”]5}MQQaPè($$¼¼ƒžÞ£¦nŽ
+›Ž
+ŽÏŽ'Ž
+›–"šnÿ’â·¾ò#Ž
+ÿŽ[ŽûŽ£Ž
+šf¾ò'Ž¿Ž
+ÿŽ
+“Ž#Ž¯ŽCŽóŽ»Ž
+‹Ž
+¿ŽŽ
+Ž[¾ò?¦v{Ž
+‹Ž
+¿ŽŽ
+Ž[ž*Ûš/Ž
+KŽŸŽ7Ž
+/ŽƒŽG–’'šnÓŽ_Ž«ŽŽ
+#ŽŽ¯¾ò#¾òK¾ò$$¼¼€ÈÀÀÜ¸ÀÐ¸ÀÌÉå½©¤($$¼¼ƒŽ
+ÿŽ
+“Ž{ŽóŽ
+K’öÿžR£Ž_Ž›Ž
+ÿŽ
+“Ž#Ž¯Ž»–’'šnÓŽ
+K¦–îÛŽgŽ
+,($%¥˜ µ}ÁM¡…É•…Ñ„´ùµ}Í±…Ì¹µ}‰‘¥Ñ]¹‘¡…¹¥¹œ€¥ì($$%‘•±•Ñ•mtµ}ÁÍé1…ÍÑ…ÁÑ¥½¸ì($$%µ}ÁÍé1…ÍÑ…ÁÑ¥½¸€ô¹•Ü]!Il€èéÝÍ±•¸ ¡1A]MQH¥±A…É…´¤€¬€Ätì($$$èéÝÍÁä µ}ÁÍé1…ÍÑ…ÁÑ¥½¸°€¡1A]MQH¥±A…É…´€¤ì$¼¼ƒ–’'šnÓ–ú3Ž»Ž
+ÿŽ
+“Ž#Ž¯Ž
+K¢¢cšÛŽ_Ž›Ž+Ž<($$$èéM•ÑQ¥µ•È •Ñ!Ý¹ ¤°%Q}AQ%=8°€ÔÀ°¹Õ±±ÁÑÈ€¤ì($$%É•ÑÕÉ¸€Á0ì($%ô($$èé-¥±±Q¥µ•È •Ñ!Ý¹ ¤°%Q}AQ%=8€¤ì$¼¼ƒŽ
+ÿŽ
+“Ž{ŽóŽ3šº/ŽŽ›ŽŽŽ
+'–&+¦f“ŽgŽ
+/¾ò#¦–îÛŽ
+ÿŽ
+“Ž#Ž¯Ž
+Kž‚ÓšŽ¾ò$($%É•ÑÕÉ¸•™]¥¹‘½ÝAÉ½Œ ¡Ý¹°Õ5Íœ°ÝA…É…´°±A…É…´€¤ì((%…Í”]5}Q%5Hè($%¥˜ €…=¹Q¥µ•È¡ÝA…É…´°±A…É…´¤€¤($$%É•ÑÕÉ¸€Á0ì($%É•ÑÕÉ¸•™]¥¹‘½ÝAÉ½Œ ¡Ý¹°Õ5Íœ°ÝA…É…´°±A…É…´€¤ì((%‘•™…Õ±Ðè(¥˜€À(¼¼€ðð€ÈÀÀÈÀÌÌÄ…É½­„ƒ–7–’'š>o–¾û–þp™½È€äÔ½9P($%¥˜ Õ5Íœ€ôôµ}Õ5M%5I•½¹Ù•ÉÑ5ÍœñðÕ5Íœ€ôôµ}ÕQ=-I•½¹Ù•ÉÑ5Íœ¥ì($$%É•ÑÕÉ¸Y¥•ÝÍ}¥ÍÁ…Ñ¡Ù•¹Ð ¡Ý¹°Õ5Íœ°ÝA…É…´°±A…É…´€¤ì($%ô(¼¼€øø‰ä…É½­„(•¹‘¥˜($%É•ÑÕÉ¸•™]¥¹‘½ÝAÉ½Œ ¡Ý¹°Õ5Íœ°ÝA…É…´°±A…É…´€¤ì(%ô)ô((¼¨„ƒžÖ’êšfŽ»–›žB((%Á…É…´¡]¹‘É½´m¥¹tƒžÖ’ê¢ššÆŽ¸]¥µ‘½Ü!…¹‘±”$¼¼ÈÀÄÌ¼Ð¼äU¡¤((%É•ÑÙ…°QIUèƒžÖ’êŽ_Ž›¢&¿Ž€¼1MèƒžÖ’êŽ_Ž«Ž(¨¼)¥¹Ð%‘¥Ñ]¹èé=¹±½Í”¡!]9¡]¹‘Ñ¥Ù”°‰½½°‰É•Á9½½¹™¥É´€¤)ì($¼¨ƒŽWŽ
+‡Ž
+“Ž¯Ž
+K¦Z'ŽcŽ
+/Ž£Ž7Ž¹5IWžfï¦2È€˜ƒ’þw–¶cžŠë¢ª4€˜ƒ’þw–¶c–º¢†0€¨¼(%¥¹Ð¹I•Ð€ô•Ñ½Õµ•¹Ð ¤´ù=¹¥±•±½Í” ‰É•Á9½½¹™¥É´€¤ì(%¥˜ €…¹I•Ð€¤É•ÑÕÉ¸¹I•Ðì(($¼¼ƒŽGŽ§Ž‡ŽóŽ
+ÿŽŸŽ?ŽÏŽ'Ž¯Ž
+K¢ÊÃŽšžcŽ¯Ž_ŽŽ»ŽŸš’sžÒ‹Ž
+K–&+¦f$ÈÀÄÌ¼Ð¼äU¡¤(%¥˜ ¡]¹‘Ñ¥Ù”€¥ì($$¼¼ƒŽ
+‹Ž
+¿ŽŽ
+Ž[–2[–"Û–ú‡Ž
+›Ž
+ŽÏŽ'Ž
+›Ž
+KŽ
+‹Ž
+¿ŽŽ
+Ž[–2[ŽgŽ
+,($%¥˜ %ÍM…­ÕÉ…5…¥¹]¥¹‘½Ü¡¡]¹‘Ñ¥Ù”¤€¥ì($$%Ñ¥Ù…Ñ•É…µ•]¥¹‘½Ü¡¡]¹‘Ñ¥Ù”¤ì$¼¼ƒŽ
+£ŽŽ
+Ž
+ü($%õ•±Í•ì($$$èéM•Ñ½É•É½Õ¹‘]¥¹‘½Ü¡¡]¹‘Ñ¥Ù”¤ì$¼¼ƒŽ
+ÿŽ
+çŽ
+¿Ž#Ž³Ž
+($%ô(%ô((¥˜€À($¼¼€ÈÀÀÔ¸Àä¸ÀÄÉå½©¤ƒŽ
+ÿŽ[ŽûŽ£Ž
+¢†£ž’ëŽ»–‚Ó–B#Ž¿š²‡Ž»Ž
+›Ž
+ŽÏŽ'Ž
+›Ž
+K–&7¦v‹Ž¯¾ò#žÖ’êšfŽ»Ž
+›Ž
+ŽÏŽ'Ž
+›Ž‡Ž
+'Ž“Ž7Ž
+Kš*G–"Û¾ò$(%¥˜ µ}ÁM¡…É•…Ñ„´ùµ}½µµ½¸¹µ}ÍQ…‰	…È¹µ}‰¥ÍÁQ…‰]¹($$˜˜€…µ}ÁM¡…É•…Ñ„´ùµ}½µµ½¸¹µ}ÍQ…‰	…È¹µ}‰¥ÍÁQ…‰]¹‘5Õ±Ñ¥]¥¸€¤(%ì($%¥¹Ð¤°¨ì($%‘¥Ñ9½‘”¨%À€ô9U10ì($%¥¹Ð¹½Õ¹Ð€ôÁÁ9½‘•5…¹…•Èèé•Ñ%¹ÍÑ…¹” ¤´ù•Ñ=Á•¹•‘]¥¹‘½ÝÉÈ €™À°1M€¤ì($%¥˜ ¹½Õ¹Ð€ø€Ä€¤($%ì($$%™½È ¤€ô€Àì¤€ð¹½Õ¹Ðì¤¬¬€¤($$%ì($$$%¥˜ Ál¤t¹•Ñ!Ý¹ ¤€ôô•Ñ!Ý¹ ¤€¤($$$$%‰É•…¬ì($$%ô($$%¥˜ ¤€ð¹½Õ¹Ð€¤($$%ì($$$%™½È ¨€ô¤€¬€Äì¨€ð¹½Õ¹Ðì¨¬¬€¤($$$%ì($$$$%¥˜ Ál¨t¹µ}¹É½ÕÀ€ôôÁl¤t¹µ}¹É½ÕÀ€¤($$$$$%‰É•…¬ì($$$%ô($$$%¥˜ ¨€øô¹½Õ¹Ð€¤($$$%ì($$$$%™½È ¨€ô€Àì¨€ð¤ì¨¬¬€¤($$$$%ì($$$$$%¥˜ Ál¨t¹µ}¹É½ÕÀ€ôôÁl¤t¹µ}¹É½ÕÀ€¤($$$$$$%‰É•…¬ì($$$$%ô($$$%ô($$$%¥˜ ¨€„ô¤€¤($$$%ì($$$$%!]9¡Ý¹€ôÁl¨t¹•Ñ!Ý¹ ¤ì($$$$%ì($$$$$$¼¼€ÈÀÀØ¸ÀÄ¸ÈàÉå½©¤($$$$$$¼¼ƒŽ
+ÿŽ[ŽûŽ£Ž
+¢†£ž’ëŽŸŽOŽ»žRï¦v‹Ž3¦v{¢†£ž’ëŽ/Ž
+'¢†£ž’ëŽ¯–’'Ž
+?ŽŽ›ŽgŽC¦Z'ŽcŽ
+/–‚Ó–B £Ž
+ÿŽ[Ž»’â·Ž
+¿Ž«ŽŽ
+¿šfž¶$§Ž($$$$$$¼¼ƒ’î—–&7Ž»Ž
+›Ž
+ŽÏŽ'Ž
+›Ž3šÚ#Ž#Ž
+/Ž
+#Ž
++Ž
+–#Ž¯’âšÂ_Ž¯ŽOŽOŽûŽŸ–›žBŽ3¦ËŽ
+OŽŸŽ_ŽûŽŽ ($$$$$$¼¼ƒŽŽ£ŽŸžRï¦v‹Ž3Ž‡Ž
+'Ž“Ž?Ž»ŽŸŽ’î—–&7Ž»Ž
+›Ž
+ŽÏŽ'Ž
+›Ž3šÚ#Ž#Ž
+/Ž»Ž
+KŽ‡Ž
+ŽŽ£ŽƒŽG–úŽ($$$$$%¥¹Ð¥]…¥Ð€ô€Àì($$$$$%Ý¡¥±” €èé%Í]¥¹‘½ÝY¥Í¥‰±” ¡Ý¹€¤€˜˜¥]…¥Ð¬¬€ð€ÈÀ€¤($$$$$$$èéM±••À Ä¤ì($$$$%ô($$$$%¥˜ €„èé%Í]¥¹‘½ÝY¥Í¥‰±” ¡Ý¹€¤€¤($$$$%ì($$$$$%Ñ¥Ù…Ñ•É…µ•]¥¹‘½Ü ¡Ý¹€¤ì($$$$%ô($$$%ô($$%ô($%ô($%¥˜ À€¤‘•±•Ñ”muÀì(%ô(•¹‘¥˜$¼¼€À((%É•ÑÕÉ¸¹I•Ðì)ô((¼¨„]5}=559–›žB(%‘…Ñ”€ÈÀÀÀ¸ÄÄ¸ÄÔ)AI<€¼¿Ž
+ßŽŸŽóŽ#Ž
+¯ŽŽ#Ž
+·ŽóŽ3ŽŽûŽ?–7Ž/Ž«ŽŽ»ŽŸšºëŽ_Ž›ŽŽŽ’â/Ž¸Ë¢†0¡}!1A}=9Q9QL±}!1A}MI §Ž
+K’þ»š¶Žï–ú§šÒì(%‘…Ñ”€ÈÀÄÌ¸ÀÔ¸Àä¹½Ù¥”ƒ¦7¢’ŽgŽ
+/Ž‡ŽŽ
+ïŽóŽ
+ã–›žB–&+¦f(¨¼)Ù½¥‘¥Ñ]¹èé=¹½µµ…¹ ]=IÝ9½Ñ¥™å½‘”°]=IÝ%€°!]9¡Ý¹‘Ñ°€¤)ì(%¥˜€¡µ}‰I•…±Ñ¥µ•¥±Ñ•É5½‘”€˜˜€¡Ý9½Ñ¥™å½‘”€ôô€ÀñðÝ9½Ñ¥™å½‘”€ôô€Ä¤€˜˜($$¡Ý%€ôô}=AdñðÝ%€ôô}UPñðÝ%€ôô}AMQñðÝ%€ôô}U9<ñðÝ%€ôô}I<ñðÝ%€ôô}M1Q10¤¤ì($%½¹ÍÐ!]9™½ÕÌ€ô€èé•Ñ½ÕÌ ¤ì($%¥˜€¡™½ÕÌ€ôôµ}¡Ý¹‘I•…±Ñ¥µ•¥±Ñ•É%¹±Õ‘”ñð™½ÕÌ€ôôµ}¡Ý¹‘I•…±Ñ¥µ•¥±Ñ•Éá±Õ‘”¤ì($$%¥˜€¡Ý%€ôô}I<¤É•ÑÕÉ¸ì($$%½¹ÍÐU%9Pµ•ÍÍ…”€ôÝ%€ôô}=Ad€ü]5}=Ad€èÝ%€ôô}UP€ü]5}UP€è($$$%Ý%€ôô}AMQ€ü]5}AMQ€èÝ%€ôô}U9<€ü]5}U9<€è5}MQM0ì($$%¥˜€¡Ý%€ôô}M1Q10¤€èéM•¹‘5•ÍÍ…•\¡™½ÕÌ°5}MQM0°€À°€´Ä¤ì($$%•±Í”€èéM•¹‘5•ÍÍ…•\¡™½ÕÌ°µ•ÍÍ…”°€À°€À¤ì($$%É•ÑÕÉ¸ì($%ô(%ô(%¥˜€¡µ}‰I•…±Ñ¥µ•¥±Ñ•É5½‘”€˜˜µ}‰I•…±Ñ¥µ•¥±Ñ•ÉM…¹½µÁ±•Ñ”€˜˜Ý%€ôô}=Ad€˜˜($$¡Ý9½Ñ¥™å½‘”€ôô€ÀñðÝ9½Ñ¥™å½‘”€ôô€ÄñðÝ9½Ñ¥™å½‘”€ôô5}I=5}5=UM¤¤ì($%‘¥ÑY¥•Ü˜Ù¥•Ü€ô•ÑÑ¥Ù•Y¥•Ü ¤ì($%¥˜€¡Ù¥•Ü¹•ÑM•±•Ñ¥½¹%¹™¼ ¤¹%ÍQ•áÑM•±•Ñ• ¤¤ì($$%Ù¥•Ü¹•Ñ½µµ…¹‘•È ¤¹!…¹‘±•½µµ…¹¡}=Ad°ÑÉÕ”°€À°€À°€À°€À¤ì($%ô•±Í”ì($$%ÍÑèéÝÍÑÉ¥¹œ™¥±Ñ•É•‘Q•áÐì($$%™½È€¡½¹ÍÐÍÑèéÍ¥é•}Ð±¥¹•%¹‘•à€èµ}ÙI•…±Ñ¥µ•¥±Ñ•É5…Ñ¡•Ì¤ì($$$%¥˜€¡±¥¹•%¹‘•à€øôµ}ÙI•…±Ñ¥µ•¥±Ñ•É1¥¹•%¹‘•à¹Í¥é” ¤¤½¹Ñ¥¹Õ”ì($$$%½¹ÍÐ½1¥¹”¨±¥¹”€ôµ}ÙI•…±Ñ¥µ•¥±Ñ•É1¥¹•%¹‘•ám±¥¹•%¹‘•átì($$$%¥˜€ …±¥¹”¤½¹Ñ¥¹Õ”ì($$$%¥˜€ …™¥±Ñ•É•‘Q•áÐ¹•µÁÑä ¤¤™¥±Ñ•É•‘Q•áÐ¹…ÁÁ•¹¡0‰qÉq¸ˆ¤ì($$$%™¥±Ñ•É•‘Q•áÐ¹…ÁÁ•¹¡±¥¹”´ù•ÑAÑÈ ¤°ÍÑ…Ñ¥}…ÍÐñÍÑèéÍ¥é•}Ðø¡±¥¹”´ù•Ñ1•¹Ñ¡]¥Ñ¡½ÕÑ=0 ¤¤¤ì($$%ô($$%¥˜€ …™¥±Ñ•É•‘Q•áÐ¹•µÁÑä ¤¤Ù¥•Ü¹5åM•Ñ±¥Á‰½…É‘…Ñ„¡™¥±Ñ•É•‘Q•áÐ¹‘…Ñ„ ¤°™¥±Ñ•É•‘Q•áÐ¹Í¥é” ¤°™…±Í”¤ì($%ô($%É•ÑÕÉ¸ì(%ô(%¥˜€¡Ý%€ôô%}I1Q%5}%1QI}1=M€˜˜€¡Ý9½Ñ¥™å½‘”€ôô	9}1%-ñðÝ9½Ñ¥™å½‘”€ôô€À¤¤ì($%¥˜€¡µ}¡Ý¹‘I•…±Ñ¥µ•¥±Ñ•É	…È¤€èéM¡½Ý]¥¹‘½Ü¡µ}¡Ý¹‘I•…±Ñ¥µ•¥±Ñ•É	…È°M]}!%¤ì($%•ÑÑ¥Ù•Y¥•Ü ¤¹M•Ñ½ÕÌ ¤ì($%µ}Q½½±‰…È¹UÁ‘…Ñ•Q½½±‰…È ¤ì($%É•ÑÕÉ¸ì(%ô(%¥˜€¡¡Ý¹‘Ñ°€˜˜€¡Ý%€ôô%}I1Q%5}%1QI}%91UñðÝ%€ôô%}I1Q%5}%1QI}a1U¤¤ì($%¥˜€¡Ý9½Ñ¥™å½‘”€ôô9}!9¤%¹Ù…±¥‘…Ñ•I•…±Ñ¥µ•¥±Ñ•ÉI•ÍÕ±ÑÌ ¤ì($%É•ÑÕÉ¸ì(%ô(%¥˜€¡¡Ý¹‘Ñ°€˜˜€¡Ý%€ôô%}I1Q%5}%1QI}1=%ñðÝ%€ôô%}I1Q%5}%1QI}=9QaP¤¤ì($%¥˜€¡Ý9½Ñ¥™å½‘”€ôô	9}M1!9ñðÝ9½Ñ¥™å½‘”€ôô	9}%Q!9¤%¹Ù…±¥‘…Ñ•I•…±Ñ¥µ•¥±Ñ•ÉI•ÍÕ±ÑÌ ¤ì($%É•ÑÕÉ¸ì(%ô(%¥˜€¡¡Ý¹‘Ñ°€˜˜€¡Ý%€ôô%}I1Q%5}%1QI}MñðÝ%€ôô%}I1Q%5}%1QI}I`¤€˜˜Ý9½Ñ¥™å½‘”€ôô	9}1%-¤ì($%%¹Ù…±¥‘…Ñ•I•…±Ñ¥µ•¥±Ñ•ÉI•ÍÕ±ÑÌ ¤ì($%É•ÑÕÉ¸ì(%ô(%¥˜€¡¡Ý¹‘Ñ°€˜˜Ý9½Ñ¥™å½‘”€ôô	9}1%-¤ì($%ÍÝ¥Ñ €¡Ý%¤ì($%…Í”%}I1Q%5}%1QI}1Hè($$%±•…ÉI•…±Ñ¥µ•¥±Ñ•É½¹‘¥Ñ¥½¹Ì ¤ì($$%É•ÑÕÉ¸ì($%…Í”%}I1Q%5}%1QI}IU8è($$%MÑ…ÉÑI•…±Ñ¥µ•¥±Ñ•ÉM…¸ ¤ì($$%É•ÑÕÉ¸ì($%…Í”%}I1Q%5}%1QI}5I,èì($$%¥˜€ …µ}‰I•…±Ñ¥µ•¥±Ñ•ÉM…¹½µÁ±•Ñ”ñð€…•Ñ½Õµ•¹Ð ¤¤ì($$$%M•¹‘MÑ…ÑÕÍ5•ÍÍ…”¡0‹–#Ž¯¾òïš’sžÒ‹–º¢†3¾ò÷Ž
+K–º3’êŽ_Ž›Ž?ŽƒŽWŽŽˆ¤ì($$$%É•ÑÕÉ¸ì($$%ô($$%‰½½°¡…Í5…Ñ¡•‘1¥¹”€ô™…±Í”ì($$%‰½½°…±±5…Ñ¡•‘1¥¹•Í	½½­µ…É­•€ôÑÉÕ”ì($$%™½È€¡½¹ÍÐÍÑèéÍ¥é•}Ð±¥¹•%¹‘•à€èµ}ÙI•…±Ñ¥µ•¥±Ñ•É5…Ñ¡•Ì¤ì($$$%¥˜€¡±¥¹•%¹‘•à€øÍÑ…Ñ¥}…ÍÐñÍÑèéÍ¥é•}Ðø¡ÍÑèé¹Õµ•É¥}±¥µ¥ÑÌñ%¹Ðøèéµ…à ¤¤¤½¹Ñ¥¹Õ”ì($$$%¥˜€¡½¹ÍÐ½1¥¹”¨±¥¹”€ô•Ñ½Õµ•¹Ð ¤´ùµ}½1¥¹•5È¹•Ñ1¥¹” ($$$$%1½¥%¹Ð¡ÍÑ…Ñ¥}…ÍÐñ%¹Ðø¡±¥¹•%¹‘•à¤¤¤¤ì($$$$%¡…Í5…Ñ¡•‘1¥¹”€ôÑÉÕ”ì($$$$%¥˜€ …	½½­µ…É­•ÑÑ•È¡±¥¹”¤¹%Í	½½­µ…É­• ¤¤…±±5…Ñ¡•‘1¥¹•Í	½½­µ…É­•€ô™…±Í”ì($$$%ô($$%ô($$%¥˜€ …¡…Í5…Ñ¡•‘1¥¹”¤ì($$$%M•¹‘MÑ…ÑÕÍ5•ÍÍ…”¡0‹¢¦Ë–öOŽgŽ
+/¢†3Ž3ŽŽ
++ŽûŽoŽ
+OŽˆ¤ì($$$%É•ÑÕÉ¸ì($$%ô($$%½¹ÍÐ‰½½°Í•Ñ	½½­µ…É­Ì€ô€……±±5…Ñ¡•‘1¥¹•Í	½½­µ…É­•ì($$%™½È€¡½¹ÍÐÍÑèéÍ¥é•}Ð±¥¹•%¹‘•à€èµ}ÙI•…±Ñ¥µ•¥±Ñ•É5…Ñ¡•Ì¤ì($$$%¥˜€¡±¥¹•%¹‘•à€øÍÑ…Ñ¥}…ÍÐñÍÑèéÍ¥é•}Ðø¡ÍÑèé¹Õµ•É¥}±¥µ¥ÑÌñ%¹Ðøèéµ…à ¤¤¤½¹Ñ¥¹Õ”ì($$$%¥˜€¡½1¥¹”¨±¥¹”€ô•Ñ½Õµ•¹Ð ¤´ùµ}½1¥¹•5È¹•Ñ1¥¹” ($$$$%1½¥%¹Ð¡ÍÑ…Ñ¥}…ÍÐñ%¹Ðø¡±¥¹•%¹‘•à¤¤¤¤ì($$$$%	½½­µ…É­M•ÑÑ•È¡±¥¹”¤¹M•Ñ	½½­µ…É¬¡Í•Ñ	½½­µ…É­Ì¤ì($$$%ô($$%ô($$%Y¥•ÝÍ}I•‘É…Ü ¤ì($$%M•¹‘MÑ…ÑÕÍ5•ÍÍ…” ¡0‹¢¦Ë–öO¢†0€ˆ€¬ÍÑèéÑ½}ÝÍÑÉ¥¹œ¡µ}ÙI•…±Ñ¥µ•¥±Ñ•É5…Ñ¡•Ì¹Í¥é” ¤¤€¬0ˆƒ¢†3Ž»Ž{ŽóŽ
+¿Ž
+Hˆ€¬($$$$¡Í•Ñ	½½­µ…É­Ì€ü0‹¢¢·–ºkŽ_ŽûŽ_ŽŽˆ€è0‹¢ž¦f“Ž_ŽûŽ_ŽŽˆ¤¤¹}ÍÑÈ ¤¤ì($$%É•ÑÕÉ¸ì($%ô($%…Í”%}I1Q%5}%1QI}90è($$%¥˜€ …µ}‰I•…±Ñ¥µ•¥±Ñ•ÉM…¹Ñ¥Ù”¤É•ÑÕÉ¸ì($$$èé-¥±±Q¥µ•È¡•Ñ!Ý¹ ¤°%Q}I1Q%5}%1QI}M8¤ì($$$¬­µ}ÕI•…±Ñ¥µ•¥±Ñ•ÉQ½­•¸ì($$%¥˜€¡µ}ÁI•…±Ñ¥µ•¥±Ñ•ÉM•ÉÙ¥”¤µ}ÁI•…±Ñ¥µ•¥±Ñ•ÉM•ÉÙ¥”´ù…¹•° ¤ì($$%µ}‰I•…±Ñ¥µ•¥±Ñ•ÉM…¹Ñ¥Ù”€ô™…±Í”ì($$%¥˜€¡µ}¡Ý¹‘I•…±Ñ¥µ•¥±Ñ•É…¹•°¤€èéM¡½Ý]¥¹‘½Ü¡µ}¡Ý¹‘I•…±Ñ¥µ•¥±Ñ•É…¹•°°M]}!%¤ì($$%¥˜€¡µ}¡Ý¹‘I•…±Ñ¥µ•¥±Ñ•ÉIÕ¸¤€èéM¡½Ý]¥¹‘½Ü¡µ}¡Ý¹‘I•…±Ñ¥µ•¥±Ñ•ÉIÕ¸°M]}M!=\¤ì($$%µ}‰I•…±Ñ¥µ•¥±Ñ•É	…Ñ¡%¹±¥¡Ð€ô™…±Í”ì($$%µ}‰I•…±Ñ¥µ•¥±Ñ•É!…ÍA•¹‘¥¹	…Ñ €ô™…±Í”ì($$%µ}‰I•…±Ñ¥µ•¥±Ñ•ÉM…¹½µÁ±•Ñ”€ô™…±Í”ì($$%µ}ÁI•…±Ñ¥µ•¥±Ñ•ÉM…¹1¥¹”€ô¹Õ±±ÁÑÈì($$%µ}ÙI•…±Ñ¥µ•¥±Ñ•ÉA•¹‘¥¹	…Ñ ¹±•…È ¤ì($$%µ}ÙI•…±Ñ¥µ•¥±Ñ•ÉÁÁ•¹‘…¡•¥¹•ÉÁÉ¥¹ÑÌ¹±•…È ¤ì($$%µ}ÙI•…±Ñ¥µ•¥±Ñ•ÉÁÁ•¹‘…¡•5…Ñ¡•Ì¹±•…È ¤ì($$%µ}‰I•…±Ñ¥µ•¥±Ñ•ÉÁÁ•¹‘…¡•A•¹‘¥¹œ€ô™…±Í”ì($$%µ}‰I•…±Ñ¥µ•¥±Ñ•ÉÁÁ•¹‘…¡•Ñ¥Ù”€ô™…±Í”ì($$%¥˜€¡•Ñ½Õµ•¹Ð ¤¤•Ñ½Õµ•¹Ð ¤´ùµ}1…å½ÕÑ5È¹M•ÑI•…±Ñ¥µ•¥±Ñ•ÉY¥Í¥‰±•I…¹•Ì¡íô°™…±Í”¤ì($$%•ÑÑ¥Ù•Y¥•Ü ¤¹I•‘É…Ü ¤ì($$%•ÑÑ¥Ù•Y¥•Ü ¤¹‘©ÕÍÑMÉ½±±	…ÉÌ ¤ì($$%¥˜€¡µ}¡Ý¹‘I•…±Ñ¥µ•¥±Ñ•ÉMÑ…ÑÌ¤ì($$$%½¹ÍÐÍÑèéÝÍÑÉ¥¹œÍÑ…ÑÕÌ€ô0‹–›žBŽ
+K’â·š¶‹Ž_ŽûŽ_ŽŽ–:šZ–£¢†3Ž
+K¢†£ž’ëŽ_Ž›ŽŽûŽg¾ò#¦S’â·’â¢Ð€ˆ€¬($$$$%ÍÑèéÑ½}ÝÍÑÉ¥¹œ¡µ}ÙI•…±Ñ¥µ•¥±Ñ•É5…Ñ¡•Ì¹Í¥é” ¤¤€¬0ˆƒ¢†3¾ò$ˆì($$$$èéM•Ñ]¥¹‘½ÝQ•áÑ\¡µ}¡Ý¹‘I•…±Ñ¥µ•¥±Ñ•ÉMÑ…ÑÌ°ÍÑ…ÑÕÌ¹}ÍÑÈ ¤¤ì($$%ô($$%É•ÑÕÉ¸ì($%…Í”%}I1Q%5}%1QI}UQ=MI=10è($$%µ}‰I•…±Ñ¥µ•¥±Ñ•ÉÕÑ½MÉ½±°€ô€èéM•¹‘5•ÍÍ…•\¡µ}¡Ý¹‘I•…±Ñ¥µ•¥±Ñ•ÉÕÑ½MÉ½±°°	5}Q!,°€À°€À¤€ôô	MQ}!-ì($$%É•ÑÕÉ¸ì($%‘•™…Õ±Ðè‰É•…¬ì($%ô(%ô(%¥˜€¡µ}‰I•…±Ñ¥µ•¥±Ñ•É5½‘”€˜˜€¡Ý9½Ñ¥™å½‘”€ôô€ÀñðÝ9½Ñ¥™å½‘”€ôô5}I=5}5=UM¤¤ì($%¥˜€¡Ý%€ôô}%1=A8ñðÝ%€ôô}%1=A9}I=A=]8ñðÝ%€ôô}%11=M}=A8ñðÝ%€ôô}%1MY1=Mñð($$%Ý%€ôô}%11=MñðÝ%€ôô}]%91=MñðÝ%€ôô}%19\ñð($$%Ý%€ôô}a%Q10ñðÝ%€ôô}a%Q11%Q=IL¤ì($$%±½Í•I•…±Ñ¥µ•¥±Ñ•È ¤ì($%ô(%ô($¼¼ƒš’sžÒ‹ŽsŽŽ
+¿Ž
+çŽ/Ž
+'Ž¸]5}=559ƒŽ¿ŽgŽçŽ›Ž
+ÏŽÏŽsŽsŽŽ
+¿Ž
+ç¦kž~”($¼¼€ŒŒŒŒŒƒš’sžÒ‹ŽsŽŽ
+¿Ž
+ç–›žBŽ¿ŽŽóŽ¯ŽCŽó–ÓŽ¸]¥¹‘½ÝAÉ½ŒƒŽ¯¦nžÒŽgŽ
+/ŽïŽŽ3Ž
+çŽ{ŽóŽ#Ž/Ž
+(%¥˜ µ}Q½½±‰…È¹•ÑM•…É¡!Ý¹ ¤€˜˜¡Ý¹‘Ñ°€ôôµ}Q½½±‰…È¹•ÑM•…É¡!Ý¹ ¤€¥ì($%ÍÝ¥Ñ  Ý9½Ñ¥™å½‘”€¥ì($%…Í”	9}MQ=ULè($$%µ}¹ÕÉÉ•¹Ñ½ÕÌ€ô}MI!}	=`ì($$%‰É•…¬ì($%…Í”	9}-%11=ULè($%ì($$%µ}¹ÕÉÉ•¹Ñ½ÕÌ€ô€Àì($$$¼¿ŽWŽ
+§ŽóŽ
+¯Ž
+çŽ3Ž¿ŽkŽ
+3ŽŽ£Ž7Ž¯š’sžÒ‹Ž
+·ŽóŽ¯Ž_Ž›Ž_ŽûŽŽ($$$¼¿š’sžÒ‹Ž
+·ŽóŽ¿ŽóŽ'Ž
+K–>[–ú\($$%ÍÑèéÝÍÑÉ¥¹œ%ÍÑÉQ•áÐì($$%¥˜ µ}Q½½±‰…È¹•ÑM•…É¡-•ä¡ÍÑÉQ•áÐ¤€¤$¼¿Ž
+·ŽóšZ–¶_–"_Ž3ŽŽ
+,($$%ì($$$$¼¿š’sžÒ‹Ž
+·ŽóŽ
+Kžfï¦2È($$$%¥˜ ÍÑÉQ•áÐ¹±•¹Ñ  ¤€ð}5a}AQ €¥ì($$$$%M•…É¡-•åÝ½É‘5…¹…•È ¤¹‘‘Q½M•…É¡-•åÉÈ ÍÑÉQ•áÐ¹}ÍÑÈ ¤€¤ì($$$%ô($$$%•ÑÑ¥Ù•Y¥•Ü ¤¹µ}ÍÑÉÕÉM•…É¡-•ä€ôÍÑèéµ½Ù”¡ÍÑÉQ•áÐ¤ì($$$%•ÑÑ¥Ù•Y¥•Ü ¤¹µ}‰ÕÉM•…É¡UÁ‘…Ñ”€ôÑÉÕ”ì($$$%•ÑÑ¥Ù•Y¥•Ü ¤¹¡…¹•ÕÉI••áÀ ¤ì($$%ô($$%‰É•…¬ì($%ô($%‘•™…Õ±Ðè($$%‰É•…¬ì($%ô($%É•ÑÕÉ¸ì$¼¼	9}M1!9 Ä¤ƒŽ3Ž
+‹Ž
+¿Ž
+ïŽ§Ž³ŽóŽ
+ÿŽ£¢ª“¢ª7ŽWŽ
+3Ž«ŽŽ
+#ŽŽ¯ŽOŽOŽŸš*sŽGŽ
+/¾ò!É•ØÄààØƒŽ»–V?¦†3Ž»š*sšr³–¾ûž¶[¾ò$(%ô((%ÍÝ¥Ñ  Ý9½Ñ¥™å½‘”€¥ì($¼¨ƒŽ‡Ž/Ž—ŽóŽ/Ž
+'Ž»Ž‡ŽŽ
+ïŽóŽ
+à€¨¼(%…Í”€Àè(%…Í”5}I=5}5=UMè€¼¼€ÈÀÀØ¸ÀÔ¸Ää•¹Ñ„ƒŽ{Ž
+›Ž
+çŽ/Ž
+'–FóŽÏŽƒŽWŽ
+3Ž–‚Ó–B ($$¼¿Ž
+›Ž
+ŽÏŽ'Ž
+›–"Ž
++šnÿŽ ($%¥˜ Ý%€´%5}M1]%9=\€øô€À€˜˜Ý%€´%5}M1]%9=\€ðµ}ÁM¡…É•…Ñ„´ùµ}Í9½‘•Ì¹µ}¹‘¥ÑÉÉ9Õ´€¥ì($$%Ñ¥Ù…Ñ•É…µ•]¥¹‘½Ü µ}ÁM¡…É•…Ñ„´ùµ}Í9½‘•Ì¹µ}Á‘¥ÑÉÉmÝ%€´%5}M1]%9=]t¹•Ñ!Ý¹ ¤€¤ì($%ô($$¼¿šr¢þG’öÿŽŽŽWŽ
+‡Ž
+“Ž¬($%•±Í”¥˜ Ý%€´%5}M15IT€øô€À€˜˜Ý%€´%5}M15IT€ð€äää¥ì($$$¼¨ƒš2–ºkŽWŽ
+‡Ž
+“Ž¯Ž3¦Z/Ž/Ž
+3Ž›ŽŽ
+/Ž/¢ªÿŽçŽ
+,€¨¼($$%½¹ÍÐ5IU¥±”5ITì($$%‘¥Ñ%¹™¼¡•­‘¥Ñ%¹™¼ì($$%5IT¹•Ñ‘¥Ñ%¹™¼¡Ý%€´%5}M15IT°€™¡•­‘¥Ñ%¹™¼¤ì($$%M1½…‘%¹™¼Í1½…‘%¹™¼¡¡•­‘¥Ñ%¹™¼¹µ}ÍéA…Ñ °¡•­‘¥Ñ%¹™¼¹µ}¹¡…É½‘”°™…±Í”¤ì($$%•Ñ½Õµ•¹Ð ¤´ùµ}½¥±•=Á•É…Ñ¥½¸¹¥±•1½… €™Í1½…‘%¹™¼€¤ì$¼¼%=Ð¸€€ä°€ÈÀÀÐ•¹Ñ„ƒ–Ç¦k¦Z‹šVÃ–2X($%ô($$¼¿šr¢þG’öÿŽŽŽWŽ
+§Ž¯ŽŽð($%•±Í”¥˜ Ý%€´%5}M1=A9=1H€øô€À€˜˜Ý%€´%5}M1=A9=1H€ð€äää¥ì($$$¼¿ŽWŽ
+§Ž¯ŽŽó–>[–ú\($$%½¹ÍÐ5IU½±‘•È5IU½±‘•Èì($$%1A]MQHÁÍé½±‘•ÉA…Ñ €ô5IU½±‘•È¹•ÑA…Ñ  Ý%€´%5}M1=A9=1H€¤ì(($$$¼½MÑ½¹•”°€ÈÀÀÄ¼ÄÈ¼ÈÄU9ŽŸŽŽ
+3ŽÃš:—žÚkŽ
+K¢¦›ŽÿŽ
+,($$%9•Ñ½¹¹•Ð ÁÍé½±‘•ÉA…Ñ €¤ì(($$$¼¿Ž3ŽWŽ
+‡Ž
+“Ž¯Ž
+K¦Z/Ž?Ž7ŽŽ
+“Ž
+‹Ž·Ž
+À($$%M1½…‘%¹™¼Í1½…‘%¹™¼¡0ˆˆ°=}UQ=QP°™…±Í”¤ì($$%½¥±•=Á•É…Ñ¥½¸˜½=À€ô•Ñ½Õµ•¹Ð ¤´ùµ}½¥±•=Á•É…Ñ¥½¸ì($$%ÍÑèéÙ•Ñ½ÈñÍÑèéÝÍÑÉ¥¹œø™¥±•Ìì($$%¥˜ ½=À¹=Á•¹¥±•¥…±½œ¡•Ñ!Ý¹ ¤°ÁÍé½±‘•ÉA…Ñ °€™Í1½…‘%¹™¼°™¥±•Ì¤€¥ì($$$%Í1½…‘%¹™¼¹¥±•A…Ñ €ô™¥±•ÍlÁt¹}ÍÑÈ ¤ì($$$$¼¿¦Z/Ž<($$$%½=À¹¥±•1½… €™Í1½…‘%¹™¼€¤ì(($$$$¼¼ƒšZÃŽŽ«žÞ£¦nŽ
+›Ž
+ŽÏŽ'Ž
+›Ž
+K¢Öß–.T($$$%Í¥é•}Ð¹M¥é”€ô™¥±•Ì¹Í¥é” ¤ì($$$%™½È Í¥é•}Ð˜€ô€Äì˜€ð¹M¥é”ì˜¬¬€¥ì($$$$%Í1½…‘%¹™¼¹¥±•A…Ñ €ô™¥±•Ím™t¹}ÍÑÈ ¤ì($$$$%½¹ÑÉ½±QÉ…äèé=Á•¹9•Ý‘¥Ñ½È }ÁÁ%¹ÍÑ…¹” ¤°•Ñ!Ý¹ ¤°Í1½…‘%¹™¼°¹Õ±±ÁÑÈ°ÑÉÕ”€¤ì($$$%ô($$%ô($%ô($$¼¿ŽwŽ»’î[Ž
+ÏŽ{ŽÏŽ$($%•±Í•ì($$$¼¿ŽOŽ—ŽóŽ¯ŽWŽ
+§ŽóŽ
+¯Ž
+çŽ
+Kžžï–.WŽ_Ž›Ž+Ž<($$%¥˜ Ý%€„ô}MI!}	=`€˜˜µ}¹ÕÉÉ•¹Ñ½ÕÌ€ôô}MI!}	=`€¤ì($$$$èéM•Ñ½ÕÌ •ÑÑ¥Ù•Y¥•Ü ¤¹•Ñ!Ý¹ ¤€¤ì($$%ô(($$$¼¼ƒŽ
+ÏŽ{ŽÏŽ'Ž
+ÏŽóŽ'Ž¯Ž
+#Ž
+/–›žBš2¿Ž
++–"ŽD($$$¼¼%5…ä€Ää°€ÈÀÀØ•¹Ñ„ƒ’â+’ö7ŽOŽŽ#Ž
+Kšâ‡Žd($$$¼¼%)Õ°¸€Ü°€ÈÀÀÜ•¹Ñ„ƒ’â+’ö7ŽOŽŽ#Ž
+K–ºkšVÃŽ¬($$%•Ñ½Õµ•¹Ð ¤´ù!…¹‘±•½µµ…¹ €¡Õ¹Ñ¥½¹½‘”¤¡Ý%ð€À¤€¤ì($%ô($%‰É•…¬ì($¼¨ƒŽ
+‹Ž
+¿Ž
+ïŽ§Ž³ŽóŽ
+ÿŽ/Ž
+'Ž»Ž‡ŽŽ
+ïŽóŽ
+à€¨¼(%…Í”€Äè($%ì($$$¼¿ŽOŽ—ŽóŽ¯ŽWŽ
+§ŽóŽ
+¯Ž
+çŽ
+Kžžï–.WŽ_Ž›Ž+Ž<($$%¥˜ Ý%€„ô}MI!}	=`€˜˜µ}¹ÕÉÉ•¹Ñ½ÕÌ€ôô}MI!}	=`€¤($$$$èéM•Ñ½ÕÌ •ÑÑ¥Ù•Y¥•Ü ¤¹•Ñ!Ý¹ ¤€¤ì(($$%Õ¹Ñ¥½¹½‘”¹Õ¹½‘”€ô-•å	¥¹èé•ÑÕ¹½‘” ($$$%Ý%°($$$%µ}ÁM¡…É•…Ñ„´ùµ}½µµ½¸¹µ}Í-•å	¥¹¹µ}¹-•å9…µ•ÉÉ9Õ´°($$$%µ}ÁM¡…É•…Ñ„´ùµ}½µµ½¸¹µ}Í-•å	¥¹¹µ}Á-•å9…µ•ÉÈ($$$¤ì($$%•Ñ½Õµ•¹Ð ¤´ù!…¹‘±•½µµ…¹ €¡Õ¹Ñ¥½¹½‘”¤¡¹Õ¹½‘”ð}I=5-e	=I¤€¤ì($%ô($%‰É•…¬ì(%‘•™…Õ±Ðè($%‰É•…¬ì(%ô((%É•ÑÕÉ¸ì)ô((¼¼'Ž
+·ŽóŽ¿ŽóŽ'¾òkŽ‡Ž/Ž—ŽóŽCŽó¦‚–ê<(¼¼%M•ÁÐ¸ÄÐ°€ÈÀÀÀ)•ÁÉ¼¹½Ñ”èƒŽ‡Ž/Ž—ŽóŽCŽóŽ»¦‚žn»Ž»Ž
+·ŽŽ_Ž
+ßŽŸŽÏŽ
+¦‚žV«¢¢·–ºkŽ«Ž§Ž¿’î—’â/ŽŸ¢†3ŽŽ›ŽŽ
+/Ž
+'Ž_Ž(¼¼%M•ÁÐ¸ÄØ°€ÈÀÀÀ)•ÁÉ¼¹½Ñ”èƒŽ
+‹Ž
+“Ž
+ÏŽÏŽ£Ž»¦Z‹¦’îcŽGŽ½M¡…É•…Ñ…}¹•ÜÈ¹ÁÃŽWŽ
+‡Ž
+“Ž¯ŽŸ¢†3ŽŽ›ŽŽ
+,(¼¼$ÈÀÄÀ¼Ô¼ÄØ%U¡¤'–.WžjŽ¯’ösš"CŽgŽ
+/šžcŽ¯–’'šnÐ)Ù½¥‘¥Ñ]¹èé%¹¥Ñ5•¹Ô !59T¡5•¹Ô°U%9PÕA½Ì°	==0™MåÍÑ•µ5•¹Ô€¤)ì(%¥¹Ð$$%5•¹Õ%Ñ•µÌì(%¥¹Ð$$%¹A½Ìì(%U%9P$%™Õ±…Ìì(%¥¹Ð$$%¤ì(%!59T$%¡5•¹ÕA½ÁUÀì((%59U%9<µ¤€ôìÍ¥é•½˜¡µ¤¤ôì(%µ¤¹™5…Í¬€ô5%5}MQe1ì(%µ¤¹‘ÝMÑå±”€ô59M}!-=I	5@ì(%M•Ñ5•¹Õ%¹™¼¡¡5•¹Ô°€™µ¤¤ì((%¥˜ ¡5•¹Ô€ôô€èé•ÑMÕ‰5•¹Ô €èé•Ñ5•¹Ô •Ñ!Ý¹ ¤€¤°ÕA½Ì€¤($$˜˜€…™MåÍÑ•µ5•¹Ô€¥ì($$¼¼ƒš–‚Ç–>[–ú\($%½¹ÍÐ½µµ½¹M•ÑÑ¥¹}5…¥¹5•¹Ô¨%Á5•¹Ô€ô€™µ}ÁM¡…É•…Ñ„´ùµ}½µµ½¸¹µ}Í5…¥¹5•¹Ôì($%½¹ÍÐ5…¥¹5•¹Ô¨%5…¥¹5•¹Ôì($%¥¹Ð$$%¹%‘áMÑÈì($%¥¹Ð$$%¹%‘á¹ì($%¥¹Ð$$%¹1Øì($%ÍÑèéÙ•Ñ½Èñ!59Tø%¡MÕ‰5•¹Ôì($%Ý¡…É}ÐÑµÁ5•¹Õ9…µ•m5a}5%9}59U}95}18¬Åtì($%½¹ÍÐÝ¡…É}Ð€©Á5•¹Õ9…µ”ì(($%¹%‘áMÑÈ€ôÁ5•¹Ô´ùµ}¹5•¹ÕQ½Á%‘ámÕA½Ítì($%¹%‘á¹€ô€¡ÕA½Ì€ð5a}5%959U}Q=@¤€üÁ5•¹Ô´ùµ}¹5•¹ÕQ½Á%‘ámÕA½Ì¬Åt€è€´Äì($%¥˜€¡¹%‘á¹€ð€À¤ì($$%¹%‘á¹€ôÁ5•¹Ô´ùµ}¹5…¥¹5•¹Õ9Õ´ì($%ô(($$¼¼ƒŽ‡Ž/Ž—Žðƒ–"wšr–2X($%µ}5•¹ÕÉ…Ý•È¹I•Í•Ñ½¹Ñ•¹ÑÌ ¤ì($%5•¹Õ%Ñ•µÌ€ô€èé•Ñ5•¹Õ%Ñ•µ½Õ¹Ð ¡5•¹Ô€¤ì($%™½È ¤€ô5•¹Õ%Ñ•µÌ€´€Äì¤€øô€Àì¤´´€¥ì($$$èé•±•Ñ•5•¹Ô ¡5•¹Ô°¤°5}	eA=M%Q%=8€¤ì($%ô(($$¼¼ƒŽ‡Ž/Ž—Žó’ösš"@($%¡MÕ‰5•¹Ô¹ÁÕÍ¡}‰…¬ ¡5•¹Ô€¤ì($%¹1Ø€ô€Äì($%¥˜€¡Á5•¹Ô´ùµ}5…¥¹5•¹ÕQ‰±m¹%‘áMÑÉt¹µ}¹QåÁ”€ôôQ}MA%0¤ì($$%¹1Ø€ô€Àì($$%¹%‘áMÑÈ´´ì($%ô($%™½È€¡¤€ô¹%‘áMÑÈ€¬€Äì¤€ð¹%‘á¹ì¤¬¬¤ì($$%5…¥¹5•¹Ô€ô€™Á5•¹Ô´ùµ}5…¥¹5•¹ÕQ‰±m¥tì($$%¥˜€¡5…¥¹5•¹Ô´ùµ}¹1•Ù•°€„ô¹1Ø¤ì($$$%¹1Ø€ô5…¥¹5•¹Ô´ùµ}¹1•Ù•°ì($$$%¥˜€¡¡MÕ‰5•¹Ô¹Í¥é” ¤€ð€¡Í¥é•}Ð¥¹1Ø¤ì($$$$$¼¼ƒ’þw¢¶Ü($$$$%‰É•…¬ì($$$%ô($$$%¡5•¹Ô€ô¡MÕ‰5•¹Õm¹1Ø´Åtì($$%ô($$%ÍÝ¥Ñ €¡5…¥¹5•¹Ô´ùµ}¹QåÁ”¤ì($$%…Í”Q}9=è($$$%¡5•¹ÕA½ÁUÀ€ô€èéÉ•…Ñ•A½ÁÕÁ5•¹Ô ¤ì($$$%¥˜€¡5…¥¹5•¹Ô´ùµ}¹Õ¹Œ€„ô€À€˜˜5…¥¹5•¹Ô´ùµ}Í9…µ•lÁt€ôô0pÀœ¤ì($$$$$¼¼ƒŽ
+çŽ#Ž«ŽÏŽ
+ÃŽŽóŽ[Ž¯Ž/Ž
+'¢ª·Žÿ¢úóŽü($$$$%ÝÍ¹Áå}Ì¡ÑµÁ5•¹Õ9…µ”°ÍÑèéÍ¥é”¡ÑµÁ5•¹Õ9…µ”¤°1L 5…¥¹5•¹Ô´ùµ}¹Õ¹Œ€¤°}QIU9Q¤ì($$$$%Á5•¹Õ9…µ”€ôÑµÁ5•¹Õ9…µ”ì($$$%õ•±Í•ì($$$$%Á5•¹Õ9…µ”€ô5…¥¹5•¹Ô´ùµ}Í9…µ”ì($$$%ô($$$%µ}5•¹ÕÉ…Ý•È¹5åÁÁ•¹‘5•¹Ô ¡5•¹Ô°5}	eA=M%Q%=8ð5}MQI%9ð5}A=AU@°€¡U%9Q}AQH¥¡5•¹ÕA½ÁUÀ€°($$$$%Á5•¹Õ9…µ”°5…¥¹5•¹Ô´ùµ}Í-•ä€¤ì($$$%¥˜€¡¡MÕ‰5•¹Ô¹Í¥é” ¤€ø€¡Í¥é•}Ð¥¹1Ø¤ì($$$$%¡MÕ‰5•¹Õm¹1Ùt€ô¡5•¹ÕA½ÁUÀì($$$%ô($$$%•±Í”ì($$$$%¡MÕ‰5•¹Ô¹ÁÕÍ¡}‰…¬ ¡5•¹ÕA½ÁUÀ€¤ì($$$%ô($$$%‰É•…¬ì($$%…Í”Q}1è($$$%%¹¥Ñ5•¹Õ}Õ¹Ñ¥½¸ ¡5•¹Ô°5…¥¹5•¹Ô´ùµ}¹Õ¹Œ°5…¥¹5•¹Ô´ùµ}Í9…µ”°5…¥¹5•¹Ô´ùµ}Í-•ä€¤ì($$$%‰É•…¬ì($$%…Í”Q}MAIQ=Hè($$$%µ}5•¹ÕÉ…Ý•È¹5åÁÁ•¹‘5•¹ÕM•À ¡5•¹Ô°5}	eA=M%Q%=8ð5}MAIQ=H°€À°¹Õ±±ÁÑÈ€¤ì($$$%‰É•…¬ì($$%…Í”Q}MA%0è($$$%‰½½°%‰%¹1¥ÍÐì$$¼¼ƒŽ«Ž
+çŽ#Ž0Ç–/’î—’â+ŽŽ
+,($$$%‰%¹1¥ÍÐ€ô%¹¥Ñ5•¹Õ}MÁ•¥…° ¡5•¹Ô°5…¥¹5•¹Ô´ùµ}¹Õ¹Œ€¤ì($$$$¼¼ƒŽ«Ž
+çŽ#Ž3ž‡Ž–‚Ó–B#Ž»–›žB($$$$¼¿–"–&ËžÞkŽ¯–nËŽûŽ
+3ŽŽ/Ž“Ž«Ž
+çŽ#Ž«Ž\ƒŽ«Ž
+'ŽÀƒš²‡Ž»–"–&ËžÞkŽ
+KŽ
+çŽ
+·ŽŽ\($$$%¥˜€ …‰%¹1¥ÍÐ€˜˜($$$$%¤€¬€Ä€ð¹%‘á¹€˜˜($$$$%Q}MAIQ=H€ôôÁ5•¹Ô´ùµ}5…¥¹5•¹ÕQ‰±m¤€¬€Åt¹µ}¹QåÁ”€˜˜($$$$%5…¥¹5•¹Ô´ùµ}¹1•Ù•°€ôôÁ5•¹Ô´ùµ}5…¥¹5•¹ÕQ‰±m¤€¬€Åt¹µ}¹1•Ù•°€˜˜($$$$$¡¤€ôô¹%‘áMÑÈ€¬€Äñð€ À€ð¤€˜˜Q}MAIQ=H€ôôÁ5•¹Ô´ùµ}5…¥¹5•¹ÕQ‰±m¤€´€Åt¹µ}¹QåÁ”€˜˜5…¥¹5•¹Ô´ùµ}¹1•Ù•°€ôôÁ5•¹Ô´ùµ}5…¥¹5•¹ÕQ‰±m¤€´€Åt¹µ}¹1•Ù•°¤¤¤ì($$$$$%¤¬¬ì$$¼¼ƒŽ
+çŽ
+·ŽŽ\($$$%ô($$$%‰É•…¬ì($$%ô($%ô($%¥˜€¡¹1Ø€ø€À¤ì($$$¼¼ƒŽ³ŽgŽ¯Ž3š"ïŽŽ›ŽŽ«Ž($$%¡5•¹Ô€ô¡MÕ‰5•¹ÕlÁtì($%ô($$¼¼ƒ–¶CŽ»ž‡Ž¢¢·–ºiMÕ‰5•¹×Ž¹•Í…‰±”($%¡•­É••MÕ‰5•¹Ô •Ñ!Ý¹ ¤°¡5•¹Ô°ÕA½Ì€¤ì(%ô((¼½ €ÈÀÀÈ¸ÀÄ¸ÄÐei-$ƒ–6Ã–"ßŽ_Ž³ŽOŽ—ŽóŽ
+IAÉ¥¹ÑAÉ•Ù¥•ßŽ¯ž.³ž®/ŽWŽoŽŽOŽ£Ž¯Ž
+#Ž
+/–’'šnÐ(¼¼%¥˜€¡µ}ÁAÉ¥¹ÑAÉ•Ù¥•Ü¤%É•ÑÕÉ¸ì$¼¼'–6Ã–"ßŽ_Ž³ŽOŽ—ŽóŽ‹ŽóŽ'Ž«Ž
+'š:K¦f“Ž¾ò#Ž+ŽwŽ
+'Ž?š:K¦f“Ž_Ž«Ž?Ž›Ž
+ŽŽŽ£šwŽŽ
+OŽƒŽGŽ§Ž–þ×Ž»ŽŽ
+¾ò$(($¼¨ƒš¦¢÷Ž3–"§žR£–>¿¢÷Ž/Ž§ŽŽ/ŽŽŽ
+ŸŽŽ
+¿ž*Ûš/Ž/Ž§ŽŽ/Ž
+K’âš.³ŽŽ
+ŸŽŽ
+¼€¨¼(%5•¹Õ%Ñ•µÌ€ô€èé•Ñ5•¹Õ%Ñ•µ½Õ¹Ð ¡5•¹Ô€¤ì(%™½È€¡¹A½Ì€ô€Àì¹A½Ì€ð5•¹Õ%Ñ•µÌì¹A½Ì¬¬¤ì($%Õ¹Ñ¥½¹½‘”%¥€ô€¡Õ¹Ñ¥½¹½‘”¤èé•Ñ5•¹Õ%Ñ•µ%¡¡5•¹Ô°¹A½Ì¤ì($%¥˜€¡ÍÑ…Ñ¥}…ÍÐñU%9Pø¡¥¤€ôôM}=Ae}=U59Q}%195ñð($$%ÍÑ…Ñ¥}…ÍÐñU%9Pø¡¥¤€ôôM}=Ae}=U59Q}U11}AQ ¤ì($$%½¹Ñ¥¹Õ”ì($%ô($$¼¨ƒš¦¢÷Ž3–"§žR£–>¿¢÷Ž/¢ªÿŽçŽ
+,€¨¼($$¼¼%)…¸¸€€à°€ÈÀÀØ•¹Ñ„ƒš¦¢÷Ž3šr'–*çŽ«–‚Ó–B#Ž¯Ž¿šb;ž’ëžjŽ¯–7¢¢·–ºkŽ_Ž«ŽŽ
+#ŽŽ¯ŽgŽ
+/¾ò8($%¥˜ €„%ÍÕ¹¹…‰±” •Ñ½Õµ•¹Ð ¤°µ}ÁM¡…É•…Ñ„°¥€¤€¥ì($$%™Õ±…Ì€ô5}	e=559ð5}%M	1ì($$$èé¹…‰±•5•¹Õ%Ñ•´¡¡5•¹Ô°¥°™Õ±…Ì¤ì($%ô(($$¼¨ƒš¦¢÷Ž3ŽŽ
+ŸŽŽ
+¿ž*Ûš/Ž/¢ªÿŽçŽ
+,€¨¼($%¥˜ %ÍÕ¹¡•­• •Ñ½Õµ•¹Ð ¤°µ}ÁM¡…É•…Ñ„°¥€¤€¥ì($$%™Õ±…Ì€ô5}	e=559ð5}!-ì($$$èé¡•­5•¹Õ%Ñ•´¡¡5•¹Ô°¥°™Õ±…Ì¤ì($%ô($$¼¨•±Í•ì($$%™Õ±…Ì€ô5}	e=559ð5}U9!-ì($%ô($$¨¼(%ô((%É•ÑÕÉ¸ì)ô((¼¨„'¦k–âãŽ
+ÏŽ{ŽÏŽ$¡MÁ•¥…³’î—–’X§Ž»Ž‡Ž/Ž—ŽóŽãŽ»¢þ÷–*€(¨¼)Ù½¥‘¥Ñ]¹èé%¹¥Ñ5•¹Õ}Õ¹Ñ¥½¸¡!59T¡5•¹Ô°Õ¹Ñ¥½¹½‘”•Õ¹Œ°½¹ÍÐÝ¡…É}Ð¨ÁÍé9…µ”°½¹ÍÐÝ¡…É}Ð¨ÁÍé-•ä¤)ì(%½¹ÍÐÝ¡…É}Ð¨ÁÍ9…µ”€ô¹Õ±±ÁÑÈì($¼¨ƒŽ‡Ž/Ž—ŽóŽ§ŽgŽ¯Ž»’ösš"@€¨¼($¼¼ƒŽ
+¯Ž
+çŽ
+ÿŽƒŽ‡Ž/Ž—Žð(%¥˜€¡•Õ¹Œ€ôô}59U}I	UQQ=8($€ñð€¡•Õ¹Œ€øô}UMQ59U|Ä€˜˜•Õ¹Œ€ðô}UMQ59U|ÈÐ¤¤ì($%¥¹Ð¨ì($$¼¼'–>ÏŽ
+¿Ž«ŽŽ
+¿Ž‡Ž/Ž—Žð($%¥˜€¡•Õ¹Œ€ôô}59U}I	UQQ=8¤ì($$%¨€ôUMQ59U}%9a}=I}I	UQQ=9U@ì($%ô($%•±Í”ì($$%¨€ô•Õ¹Œ€´}UMQ59U}	Mì($%ô(($%¥¹Ð¹±…œ€ô5}	eA=M%Q%=8ð5}MQI%9ð5}Ieì($%¥˜ µ}ÁM¡…É•…Ñ„´ùµ}½µµ½¸¹µ}ÍÕÍÑ½µ5•¹Ô¹µ}¹ÕÍÑ5•¹Õ%Ñ•µ9ÕµÉÉm©t€ø€À€¥ì($$%¹±…œ€ô5}	eA=M%Q%=8ð5}MQI%9ì($%ô($%]!H‰Õ™l5a}UMQ=5}59U}95}18€¬€Ätì($%µ}5•¹ÕÉ…Ý•È¹5åÁÁ•¹‘5•¹Ô ¡5•¹Ô°¹±…œ°($$%•Õ¹Œ°•Ñ½Õµ•¹Ð ¤´ùµ}Õ¹1½½­ÕÀ¹ÕÍÑµ•¹ÔÉ9…µ” ¨°‰Õ˜°¥¹Ð¡ÍÑèéÍ¥é”¡‰Õ˜¤¤€¤°ÁÍé-•ä€¤ì(%ô($¼¼ƒŽ{Ž
+¿Ž´(%•±Í”¥˜€¡•Õ¹Œ€øô}UMI5I=|À€˜˜•Õ¹Œ€ð}UMI5I=|À€¬€¡¥¹Ð¥5a}UMQ5I<¤ì($%5…É½I•Œ€©µÀ€ô€™µ}ÁM¡…É•…Ñ„´ùµ}½µµ½¸¹µ}Í5…É¼¹µ}5…É½Q…‰±•m•Õ¹Œ€´}UMI5I=|Átì($%¥˜€¡µÀ´ù%Í¹…‰±• ¤¤ì($$%ÁÍ9…µ”€ôµÀ´ùµ}Íé9…µ•lÁt€üµÀ´ùµ}Íé9…µ”€èµÀ´ùµ}Íé¥±”ì($$%µ}5•¹ÕÉ…Ý•È¹5åÁÁ•¹‘5•¹Ô ¡5•¹Ô°5}	eA=M%Q%=8ð5}MQI%9°($$$%•Õ¹Œ°ÁÍ9…µ”°ÁÍé-•ä€¤ì($%ô($%•±Í”ì($$%ÁÍ9…µ”€ô0ˆ´´Õ¹‘•™¥¹•µ…É¼€´´ˆì($$%µ}5•¹ÕÉ…Ý•È¹5åÁÁ•¹‘5•¹Ô ¡5•¹Ô°5}	eA=M%Q%=8ð5}MQI%9ð5}Ie°($$$%•Õ¹Œ°ÁÍ9…µ”°ÁÍé-•ä€¤ì($%ô(%ô($¼¼ƒŽ_Ž§Ž
+ÃŽ
+“ŽÏŽ
+ÏŽ{ŽÏŽ$(%•±Í”¥˜€¡•Õ¹Œ€øô}A1U=559}%IMP€˜˜•Õ¹Œ€ð}A1U=559}1MP¤ì($%]!HÍé1…‰•±lÈÔÙtì($%¥˜ €À€ð)…­5…¹…•Èèé•Ñ%¹ÍÑ…¹” ¤´ù•Ñ½µµ…¹‘9…µ” •Õ¹Œ°Íé1…‰•°°¥¹Ð¡ÍÑèéÍ¥é”¡Íé1…‰•°¤¤€¤€¥ì($$%µ}5•¹ÕÉ…Ý•È¹5åÁÁ•¹‘5•¹Ô ¡5•¹Ô°5}	eA=M%Q%=8ð5}MQI%9°($$$%•Õ¹Œ°Íé1…‰•°°ÁÍé-•ä°($$$%QIU°•Õ¹Œ€¤ì($%õ•±Í•ì($$$¼¼¹½Ð™½Õ¹($$%ÁÍ9…µ”€ô0ˆ´´Õ¹‘•™¥¹•Á±Õ¥¸½µµ…¹€´´ˆì($$%µ}5•¹ÕÉ…Ý•È¹5åÁÁ•¹‘5•¹Ô ¡5•¹Ô°5}	eA=M%Q%=8ð5}MQI%9ð5}Ie°($$$%•Õ¹Œ°ÁÍ9…µ”°ÁÍé-•ä€¤ì($%ô(%õ•±Í•ì($%ÍÝ¥Ñ €¡•Õ¹Œ¤ì($%…Í”}I-e5I<è($%…Í”}MY-e5I<è($%…Í”}1=-e5I<è($%…Í”}a-e5I<è($$%M•Ñ5•¹ÕÕ¹M•° ¡5•¹Ô°•Õ¹Œ°ÁÍé-•ä°($$$$…µ}ÁM¡…É•…Ñ„´ùµ}Í±…Ì¹µ}‰I•½É‘¥¹-•å5…É¼¤ì($$%‰É•…¬ì($%…Í”}MA1%Q}Xè($$%M•Ñ5•¹ÕÕ¹M•° ¡5•¹Ô°•Õ¹Œ°ÁÍé-•ä°($$$%µ}MÁ±¥ÑÑ•É]¹¹•Ñ±±MÁ±¥ÑI½ÝÌ ¤€ôô€Ä€¤ì($$%‰É•…¬ì($%…Í”}MA1%Q} è($$%M•Ñ5•¹ÕÕ¹M•° ¡5•¹Ô°•Õ¹Œ°ÁÍé-•ä°($$$%µ}MÁ±¥ÑÑ•É]¹¹•Ñ±±MÁ±¥Ñ½±Ì ¤€ôô€Ä€¤ì($$%‰É•…¬ì($%…Í”}MA1%Q}Y è($$%M•Ñ5•¹ÕÕ¹M•° ¡5•¹Ô°•Õ¹Œ°ÁÍé-•ä°($$$%µ}MÁ±¥ÑÑ•É]¹¹•Ñ±±MÁ±¥ÑI½ÝÌ ¤€ôô€Äñðµ}MÁ±¥ÑÑ•É]¹¹•Ñ±±MÁ±¥Ñ½±Ì ¤€ôô€Ä€¤ì($$%‰É•…¬ì($%…Í”}Q	}1=M=Q!Hè($$%M•Ñ5•¹ÕÕ¹M•° ¡5•¹Ô°•Õ¹Œ°ÁÍé-•ä°($$$%µ}ÁM¡…É•…Ñ„´ùµ}½µµ½¸¹µ}ÍQ…‰	…È¹µ}‰¥ÍÁQ…‰]¹€„ô€À€¤ì($$%‰É•…¬ì($%…Í”}Q=A5=MPè($$%M•Ñ5•¹ÕÕ¹M•° ¡5•¹Ô°•Õ¹Œ°ÁÍé-•ä°($$$$ ¡]=I¤èé•Ñ]¥¹‘½Ý1½¹AÑÈ •Ñ!Ý¹ ¤°]1}aMQe1€¤€˜]M}a}Q=A5=MP¤€ôô€À€¤ì($$%‰É•…¬ì($%…Í”}	%9}]%9=\è($$%M•Ñ5•¹ÕÕ¹M•° ¡5•¹Ô°•Õ¹Œ°ÁÍé-•ä°($$$$ …µ}ÁM¡…É•…Ñ„´ùµ}½µµ½¸¹µ}ÍQ…‰	…È¹µ}‰¥ÍÁQ…‰]¹($$$%ñðµ}ÁM¡…É•…Ñ„´ùµ}½µµ½¸¹µ}ÍQ…‰	…È¹µ}‰¥ÍÁQ…‰]¹‘5Õ±Ñ¥]¥¸¤€¤ì($$%‰É•…¬ì($%…Í”}M!=]Q==1	Hè($$%M•Ñ5•¹ÕÕ¹M•° ¡5•¹Ô°•Õ¹Œ°ÁÍé-•ä°($$$$…µ}ÁM¡…É•…Ñ„´ùµ}½µµ½¸¹µ}Í]¥¹‘½Ü¹µ}‰5•¹Õ%½¸ð€…µ}Q½½±‰…È¹•ÑQ½½±‰…É!Ý¹ ¤€¤ì($$%‰É•…¬ì($%…Í”}M!=]U9-dè($$%M•Ñ5•¹ÕÕ¹M•° ¡5•¹Ô°•Õ¹Œ°ÁÍé-•ä°($$$$…µ}ÁM¡…É•…Ñ„´ùµ}½µµ½¸¹µ}Í]¥¹‘½Ü¹µ}‰5•¹Õ%½¸ð€…µ}Õ¹-•å]¹¹•Ñ!Ý¹ ¤€¤ì($$%‰É•…¬ì($%…Í”}M!=]Qè($$%M•Ñ5•¹ÕÕ¹M•° ¡5•¹Ô°•Õ¹Œ°ÁÍé-•ä°($$$$…µ}ÁM¡…É•…Ñ„´ùµ}½µµ½¸¹µ}Í]¥¹‘½Ü¹µ}‰5•¹Õ%½¸ð€…µ}Q…‰]¹¹•Ñ!Ý¹ ¤€¤ì($$%‰É•…¬ì($%…Í”}M!=]MQQUM	Hè($$%M•Ñ5•¹ÕÕ¹M•° ¡5•¹Ô°•Õ¹Œ°ÁÍé-•ä°($$$$…µ}ÁM¡…É•…Ñ„´ùµ}½µµ½¸¹µ}Í]¥¹‘½Ü¹µ}‰5•¹Õ%½¸ð€…µ}MÑ…ÑÕÍ	…È¹•ÑMÑ…ÑÕÍ!Ý¹ ¤€¤ì($$%‰É•…¬ì($%…Í”}M!=]5%9%5@è($$%M•Ñ5•¹ÕÕ¹M•° ¡5•¹Ô°•Õ¹Œ°ÁÍé-•ä°($$$$…µ}ÁM¡…É•…Ñ„´ùµ}½µµ½¸¹µ}Í]¥¹‘½Ü¹µ}‰5•¹Õ%½¸ð€…µ}5¥¹¥5…ÁY¥•Ü¹•Ñ!Ý¹ ¤€¤ì($$%‰É•…¬ì($%…Í”}Q=1}-e}MI è($$%M•Ñ5•¹ÕÕ¹M•° ¡5•¹Ô°•Õ¹Œ°ÁÍé-•ä°($$$$…µ}ÁM¡…É•…Ñ„´ùµ}½µµ½¸¹µ}Í]¥¹‘½Ü¹µ}‰5•¹Õ%½¸ð€…%ÍÕ¹¡•­• •Ñ½Õµ•¹Ð ¤°µ}ÁM¡…É•…Ñ„°}Q=1}-e}MI €¤€¤ì($$%‰É•…¬ì($%…Í”}]IA]%9=]]%Q è($$%ì($$$%-•Ñ…a%¹Ð­•Ñ…Ìì($$$%]!H¨%ÁÍé1…‰•°ì($$$%‘¥ÑY¥•ÜèéQ=1}]IA}Q%=8µ½‘”€ô•ÑÑ¥Ù•Y¥•Ü ¤¹•Ñ]É…Á5½‘” €™­•Ñ…Ì€¤ì($$$%¥˜ µ½‘”€ôô‘¥ÑY¥•ÜèéQ]IA}9=9€¥ì($$$$%µ}5•¹ÕÉ…Ý•È¹5åÁÁ•¹‘5•¹Ô ¡5•¹Ô°5}	eA=M%Q%=8ð5}MQI%9ð5}Ie°}]IA]%9=]]%Q €°0ˆˆ°ÁÍé-•ä€¤ì($$$%ô($$$%•±Í”ì($$$$%]!HÍé	Õ™lØÁtì($$$$%ÁÍé1…‰•°€ôÍé	Õ˜ì($$$$%¥˜ µ½‘”€ôô‘¥ÑY¥•ÜèéQ]IA}U10€¥ì($$$$$%…ÕÑ½}ÍÁÉ¥¹Ñ˜ ($$$$$$%Íé	Õ˜°($$$$$$%1L MQI}]IA}]%Q!}U10€¤°$¼½0‹š*cŽ
++¢þSŽ_š†šVÀè€•ƒš†¾ò#šr–’Ÿ¾ò$ˆ°($$$$$$%5a1%9-QL($$$$$$¤ì($$$$%ô($$$$%•±Í”¥˜ µ½‘”€ôô‘¥ÑY¥•ÜèéQ]IA}]%9=\€¥ì($$$$$%…ÕÑ½}ÍÁÉ¥¹Ñ˜ ($$$$$$%Íé	Õ˜°($$$$$$%1L MQI}]IA}]%Q!}]%9=\€¤°$¼½0‹š*cŽ
++¢þSŽ_š†šVÀè€•ƒš†¾ò#–>Ïž®¿¾ò$ˆ°($$$$$$%¥¹Ð ¡%¹Ð¥•ÑÑ¥Ù•Y¥•Ü ¤¹Y¥•Ý½±9ÕµQ½]É…Á½±9Õ´ ($$$$$$$%•ÑÑ¥Ù•Y¥•Ü ¤¹•ÑQ•áÑÉ•„ ¤¹µ}¹Y¥•Ý½±9Õ´($$$$$$$¤¤($$$$$$¤ì($$$$%ô($$$$%•±Í”ì($$$$$%…ÕÑ½}ÍÁÉ¥¹Ñ˜ ($$$$$$%Íé	Õ˜°($$$$$$%1L MQI}]IA}]%Q!}%a€¤°$¼½0‹š*cŽ
++¢þSŽ_š†šVÀè€•ƒš†¾ò#š2–ºk¾ò$ˆ°($$$$$$%¥¹Ð ¡%¹Ð¥•Ñ½Õµ•¹Ð ¤´ùµ}½QåÁ”¹•Ñ½Õµ•¹ÑÑÑÉ¥‰ÕÑ” ¤¹µ}¹5…á1¥¹•-•Ñ…Ì¤($$$$$$¤ì($$$$%ô($$$$%µ}5•¹ÕÉ…Ý•È¹5åÁÁ•¹‘5•¹Ô ¡5•¹Ô°5}	eA=M%Q%=8ð5}MQI%9°}]IA]%9=]]%Q €°ÁÍé1…‰•°°ÁÍé-•ä€¤ì($$$%ô($$%ô($$%‰É•…¬ì($%…Í”}MY}Q	1}Y%\è($$%µ}5•¹ÕÉ…Ý•È¹5åÁÁ•¹‘5•¹Ô¡¡5•¹Ô°($$$%5}	eA=M%Q%=8ð5}MQI%9ð($$$$¡•¹¡…¹•µ•¹ÑÑ½½±‰…Èèé%Í¹…‰±•¡•¹¡…¹•µ•¹ÑÑ½½±‰…ÈèéÉ½ÕÀèéMYQ…‰±”¤€ü€À€è5}Ie¤ð($$$$¡%ÍMYQ…‰±•5½‘” ¤€ü5}!-€è€À¤°($$$%•Õ¹Œ°ÁÍé9…µ”°ÁÍé-•ä¤ì($$%‰É•…¬ì($%…Í”}MY}=AQ%=9Lè($%…Í”}MY}!,è($%…Í”}MY}%1QHè($%…Í”}MY}M=IPè($%…Í”}MY}%Pè($$%µ}5•¹ÕÉ…Ý•È¹5åÁÁ•¹‘5•¹Ô¡¡5•¹Ô°($$$%5}	eA=M%Q%=8ð5}MQI%9ð($$$$¡•¹¡…¹•µ•¹ÑÑ½½±‰…Èèé%Í¹…‰±•¡•¹¡…¹•µ•¹ÑÑ½½±‰…ÈèéÉ½ÕÀèéMYQ…‰±”¤€˜˜%ÍMYQ…‰±•5½‘” ¤($$$$$ü€À€è5}Ie¤°($$$%•Õ¹Œ°ÁÍé9…µ”°ÁÍé-•ä¤ì($$%‰É•…¬ì($%‘•™…Õ±Ðè($$%µ}5•¹ÕÉ…Ý•È¹5åÁÁ•¹‘5•¹Ô ¡5•¹Ô°5}	eA=M%Q%=8ð5}MQI%9°•Õ¹Œ°($$$%ÁÍé9…µ”°ÁÍé-•ä€¤ì($$%‰É•…¬ì($%ô(%ô)ô((¼¨„%MÁ•¥…³Ž
+ÏŽ{ŽÏŽ'Ž»Ž‡Ž/Ž—ŽóŽãŽ»¢þ÷–*€(¨¼)‰½½°‘¥Ñ]¹èé%¹¥Ñ5•¹Õ}MÁ•¥…°¡!59T¡5•¹Ô°Õ¹Ñ¥½¹½‘”•Õ¹Œ¤)ì(%¥¹Ð¨ì(%‰½½°‰%¹1¥ÍÐ€ô™…±Í”ì(%ÍÝ¥Ñ €¡•Õ¹Œ¤ì(%…Í”}]%9=]}1%MPè$$$$¼¼ƒŽ
+›Ž
+ŽÏŽ'Ž
+›Ž«Ž
+çŽ ($%ì($$%‘¥Ñ9½‘”¨%Á‘¥Ñ9½‘•ÉÈì($$%¥¹Ð¹I½Ý9Õ´€ôÁÁ9½‘•5…¹…•Èèé•Ñ%¹ÍÑ…¹” ¤´ù•Ñ=Á•¹•‘]¥¹‘½ÝÉÈ €™Á‘¥Ñ9½‘•ÉÈ°QIU€¤ì($$%]¥¹1¥ÍÑ5•¹Ô¡¡5•¹Ô°Á‘¥Ñ9½‘•ÉÈ°¹I½Ý9Õ´°™…±Í”¤ì($$%‰%¹1¥ÍÐ€ô€¡¹I½Ý9Õ´€ø€À¤ì($$%‘•±•Ñ”mtÁ‘¥Ñ9½‘•ÉÈì($%ô($%‰É•…¬ì(%…Í”}%1}UM}I9Q1dè$$¼¼ƒšr¢þG’öÿŽŽŽWŽ
+‡Ž
+“Ž¬($$¼¨5IWŽ«Ž
+çŽ#Ž»ŽWŽ
+‡Ž
+“Ž¯Ž»Ž«Ž
+çŽ#Ž
+KŽ‡Ž/Ž—ŽóŽ¯ŽgŽ
+,€¨¼($%ì($$$¼½ €ÈÀÀÄ¸ÄÈ¸ÈØei-$5IWŽ«Ž
+çŽ#Ž¿Ž5IWŽ¯’úw¦‚óŽgŽ
+,($$%½¹ÍÐ5IU¥±”5ITì($$%5IT¹É•…Ñ•5•¹Ô ¡5•¹Ô°€™µ}5•¹ÕÉ…Ý•È€¤ì$¼¼'ŽWŽ
+‡Ž
+“Ž¯Ž‡Ž/Ž—Žð($$%‰%¹1¥ÍÐ€ô€¡5IT¹5•¹Õ1•¹Ñ  ¤€ø€À¤ì($%ô($%‰É•…¬ì(%…Í”}=1I}UM}I9Q1dè$¼¼ƒšr¢þG’öÿŽŽŽWŽ
+§Ž¯ŽŽð($$¼¨ƒšr¢þG’öÿŽŽŽWŽ
+§Ž¯ŽŽóŽ»Ž‡Ž/Ž—ŽóŽ
+K’ösš"@€¨¼($%ì($$$¼½ €ÈÀÀÄ¸ÄÈ¸ÈØei-$=A9=1KŽ«Ž
+çŽ#Ž¿Ž5IU½±‘•ËŽ¯ŽgŽçŽ›’úw¦‚óŽgŽ
+,($$%½¹ÍÐ5IU½±‘•È5IU½±‘•Èì($$%5IU½±‘•È¹É•…Ñ•5•¹Ô ¡5•¹Ô°€™µ}5•¹ÕÉ…Ý•È€¤ì($$%‰%¹1¥ÍÐ€ô€¡5IU½±‘•È¹5•¹Õ1•¹Ñ  ¤€ø€À¤ì($%ô($%‰É•…¬ì(%…Í”}UMQ59U}1%MPè$$$¼¼ƒŽ
+¯Ž
+çŽ
+ÿŽƒŽ‡Ž/Ž—ŽóŽ«Ž
+çŽ ($%]!H‰Õ™l5a}UMQ=5}59U}95}18€¬€Ätì($$¼¼'–>ÏŽ
+¿Ž«ŽŽ
+¿Ž‡Ž/Ž—Žð($%¥˜ µ}ÁM¡…É•…Ñ„´ùµ}½µµ½¸¹µ}ÍÕÍÑ½µ5•¹Ô¹µ}¹ÕÍÑ5•¹Õ%Ñ•µ9ÕµÉÉlÁt€ø€À€¥ì($$$µ}5•¹ÕÉ…Ý•È¹5åÁÁ•¹‘5•¹Ô ¡5•¹Ô°5}	eA=M%Q%=8ð5}MQI%9°($$$$}59U}I	UQQ=8°•Ñ½Õµ•¹Ð ¤´ùµ}Õ¹1½½­ÕÀ¹ÕÍÑµ•¹ÔÉ9…µ” €À°‰Õ˜°¥¹Ð¡ÍÑèéÍ¥é”¡‰Õ˜¤¤€¤°0ˆˆ€¤ì($$%‰%¹1¥ÍÐ€ôÑÉÕ”ì($%ô($$¼¼'Ž
+¯Ž
+çŽ
+ÿŽƒŽ‡Ž/Ž—Žð($%™½È ¨€ô€Äì¨€ð5a}UMQ=5}59Tì€¬­¨€¥ì($$%¥˜ µ}ÁM¡…É•…Ñ„´ùµ}½µµ½¸¹µ}ÍÕÍÑ½µ5•¹Ô¹µ}¹ÕÍÑ5•¹Õ%Ñ•µ9ÕµÉÉm©t€ø€À€¥ì($$$$µ}5•¹ÕÉ…Ý•È¹5åÁÁ•¹‘5•¹Ô ¡5•¹Ô°5}	eA=M%Q%=8ð5}MQI%9°($$$€$%}UMQ59U}	M€¬¨°•Ñ½Õµ•¹Ð ¤´ùµ}Õ¹1½½­ÕÀ¹ÕÍÑµ•¹ÔÉ9…µ” ¨°‰Õ˜°¥¹Ð¡ÍÑèéÍ¥é”¡‰Õ˜¤¤€¤°0ˆˆ€€¤ì($$$%‰%¹1¥ÍÐ€ôÑÉÕ”ì($$%ô($%ô($%‰É•…¬ì(%…Í”}UMI5I=}1%MPè$$$¼¼ƒžfï¦2Ëšâ#ŽÿŽ{Ž
+¿Ž·Ž«Ž
+çŽ ($%™½È ¨€ô€Àì¨€ð5a}UMQ5I<ì€¬­¨€¥ì($$%5…É½I•Œ€©µÀ€ô€™µ}ÁM¡…É•…Ñ„´ùµ}½µµ½¸¹µ}Í5…É¼¹µ}5…É½Q…‰±•m©tì($$%¥˜ µÀ´ù%Í¹…‰±• ¤€¥ì($$$%¥˜ €µÀ´ùµ}Íé9…µ•lÁt€¥ì($$$$%µ}5•¹ÕÉ…Ý•È¹5åÁÁ•¹‘5•¹Ô ¡5•¹Ô°5}	eA=M%Q%=8ð5}MQI%9°}UMI5I=|À€¬¨°µÀ´ùµ}Íé9…µ”°0ˆˆ€¤ì($$$%ô($$$%•±Í”ì($$$$%µ}5•¹ÕÉ…Ý•È¹5åÁÁ•¹‘5•¹Ô ¡5•¹Ô°5}	eA=M%Q%=8ð5}MQI%9°}UMI5I=|À€¬¨°µÀ´ùµ}Íé¥±”°0ˆˆ€¤ì($$$%ô($$$%‰%¹1¥ÍÐ€ôÑÉÕ”ì($$%ô($%ô($%‰É•…¬ì(%…Í”}A1U%9}1%MPè$$$$¼¼ƒŽ_Ž§Ž
+ÃŽ
+“ŽÏŽ
+ÏŽ{ŽÏŽ'Ž«Ž
+çŽ ($$¼¿Ž_Ž§Ž
+ÃŽ
+“ŽÏŽ
+ÏŽ{ŽÏŽ'Ž
+Kš>C’úoŽgŽ
+/Ž_Ž§Ž
+ÃŽ
+“ŽÏŽ
+K–"_š2gŽgŽ
+,($%ì($$%½¹ÍÐ)…­5…¹…•È¨Á)…­5…¹…•È€ô)…­5…¹…•Èèé•Ñ%¹ÍÑ…¹” ¤ì($$%½¹ÍÐA±Õ¥¸¨ÁÉ•ÙA±Õ¥¸€ô¹Õ±±ÁÑÈì($$%!59T¡5•¹ÕA±Õ¥¸€ô¹Õ±±ÁÑÈì(($$%A±ÕœèéÉÉ…äÁ±ÕÌ€ôÁ)…­5…¹…•È´ù•ÑA±ÕÌ AA}=559€¤ì($$%™½È A±ÕœèéÉÉ…å%Ñ•È¥Ð€ôÁ±ÕÌ¹‰•¥¸ ¤ì¥Ð€„ôÁ±ÕÌ¹•¹ ¤ì¥Ð¬¬€¥ì($$$%½¹ÍÐA±Õ¥¸¨ÕÉA±Õ¥¸€ô€˜ ©¥Ð¤´ùµ}A±Õ¥¸ì($$$%¥˜ ÕÉA±Õ¥¸€„ôÁÉ•ÙA±Õ¥¸€¥ì($$$$$¼¿Ž_Ž§Ž
+ÃŽ
+“ŽÏŽ3–’'Ž
+?ŽŽŽ
+'Ž_Ž§Ž
+ÃŽ
+“ŽÏŽwŽŽ_Ž
+‹ŽŽ_Ž‡Ž/Ž—ŽóŽ
+Kžfï¦2È($$$$%¡5•¹ÕA±Õ¥¸€ô€èéÉ•…Ñ•A½ÁÕÁ5•¹Ô ¤ì($$$$%µ}5•¹ÕÉ…Ý•È¹5åÁÁ•¹‘5•¹Ô ¡5•¹Ô°5}	eA=M%Q%=8ð5}MQI%9ð5}A=AU@°€¡U%9Q}AQH¥¡5•¹ÕA±Õ¥¸°ÕÉA±Õ¥¸´ùµ}Í9…µ”¹}ÍÑÈ ¤°0ˆˆ€¤ì($$$$%ÁÉ•ÙA±Õ¥¸€ôÕÉA±Õ¥¸ì($$$%ô(($$$$¼¿Ž
+ÏŽ{ŽÏŽ'Ž
+Kžfï¦2È($$$%µ}5•¹ÕÉ…Ý•È¹5åÁÁ•¹‘5•¹Ô ¡5•¹ÕA±Õ¥¸°5}	eA=M%Q%=8ð5}MQI%9°($$$$$ ©¥Ð¤´ù•ÑÕ¹Ñ¥½¹½‘” ¤°€ ©¥Ð¤´ùµ}Í1…‰•°¹}ÍÑÈ ¤°0ˆˆ°($$$$%QIU°€ ©¥Ð¤´ù•ÑÕ¹Ñ¥½¹½‘” ¤€¤ì($$%ô($$%‰%¹1¥ÍÐ€ô€¡ÁÉ•ÙA±Õ¥¸€„ô¹Õ±±ÁÑÈ¤ì($%ô($%‰É•…¬ì(%‘•™…Õ±Ðè($%‰É•…¬ì(%ô(%É•ÑÕÉ¸‰%¹1¥ÍÐì)ô((¼¼ƒŽ‡Ž/Ž—ŽóŽCŽóŽ»ž‡–*ç–2[Ž
+Kš’sš~ì$ÈÀÄÀ¼Ø¼ÄàU¡¤)Ù½¥‘¥Ñ]¹èé¡•­É••MÕ‰5•¹Ô !]9¡]¹°!59T¡5•¹Ô°U%9PÕA½Ì€¤)ì(%¥¹Ð€%5•¹Õ%Ñ•µÌì((%5•¹Õ%Ñ•µÌ€ô€èé•Ñ5•¹Õ%Ñ•µ½Õ¹Ð ¡5•¹Ô€¤ì(%¥˜€¡5•¹Õ%Ñ•µÌ€ôô€À¤ì($$¼¼ƒ’â/Ž3ž‡ŽŽ»ŽŸž‡–*ç–2X($$èé¹…‰±•5•¹Õ%Ñ•´ €èé•Ñ5•¹Ô ¡]¹€¤°ÕA½Ì°5}	eA=M%Q%=8ð5}Ie€¤ì(%ô(%•±Í”ì($$¼¼ƒ’â/’ö7Ž³ŽgŽ¯Ž
+Kš’sžÒˆ($%¡•­É••MÕ‰5•¹ÕMÕˆ ¡5•¹Ô°€Ä€¤ì(%ô)ô((¼¼ƒŽ‡Ž/Ž—ŽóŽCŽóŽ»ž‡–*ç–2[Ž
+Kš’sš~ì$ÈÀÄÀ¼Ø¼ÄàU¡¤)Ù½¥‘¥Ñ]¹èé¡•­É••MÕ‰5•¹ÕMÕˆ !59T¡5•¹Ô°¥¹Ð¹1Ø€¤)ì(%!59T%¡MÕ‰5•¹Ôì(%¥¹Ð€%5•¹Õ%Ñ•µÌì(%¥¹Ð€%¹A½Ìì((%5•¹Õ%Ñ•µÌ€ô€èé•Ñ5•¹Õ%Ñ•µ½Õ¹Ð ¡5•¹Ô€¤ì(%™½È€¡¹A½Ì€ô€Àì¹A½Ì€ð5•¹Õ%Ñ•µÌì¹A½Ì¬¬¤ì($%¡MÕ‰5•¹Ô€ô€èé•ÑMÕ‰5•¹Ô ¡5•¹Ô°¹A½Ì€¤ì($%¥˜€¡¡MÕ‰5•¹Ô€„ô¹Õ±±ÁÑÈ¤ì($$%¥˜€ €èé•Ñ5•¹Õ%Ñ•µ½Õ¹Ð ¡MÕ‰5•¹Ô€¤€ôô€À¤ì($$$$¼¼ƒ’â/Ž3ž‡ŽŽ»ŽŸž‡–*ç–2X($$$$èé¹…‰±•5•¹Õ%Ñ•´¡¡5•¹Ô°¹A½Ì°5}	eA=M%Q%=8ð5}Ie¤ì($$%ô($$%•±Í”ì($$$$¼¼ƒ’â/’ö7Ž³ŽgŽ¯Ž
+Kš’sžÒˆ($$$%¡•­É••MÕ‰5•¹ÕMÕˆ ¡MÕ‰5•¹Ô°¹1Ø€¬€Ä€¤ì($$%ô($%ô(%ô)ô((¼¼'ŽWŽ§Ž
+ÃŽ¯Ž
+#Ž
++¢†£ž’ëšZ–¶_–"_Ž»¦ãš*{Ž
+KŽgŽ
+/Ž(¼¼$$ÈÀÄÀ¼Ô¼Ää%U¡¤)Ù½¥‘¥Ñ]¹èéM•Ñ5•¹ÕÕ¹M•° !59T¡5•¹Ô°Õ¹Ñ¥½¹½‘”¹Õ¹Œ°½¹ÍÐ]!H¨Í-•ä°‰½½°™±…œ€¤)ì(%¥¹Ð$$$%¤ì(%½¹ÍÐ]!H¨%Í9…µ”€ô0ˆˆì(%™½È€¡¤€ô€Àì¤€ð¥¹Ð¡ÍÑèéÍ¥é”¡ÍÕ¹5•¹Õ9…µ”¤¤€í¤¬¬¤ì($%¥˜€¡ÍÕ¹5•¹Õ9…µ•m¥t¹•Õ¹Œ€ôô¹Õ¹Œ¤ì($$%Í9…µ”€ô™±…œ€ü1L ÍÕ¹5•¹Õ9…µ•m¥t¹¹9…µ•%‘lÁt€¤€è1L ÍÕ¹5•¹Õ9…µ•m¥t¹¹9…µ•%‘lÅt€¤ì($%ô(%ô(%…ÍÍ•ÉÐ ÝÍ±•¸¡Í9…µ”¤€¤ì((%µ}5•¹ÕÉ…Ý•È¹5åÁÁ•¹‘5•¹Ô ¡5•¹Ô°5}	eA=M%Q%=8ð5}MQI%9°¹Õ¹Œ°Í9…µ”°Í-•ä€¤ì)ô()MQ5Q!=%5@‘¥Ñ]¹èéÉ…¹Ñ•È (%1AQ=	)PÁ…Ñ…=‰©•Ð°(%]=I‘Ý-•åMÑ…Ñ”°(%A=%9Q0ÁÐmmµ…å‰•}Õ¹ÕÍ•‘ut°(%1A]=IÁ‘Ý™™•Ð(¤½¹ÍÐ)ì(%¥˜ Á…Ñ…=‰©•Ð€ôô¹Õ±±ÁÑÈñðÁ‘Ý™™•Ð€ôô¹Õ±±ÁÑÈ€¥ì($%É•ÑÕÉ¸}%9Y1%Iì(%ô(($¼¼ƒ–>ÏŽsŽ
+ÿŽÏŽWŽ
+‡Ž
+“Ž¯Ž'Ž·ŽŽ_Ž»–‚Ó–B#ŽƒŽG–›žBŽgŽ
+,(%¥˜ €„ ¡5-}I	UQQ=8€˜‘Ý-•åMÑ…Ñ”¤€˜˜%Í…Ñ…Ù…¥±…‰±”¡Á…Ñ…=‰©•Ð°}!I=@¤¤€¥ì($$©Á‘Ý™™•Ð€ôI=AQ}9=9ì($%É•ÑÕÉ¸}%9Y1%Iì(%ô(($¼¼ƒ–6Ã–"ßŽ_Ž³ŽOŽ—ŽóŽŸŽ¿–>_ŽG’îcŽGŽ«Ž(%¥˜ µ}ÁAÉ¥¹ÑAÉ•Ù¥•Ü€¥ì($$©Á‘Ý™™•Ð€ôI=AQ}9=9ì($%É•ÑÕÉ¸}%9Y1%Iì(%ô(($©Á‘Ý™™•Ð€˜ôI=AQ}1%9,ì(%É•ÑÕÉ¸M}=,ì)ô()MQ5Q!=%5@‘¥Ñ]¹èéÉ…=Ù•È (%]=I‘Ý-•åMÑ…Ñ”mmµ…å‰•}Õ¹ÕÍ•‘ut°(%A=%9Q0ÁÐmmµ…å‰•}Õ¹ÕÍ•‘ut°(%1A]=IÁ‘Ý™™•Ð(¤½¹ÍÐ)ì(%¥˜ Á‘Ý™™•Ð€ôô¹Õ±±ÁÑÈ€¤($%É•ÑÕÉ¸}%9Y1%Iì(($©Á‘Ý™™•Ð€˜ôI=AQ}1%9,ì(%É•ÑÕÉ¸M}=,ì)ô()MQ5Q!=%5@‘¥Ñ]¹èéÉ…1•…Ù” ¤½¹ÍÐ)ì(%É•ÑÕÉ¸M}=,ì)ô()MQ5Q!=%5@‘¥Ñ]¹èéÉ½À¡1AQ=	)PÁ…Ñ…=‰©•Ð°mmµ…å‰•}Õ¹ÕÍ•‘ut]=I‘Ý-•åMÑ…Ñ”°mmµ…å‰•}Õ¹ÕÍ•‘utA=%9Q0ÁÐ°1A]=IÁ‘Ý™™•Ð¤)ì(%¥˜ Á…Ñ…=‰©•Ð€ôô¹Õ±±ÁÑÈñðÁ‘Ý™™•Ð€ôô¹Õ±±ÁÑÈ€¤($%É•ÑÕÉ¸}%9Y1%Iì(($¼¼ƒŽWŽ
+‡Ž
+“Ž¯Ž'Ž·ŽŽ_Ž
+KŽ
+‹Ž
+¿ŽŽ
+Ž[ŽOŽ—ŽóŽŸ–›žBŽgŽ
+,($©Á‘Ý™™•Ð€˜ôI=AQ}1%9,ì(%É•ÑÕÉ¸•ÑÑ¥Ù•Y¥•Ü ¤¹A½ÍÑ5åÉ½Á¥±•Ì Á…Ñ…=‰©•Ð€¤ì)ô((¼¨ƒŽWŽ
+‡Ž
+“Ž¯Ž3Ž'Ž·ŽŽ_ŽWŽ
+3Ž|€¨¼)Ù½¥‘¥Ñ]¹èé=¹É½Á¥±•Ì !I=@¡É½À€¤)ì(%A=%9P$%ÁÐì(%¥¹Ð$$%¥±•Ì°¤ì(%‘¥Ñ%¹™¼¨%Á™¤ì(%!]9$%¡]¹‘=Ý¹•Èì(($èéÉ…EÕ•ÉåA½¥¹Ð ¡É½À°€™ÁÐ€¤ì(%¥±•Ì€ô€¡¥¹Ð¤èéÉ…EÕ•Éå¥±” ¡É½À°€Áá°¹Õ±±ÁÑÈ°€À¤ì($¼¨ƒŽWŽ
+‡Ž
+“Ž¯Ž
+KŽ'Ž·ŽŽ_Ž_ŽŽ£Ž7Ž¿¦Z'ŽcŽ›¦Z/Ž<€¨¼(%¥˜ µ}ÁM¡…É•…Ñ„´ùµ}½µµ½¸¹µ}Í¥±”¹µ}‰É½Á¥±•¹‘±½Í”€¥ì($%¥±•Ì€ô€Äì(%ô($¼¨ƒ’â–ê›Ž¯Ž'Ž·ŽŽ_–>¿¢÷Ž«ŽWŽ
+‡Ž
+“Ž¯šVÀ€¨¼(%¥˜ ¥±•Ì€øµ}ÁM¡…É•…Ñ„´ùµ}½µµ½¸¹µ}Í¥±”¹µ}¹É½Á¥±•9Õµ5…à€¥ì($%¥±•Ì€ôµ}ÁM¡…É•…Ñ„´ùµ}½µµ½¸¹µ}Í¥±”¹µ}¹É½Á¥±•9Õµ5…àì(%ô(($¼¨ƒŽ
+‹Ž
+¿ŽŽ
+Ž[Ž¯ŽgŽ
+,€¨¼$¼¼€ÈÀÀä¸Àà¸ÈÀÉå½©¤ƒ–›žB¦Z/–ž/–&7Ž¯ž‡šv‡’îÛŽŸŽ
+‹Ž
+¿ŽŽ
+Ž[–2X(%Ñ¥Ù…Ñ•É…µ•]¥¹‘½Ü •Ñ!Ý¹ ¤€¤ì((%™½È ¤€ô€Àì¤€ð¥±•Ìì¤¬¬€¤ì($$¼¿ŽWŽ
+‡Ž
+“Ž¯ŽGŽ
+ç–>[–ú_Ž¢žšÆëŽ($%]!H$%Íé¥±•m}5a}AQ €¬€Åtì($$èéÉ…EÕ•Éå¥±” ¡É½À°¤°Íé¥±”°¥¹Ð¡ÍÑèéÍ¥é”¡Íé¥±”¤¤€¤ì($%M…­ÕÉ…¹Ù¥É½¹µ•¹ÐèéI•Í½±Ù•A…Ñ ¡Íé¥±”¤ì(($$¼¨ƒš2–ºkŽWŽ
+‡Ž
+“Ž¯Ž3¦Z/Ž/Ž
+3Ž›ŽŽ
+/Ž/¢ªÿŽçŽ
+,€¨¼($%¥˜ M¡…É•…Ñ„èé•Ñ%¹ÍÑ…¹” ¤´ù%ÍA…Ñ¡=Á•¹• Íé¥±”°€™¡]¹‘=Ý¹•È€¤€¥ì($$$èéM•¹‘5•ÍÍ…” ¡]¹‘=Ý¹•È°5e]5}Q%1%9<°€À°€À€¤ì($$%Á™¤€ô€¡‘¥Ñ%¹™¼¨¤™µ}ÁM¡…É•…Ñ„´ùµ}Í]½É­	Õ™™•È¹µ}‘¥Ñ%¹™½}5e]5}Q%1%9<ì($$$¼¨ƒŽ
+‹Ž
+¿ŽŽ
+Ž[Ž¯ŽgŽ
+,€¨¼($$%Ñ¥Ù…Ñ•É…µ•]¥¹‘½Ü ¡]¹‘=Ý¹•È€¤ì($$$¼¨5IWŽ«Ž
+çŽ#ŽãŽ»žfï¦2È€¨¼($$%5IU¥±”5ITì($$%5IT¹‘ Á™¤€¤ì($%ô($%•±Í•ì($$$¼¨ƒ–’'šnÓŽWŽ§Ž
+ÃŽ3Ž
+«ŽWŽŸŽŽWŽ
+‡Ž
+“Ž¯Ž
+K¢ª·Žÿ¢úóŽ
+OŽŸŽŽ«Ž–‚Ó–B €¨¼($$$¼¼$ÈÀÀÔ¸ÀØ¸ÈÐ5½„($$%¥˜ •Ñ½Õµ•¹Ð ¤´ù%Í•ÁÑ1½… ¤€¥ì($$$$¼¨ƒŽWŽ
+‡Ž
+“Ž¯¢ª·Žÿ¢úóŽü€¨¼($$$%M1½…‘%¹™¼Í1½…‘%¹™¼¡Íé¥±”°=}UQ=QP°™…±Í”¤ì($$$%•Ñ½Õµ•¹Ð ¤´ùµ}½¥±•=Á•É…Ñ¥½¸¹¥±•1½… ™Í1½…‘%¹™¼¤ì($$%ô($$%•±Í•ì($$$$¼¨ƒŽWŽ
+‡Ž
+“Ž¯Ž
+KŽ'Ž·ŽŽ_Ž_ŽŽ£Ž7Ž¿¦Z'ŽcŽ›¦Z/Ž<€¨¼($$$%¥˜ µ}ÁM¡…É•…Ñ„´ùµ}½µµ½¸¹µ}Í¥±”¹µ}‰É½Á¥±•¹‘±½Í”€¥ì($$$$$¼¨ƒŽWŽ
+‡Ž
+“Ž¯¢ª·Žÿ¢úóŽü€¨¼($$$$%M1½…‘%¹™¼Í1½…‘%¹™¼¡Íé¥±”°=}UQ=QP°™…±Í”¤ì($$$$%•Ñ½Õµ•¹Ð ¤´ùµ}½¥±•=Á•É…Ñ¥½¸¹¥±•±½Í•=Á•¸¡Í1½…‘%¹™¼¤ì($$$%ô($$$%•±Í•ì($$$$$¼¨ƒžÞ£¦nŽ
+›Ž
+ŽÏŽ'Ž
+›Ž»’â+¦fCŽŽ
+ŸŽŽ
+¼€¨¼($$$$%¥˜ µ}ÁM¡…É•…Ñ„´ùµ}Í9½‘•Ì¹µ}¹‘¥ÑÉÉ9Õ´€øô5a}%Q]%9=]L€¥ì$¼¿šr–’Ÿ–“’þ»š¶Œ$¼½ €ÈÀÀÌ¸ÀÔ¸ÌÄ5%,($$$$$$èéÉ…¥¹¥Í  ¡É½À€¤ì($$$$$%=­5•ÍÍ…” ¹Õ±±ÁÑÈ°1L¡MQI}5a]%9=\¤°5a}%Q]%9=]L€¤ì($$$$$%É•ÑÕÉ¸ì($$$$%ô($$$$$¼¨ƒšZÃŽŽ«žÞ£¦nŽ
+›Ž
+ŽÏŽ'Ž
+›Ž
+K¢Öß–.T€¨¼($$$$%M1½…‘%¹™¼Í1½…‘%¹™¼ì($$$$%Í1½…‘%¹™¼¹¥±•A…Ñ €ôÍé¥±”ì($$$$%Í1½…‘%¹™¼¹•¡…É½‘”€ô=}9=9ì($$$$%Í1½…‘%¹™¼¹‰Y¥•Ý5½‘”€ô™…±Í”ì($$$$%½¹ÑÉ½±QÉ…äèé=Á•¹9•Ý‘¥Ñ½È ($$$$$%}ÁÁ%¹ÍÑ…¹” ¤°($$$$$%•Ñ!Ý¹ ¤°($$$$$%Í1½…‘%¹™¼($$$$$¤ì($$$%ô($$%ô($%ô(%ô($èéÉ…¥¹¥Í  ¡É½À€¤ì(%É•ÑÕÉ¸ì)ô((¼¨„]5}Q%5Hƒ–›žB(%‘…Ñ”€ÈÀÀÜ¸ÀÐ¸ÀÌÉå½©¤ƒšZÃ¢š<(%‘…Ñ”€ÈÀÀà¸ÀÐ¸ÄäÉå½©¤%Q}%IMQ}%1ƒŽŸŽ¸5e]5}%IMQ}%1ƒŽwŽ
+çŽ#–›žBŽ
+K¢þ÷–*€(%‘…Ñ”€ÈÀÄÌ¸ÀØ¸Àä¹½Ù¥”ƒŽ
+ÏŽÏŽ#Ž·ŽóŽ¯Ž_Ž·Ž
+ïŽ
+çŽãŽ¸5e]5}%IMQ}%1ƒŽwŽ
+çŽ#–›žBŽ
+K¢þ÷–*€(¨¼)1IMU1P‘¥Ñ]¹èé=¹Q¥µ•È ]AI4ÝA…É…´°mmµ…å‰•}Õ¹ÕÍ•‘ut1AI4±A…É…´€¤)ì($¼¼ƒŽ
+ÿŽ
+“Ž{Žð%ƒŽŸ–›žBŽ
+Kš2¿Ž
++–"ŽGŽ
+,(%ÍÝ¥Ñ  ÝA…É…´€¤(%ì(%…Í”%Q}UI1}Me9Q`è($$èé-¥±±Q¥µ•È¡•Ñ!Ý¹ ¤°%Q}UI1}Me9Q`¤ì($%IÕ¹ÕÉ±Må¹Ñ…á¡•¬ ¤ì($%‰É•…¬ì(%…Í”%Q}MY}M1Q%=9}MQQLè($$èé-¥±±Q¥µ•È¡•Ñ!Ý¹ ¤°%Q}MY}M1Q%=9}MQQL¤ì($%UÁ‘…Ñ•MYM•±•Ñ¥½¹MÑ…Ñ¥ÍÑ¥Ì ¤ì($%‰É•…¬ì(%…Í”%Q}MY}Q	1}M9AM!=Pè($%½¹Ñ¥¹Õ•MYQ…‰±•M¹…ÁÍ¡½Ð ¤ì($%‰É•…¬ì(%…Í”%Q}I1Q%5}%1QI}M8è($%½¹Ñ¥¹Õ•I•…±Ñ¥µ•¥±Ñ•ÉM…¸ ¤ì($%‰É•…¬ì(%…Í”%Q}%Pè($%=¹‘¥ÑQ¥µ•È ¤ì($%‰É•…¬ì(%…Í”%Q}Q==1	Hè($%µ}Q½½±‰…È¹=¹Q½½±‰…ÉQ¥µ•È ¤ì($%‰É•…¬ì(%…Í”%Q}AQ%=8è($%=¹…ÁÑ¥½¹Q¥µ•È ¤ì($%‰É•…¬ì(%…Í”%Q}MeM59Tè($%=¹MåÍ5•¹ÕQ¥µ•È ¤ì($%‰É•…¬ì(%…Í”%Q}%IMQ}%1è($%µ}±Õ¹1¥ÍÐ¹µ}‰‘¥Ñ]¹‘I•…‘ä€ôÑÉÕ”ì$¼¼ƒŽ
+£ŽŽ
+Ž
+ÿžRï¦v‹Ž»šê[–
+g–º3’ê($%ÁÁ9½‘•É½ÕÁ!…¹‘±” À¤¹A½ÍÑ5•ÍÍ…•Q½±±‘¥Ñ½ÉÌ 5e]5}%IMQ}%1°€èé•ÑÕÉÉ•¹ÑAÉ½•ÍÍ% ¤°€À°¹Õ±±ÁÑÈ€¤ì$¼¼ƒŽ_Ž·Ž
+ïŽ
+çŽ»–"w–n{Ž
+‹Ž
+“Ž'Ž«ŽÏŽ
+Ã¦kž~”$¼¼€ÈÀÀà¸ÀÐ¸ÄäÉå½©¤($$èéA½ÍÑ5•ÍÍ…” µ}ÁM¡…É•…Ñ„´ùµ}Í!…¹‘±•Ì¹µ}¡Ý¹‘QÉ…ä°5e]5}%IMQ}%1°€¡]AI4¤èé•ÑÕÉÉ•¹ÑAÉ½•ÍÍ% ¤°€¡1AI4¤À€¤ì($$èé-¥±±Q¥µ•È µ}¡]¹°ÝA…É…´€¤ì($%‰É•…¬ì(%‘•™…Õ±Ðè($%É•ÑÕÉ¸€Å0ì(%ô((%É•ÑÕÉ¸€Á0ì)ô((¼¨„ƒŽ
+·ŽŽ_Ž
+ßŽŸŽÏšnÓšZÃžR£Ž
+ÿŽ
+“Ž{ŽóŽ»–›žB(%‘…Ñ”€ÈÀÀÜ¸ÀÐ¸ÀÌÉå½©¤ƒšZÃ¢š<(¨¼)Ù½¥‘¥Ñ]¹èé=¹…ÁÑ¥½¹Q¥µ•È ¤½¹ÍÐ)ì($¼¼ƒžÞ£¦nžRï¦v‹Ž»–"šnÿ¾ò#Ž
+ÿŽ[ŽûŽ£Ž
+šf¾ò'Ž3žÖŽ
+?ŽŽ›ŽŽŽ
+'Ž
+ÿŽ
+“Ž{ŽóŽ
+KžÖ’êŽ_Ž›Ž
+ÿŽ
+“Ž#Ž¯ŽCŽóŽ
+KšnÓšZÃŽgŽ
+,($¼¼ƒŽûŽƒ–"šnÿ’â·Ž«Ž
+'Ž
+ÿŽ
+“Ž{ŽóžÚgžÚh(%¥˜ €…µ}ÁM¡…É•…Ñ„´ùµ}Í±…Ì¹µ}‰‘¥Ñ]¹‘¡…¹¥¹œ€¥ì($$èé-¥±±Q¥µ•È •Ñ!Ý¹ ¤°%Q}AQ%=8€¤ì($$èéM•Ñ]¥¹‘½ÝQ•áÐ •Ñ!Ý¹ ¤°µ}ÁÍé1…ÍÑ…ÁÑ¥½¸€¤ì(%ô)ô((¼¨„ƒŽ
+ßŽ
+çŽŽƒŽ‡Ž/Ž—Žó¢†£ž’ëžR£Ž
+ÿŽ
+“Ž{ŽóŽ»–›žB(%‘…Ñ”€ÈÀÀÜ¸ÀÐ¸ÀÌÉå½©¤ƒŽGŽ§Ž‡ŽóŽ
+ÿž‡Ž_Ž¯Ž_Ž|($€€€€€€€€€€€€€€€€€€€€€€ƒ’î—–&7Ž¿Ž
+ÏŽóŽ¯ŽCŽŽ
+¿¦Z‹šVÃŽŸŽ
+ŽŽ›ŽŽ}-¥±±Q¥µ•È §Ž
+KŽOŽOŽŸ¢†3ŽŽ
+#ŽŽ¯Ž_Ž|(¨¼)Ù½¥‘¥Ñ]¹èé=¹MåÍ5•¹ÕQ¥µ•È Ù½¥€¤€¼½‰äƒ¦²ð È¤)ì($èé-¥±±Q¥µ•È •Ñ!Ý¹ ¤°%Q}MeM59T€¤ì$¼¼€ÈÀÀÜ¸ÀÐ¸ÀÌÉå½©¤((%¥˜¡µ}%½¹±¥­•€ôô¥±¥­•¤(%ì($%I•±•…Í•…ÁÑÕÉ” ¤ì(($$¼¿Ž
+ßŽ
+çŽŽƒŽ‡Ž/Ž—Žó¢†£ž’è($$¼¼€ÈÀÀØ¸ÀÐ¸ÈÄÉå½©¤ƒŽ{Ž¯ŽŽ‹Ž/Ž
+ÿ–¾û–þsŽ»’þ»š¶Œ($$¼¼€ÈÀÀÜ¸ÀÔ¸ÄÌÉå½©¤€ÁàÀÌÄÏŽ‡ŽŽ
+ïŽóŽ
+ãŽ
+KŽwŽ
+çŽ#ŽgŽ
+/šZç–ò?Ž¯–’'šnÓ¾ò!QÉ…­A½ÁÕÁ5•¹×ŽƒŽ£Ž‡Ž/Ž—Žó¦‚žn»Ž»šr'–*ç¾ò?ž‡–*çž*Ûš/Ž3’â7š¶Ž¯Ž«Ž
+/–V?¦†3–¾ûž¶[¾ò$($%IPHì($%•Ñ]¥¹‘½ÝI•Ð¡•Ñ!Ý¹ ¤°€™H¤ì($%A=%9PÁÐì($%ÁÐ¹à€ôH¹±•™Ð€¬•ÑMåÍÑ•µ5•ÑÉ¥Ì¡M5}aI5¤ì($%ÁÐ¹ä€ôH¹Ñ½À€¬•ÑMåÍÑ•µ5•ÑÉ¥Ì¡M5}eAQ%=8¤€¬•ÑMåÍÑ•µ5•ÑÉ¥Ì¡M5}eI5¤ì($%•Ñ5½¹¥Ñ½É]½É­I•Ð ÁÐ°€™H€¤ì($$èéA½ÍÑ5•ÍÍ…•¹ä ($$%•Ñ!Ý¹ ¤°($$$ÁàÀÌÄÌ°€¼¿–>ÏŽ
+¿Ž«ŽŽ
+¿ŽŸŽ
+ßŽ
+çŽŽƒŽ‡Ž/Ž—ŽóŽ
+K¢†£ž’ëŽgŽ
+/¦joŽ¯¦’þ‡ŽgŽ
+/Ž‹Ž;Ž
+'Ž_Ž($$$À°($$%5-1AI4 €¡ÁÐ¹à€øH¹±•™Ð¤üÁÐ¹àèH¹±•™Ð°€¡ÁÐ¹ä€ðH¹‰½ÑÑ½´¤üÁÐ¹äèH¹‰½ÑÑ½´€¤($$¤ì(%ô(%µ}%½¹±¥­•€ô¥9½¹”ì)ô((¼½ €ÈÀÀÈ¸ÀÄ¸ÄÐei-$ƒ–6Ã–"ßŽ_Ž³ŽOŽ—ŽóŽ
+IAÉ¥¹ÑAÉ•Ù¥•ßŽ¯ž.³ž®/ŽWŽoŽŽOŽ£Ž¯Ž
+#Ž
+/–’'šnÐ((¼¨ƒ–6Ã–"ßŽ_Ž³ŽOŽ—ŽóŽ‹ŽóŽ'Ž»Ž
+«ŽÌ¿Ž
+«ŽT€¨¼)Ù½¥‘¥Ñ]¹èéAÉ¥¹ÑAÉ•Ù¥•Ý5½‘•=9= Ù½¥€¤)ì(%!59T%¡5•¹Ôì(%!]9%¡Ý¹‘Q½½±	…Èì(($¼¼€ÈÀÀØ¸ÀØ¸ÄÜÉå½©¤I•‰…ÈƒŽ3ŽŽ
+3ŽÃŽwŽ
+3Ž
+KŽŽóŽ¯ŽCŽóš&ÇŽŽgŽ
+,(%¡Ý¹‘Q½½±	…È€ô€¡¹Õ±±ÁÑÈ€„ôµ}Q½½±‰…È¹•ÑI•‰…É!Ý¹ ¤¤üµ}Q½½±‰…È¹•ÑI•‰…É!Ý¹ ¤èµ}Q½½±‰…È¹•ÑQ½½±‰…É!Ý¹ ¤ì(($¼¨ƒ–6Ã–"ßŽ_Ž³ŽOŽ—ŽóŽ‹ŽóŽ'Ž,€¨¼(¼½ €ÈÀÀÈ¸ÀÄ¸ÄÐei-$ƒ–6Ã–"ßŽ_Ž³ŽOŽ—ŽóŽ
+IAÉ¥¹ÑAÉ•Ù¥•ßŽ¯ž.³ž®/ŽWŽoŽŽOŽ£Ž¯Ž
+#Ž
+/–’'šnÐ(%¥˜ µ}ÁAÉ¥¹ÑAÉ•Ù¥•Ü€¥ì(¼½ €ÈÀÀÈ¸ÀÄ¸ÄÐei-$ƒ–6Ã–"ßŽ_Ž³ŽOŽ—ŽóŽ
+IAÉ¥¹ÑAÉ•Ù¥•ßŽ¯ž.³ž®/ŽWŽoŽŽOŽ£Ž¯Ž
+#Ž
+/–’'šnÐ($$¼¨'–6Ã–"ßŽ_Ž³ŽOŽ—ŽóŽ‹ŽóŽ'Ž
+K¢ž¦f“Ž_ŽûŽgŽ$¨¼($%µ}ÁAÉ¥¹ÑAÉ•Ù¥•Ü€ô¹Õ±±ÁÑÈì$¼¼%9U13Ž/–B›Ž/ŽŸŽŽ_Ž«ŽÏŽ#Ž_Ž³ŽOŽ—ŽóŽ‹ŽóŽ'Ž/–"“šZ·ŽgŽ
+/ŽŽ
+Ž(($$¼¨'¦k–âãŽ‹ŽóŽ'Ž¯š"ïŽd$¨¼($$èéM¡½Ý]¥¹‘½Ü Ñ¡¥Ì´ùµ}MÁ±¥ÑÑ•É]¹¹•Ñ!Ý¹ ¤°M]}M!=\€¤ì($$èéM¡½Ý]¥¹‘½Ü ¡Ý¹‘Q½½±	…È°M]}M!=\€¤ì$¼¼€ÈÀÀØ¸ÀØ¸ÄÜÉå½©¤($$èéM¡½Ý]¥¹‘½Ü µ}MÑ…ÑÕÍ	…È¹•ÑMÑ…ÑÕÍ!Ý¹ ¤°M]}M!=\€¤ì($$èéM¡½Ý]¥¹‘½Ü µ}Õ¹-•å]¹¹•Ñ!Ý¹ ¤°M]}M!=\€¤ì($$èéM¡½Ý]¥¹‘½Ü µ}Q…‰]¹¹•Ñ!Ý¹ ¤°M]}M!=\€¤ì$¼½ €ÈÀÀÌ¸ÀØ¸ÈÔ5%,($$èéM¡½Ý]¥¹‘½Ü µ}±Õ¹1¥ÍÐ¹•Ñ!Ý¹ ¤°M]}M!=\€¤ì$¼¼€ÈÀÄÀ¸ÀØ¸ÈÔÉå½©¤($%¥˜ µ}5¥¹¥5…ÁY¥•Ü¹•Ñ!Ý¹ ¤€¥ì($$$èéM¡½Ý]¥¹‘½Ü µ}5¥¹¥5…ÁY¥•Ü¹•Ñ!Ý¹ ¤°M]}M!=\€¤ì($%ô(($$¼¼ƒŽwŽ»’î[Ž»Ž‹ŽóŽ'Ž³Ž
+çŽŽ
+“Ž
+‹Ž·Ž
+ÃŽ
+š"ïŽd$¼¼€ÈÀÄÀ¸ÀØ¸ÈÔÉå½©¤($$èéM¡½Ý]¥¹‘½Ü µ}±¥¹¹•Ñ!Ý¹ ¤°M]}M!=\€¤ì($$èéM¡½Ý]¥¹‘½Ü µ}±I•Á±…”¹•Ñ!Ý¹ ¤°M]}M!=\€¤ì($$èéM¡½Ý]¥¹‘½Ü µ}±É•À¹•Ñ!Ý¹ ¤°M]}M!=\€¤ì(($$èéM•Ñ½ÕÌ •Ñ!Ý¹ ¤€¤ì(($$¼¼ƒŽ‡Ž/Ž—ŽóŽ
+K–.WžjŽ¯’ösš"CŽgŽ
+/Ž
+#ŽŽ¯–’'šnÐ($$¼½¡5•¹Ô€ô€èé1½…‘5•¹Ô }ÁÁ%¹ÍÑ…¹” ¤°5-%9QIM=UI %I}59TÄ€¤€¤ì($$¼¼èéM•Ñ5•¹Ô •Ñ!Ý¹ ¤°¡5•¹Ô€¤ì($$¼¼èéÉ…Ý5•¹Õ	…È •Ñ!Ý¹ ¤€¤ì($%1…å½ÕÑ5…¥¹5•¹Ô ¤ì$$$$¼¼€ÈÀÄÀ¼Ô¼ÄØU¡¤((¼½ €ÈÀÀÈ¸ÀÄ¸ÄÐei-$ƒ–6Ã–"ßŽ_Ž³ŽOŽ—ŽóŽ
+IAÉ¥¹ÑAÉ•Ù¥•ßŽ¯ž.³ž®/ŽWŽoŽŽOŽ£Ž¯Ž
+#Ž
+/–’'šnÐ($$èé%¹Ù…±¥‘…Ñ•I•Ð •Ñ!Ý¹ ¤°¹Õ±±ÁÑÈ°QIU€¤ì(%õ•±Í•ì(¼½ €ÈÀÀÈ¸ÀÄ¸ÄÐei-$ƒ–6Ã–"ßŽ_Ž³ŽOŽ—ŽóŽ
+IAÉ¥¹ÑAÉ•Ù¥•ßŽ¯ž.³ž®/ŽWŽoŽŽOŽ£Ž¯Ž
+#Ž
+/–’'šnÐ($$¼¨'¦k–âãŽ‹ŽóŽ'Ž
+K¦jƒŽd$¨¼($%¡5•¹Ô€ô€èé•Ñ5•¹Ô •Ñ!Ý¹ ¤€¤ì($$¼¼%)Õ¸¸€Äà°€ÈÀÀÄ•¹Ñ„AÉ¥¹ÐAÉ•Ù¥•ßŽŸŽ¿Ž‡Ž/Ž—ŽóŽ
+K–&+¦f($$èéM•Ñ5•¹Ô •Ñ!Ý¹ ¤°¹Õ±±ÁÑÈ€¤ì($$èé•ÍÑÉ½å5•¹Ô ¡5•¹Ô€¤ì($$èéÉ…Ý5•¹Õ	…È •Ñ!Ý¹ ¤€¤ì(($$èéM¡½Ý]¥¹‘½Ü Ñ¡¥Ì´ùµ}MÁ±¥ÑÑ•É]¹¹•Ñ!Ý¹ ¤°M]}!%€¤ì($$èéM¡½Ý]¥¹‘½Ü ¡Ý¹‘Q½½±	…È°M]}!%€¤ì$¼¼€ÈÀÀØ¸ÀØ¸ÄÜÉå½©¤($$èéM¡½Ý]¥¹‘½Ü µ}MÑ…ÑÕÍ	…È¹•ÑMÑ…ÑÕÍ!Ý¹ ¤°M]}!%€¤ì($$èéM¡½Ý]¥¹‘½Ü µ}Õ¹-•å]¹¹•Ñ!Ý¹ ¤°M]}!%€¤ì($$èéM¡½Ý]¥¹‘½Ü µ}Q…‰]¹¹•Ñ!Ý¹ ¤°M]}!%€¤ì$¼½ €ÈÀÀÌ¸ÀØ¸ÈÔ5%,($$èéM¡½Ý]¥¹‘½Ü µ}±Õ¹1¥ÍÐ¹•Ñ!Ý¹ ¤°M]}!%€¤ì$¼¼€ÈÀÄÀ¸ÀØ¸ÈÔÉå½©¤($%¥˜ µ}5¥¹¥5…ÁY¥•Ü¹•Ñ!Ý¹ ¤€¥ì($$$èéM¡½Ý]¥¹‘½Ü µ}5¥¹¥5…ÁY¥•Ü¹•Ñ!Ý¹ ¤°M]}!%€¤ì($%ô(($$¼¼ƒŽwŽ»’î[Ž»Ž‹ŽóŽ'Ž³Ž
+çŽŽ
+“Ž
+‹Ž·Ž
+ÃŽ
+¦jƒŽd$¼¼€ÈÀÄÀ¸ÀØ¸ÈÔÉå½©¤($$èéM¡½Ý]¥¹‘½Ü µ}±¥¹¹•Ñ!Ý¹ ¤°M]}!%€¤ì($$èéM¡½Ý]¥¹‘½Ü µ}±I•Á±…”¹•Ñ!Ý¹ ¤°M]}!%€¤ì($$èéM¡½Ý]¥¹‘½Ü µ}±É•À¹•Ñ!Ý¹ ¤°M]}!%€¤ì((¼½ €ÈÀÀÈ¸ÀÄ¸ÄÐei-$ƒ–6Ã–"ßŽ_Ž³ŽOŽ—ŽóŽ
+IAÉ¥¹ÑAÉ•Ù¥•ßŽ¯ž.³ž®/ŽWŽoŽŽOŽ£Ž¯Ž
+#Ž
+/–’'šnÐ($%µ}ÁAÉ¥¹ÑAÉ•Ù¥•Ü€ôÍÑèéµ…­•}Õ¹¥ÅÕ”ñAÉ¥¹ÑAÉ•Ù¥•Üø¡Ñ¡¥Ì¤ì($$¼¨ƒž>û–r£Ž»–6Ã–"ß¢¢·–ºh€¨¼($%µ}ÁAÉ¥¹ÑAÉ•Ù¥•Ü´ùM•ÑAÉ¥¹ÑM•ÑÑ¥¹œ ($$$™µ}ÁM¡…É•…Ñ„´ùµ}AÉ¥¹ÑM•ÑÑ¥¹ÉÉl($$$%•Ñ½Õµ•¹Ð ¤´ùµ}½QåÁ”¹•Ñ½Õµ•¹ÑÑÑÉ¥‰ÕÑ” ¤¹µ}¹ÕÉÉ•¹ÑAÉ¥¹ÑM•ÑÑ¥¹t($$¤ì(($$¼¼'Ž_Ž«ŽÏŽ
+ÿŽóŽ»š–‚ÇŽ
+K–>[–ú_Ž(($$¼¨ƒž>û–r£Ž»ŽŽWŽ
+§Ž¯Ž#Ž_Ž«ŽÏŽ
+ÿŽóŽ»š–‚ÇŽ
+K–>[–ú\€¨¼($%	==0‰I•Ìì($%‰I•Ì€ôµ}ÁAÉ¥¹ÑAÉ•Ù¥•Ü´ù•Ñ•™…Õ±ÑAÉ¥¹Ñ•É%¹™¼ ¤ì($%¥˜ €…‰I•Ì€¥ì($$%Q½Á%¹™½5•ÍÍ…” •Ñ!Ý¹ ¤°1L¡MQI}II}1%Q]9ÄÐ¤€¤ì($$%É•ÑÕÉ¸ì($%ô(($$¼¨ƒ–6Ã–"ß¢¢·–ºkŽ»–>7šb€€¨¼(¼½ €ÈÀÀÈ¸ÀÄ¸ÄÐei-$ƒ–6Ã–"ßŽ_Ž³ŽOŽ—ŽóŽ
+IAÉ¥¹ÑAÉ•Ù¥•ßŽ¯ž.³ž®/ŽWŽoŽŽOŽ£Ž¯Ž
+#Ž
+/–’'šnÐ($%µ}ÁAÉ¥¹ÑAÉ•Ù¥•Ü´ù=¹¡…¹•AÉ¥¹ÑM•ÑÑ¥¹œ ¤ì($$èé%¹Ù…±¥‘…Ñ•I•Ð •Ñ!Ý¹ ¤°¹Õ±±ÁÑÈ°QIU€¤ì($$èéUÁ‘…Ñ•]¥¹‘½Ü •Ñ!Ý¹ ¤€¼¨µ}ÁAÉ¥¹ÑAÉ•Ù¥•Ü´ù•ÑAÉ¥¹ÑAÉ•Ù¥•Ý	…É!91 ¤€¨¼¤ì(%ô(%É•ÑÕÉ¸ì)ô((¼¨]5}M%iƒ–›žB€¨¼)1IMU1P‘¥Ñ]¹èé=¹M¥é” ]AI4ÝA…É…´°1AI4±A…É…´€¤)ì(%É•ÑÕÉ¸=¹M¥é”È¡ÝA…É…´°±A…É…´°ÑÉÕ”¤ì)ô()1IMU1P‘¥Ñ]¹èé=¹M¥é”È ]AI4ÝA…É…´°1AI4±A…É…´°‰½½°‰UÁ‘…Ñ•MÑ…ÑÕÌ€¤)ì(%!]9$%¡Ý¹‘Q½½±	…Èì(%¥¹Ð$$%àì(%¥¹Ð$$%äì(%¥¹Ð$$%¹Q½½±	…É!•¥¡Ðì(%¥¹Ð$$%¹MÑ…ÑÕÍ	…É!•¥¡Ðì(%¥¹Ð$$%¹Õ¹-•å]¹‘!•¥¡Ðì(%¥¹Ð$$%¹Q…‰]¹‘!•¥¡Ðì$¼¿Ž
+ÿŽ[Ž
+›Ž
+“ŽÏŽ'Ž
+˜$¼½ €ÈÀÀÌ¸ÀÔ¸ÌÄ5%,(%IP$%ÉŒ°É±¥•¹Ðì(¼½ €ÈÀÀÈ¸ÀÄ¸ÄÐei-$ƒ–6Ã–"ßŽ_Ž³ŽOŽ—ŽóŽ
+IAÉ¥¹ÑAÉ•Ù¥•ßŽ¯ž.³ž®/ŽWŽoŽŽOŽ£Ž¯Ž
+#Ž
+,(¼¼'–’'šVÃ–&+¦f((%IP$%É]¥¸ì((%à€ô1=]=I ±A…É…´€¤ì(%ä€ô!%]=I ±A…É…´€¤ì(($¼¨ƒŽ
+›Ž
+ŽÏŽ'Ž
+›Ž
+×Ž
+“Ž
+ëžÚgš&ü€¨¼(%¥˜ ÝA…É…´€„ôM%i}5%9%5%i€¥ì$$$$$$¼¨ƒšr–Â?–2[Ž¿žÚgš&ÿŽ_Ž«Ž€¨¼($$¼¼$ÈÀÀÐ¸ÀÔ¸ÄÌ5½„µ}•M…Ù•]¥¹‘½ÝM¥é—Ž»¢ž¦#¢þ÷–*ƒŽ»ŽŽ
+($%¥˜ ]%9M%i5=}MY€ôôµ}ÁM¡…É•…Ñ„´ùµ}½µµ½¸¹µ}Í]¥¹‘½Ü¹µ}•M…Ù•]¥¹‘½ÝM¥é”€¥ì$$¼¨ƒŽ
+›Ž
+ŽÏŽ'Ž
+›Ž
+×Ž
+“Ž
+ëžÚgš&ÿŽ
+KŽgŽ
+/Ž,€¨¼($$%¥˜ ÝA…É…´€ôôM%i}5a%5%i€¥ì$$$$$¼¨ƒšr–’Ÿ–2[Ž¿Ž
+×Ž
+“Ž
+ëŽ
+K¢¢c¦2ËŽ_Ž«Ž€¨¼($$$%¥˜ µ}ÁM¡…É•…Ñ„´ùµ}½µµ½¸¹µ}Í]¥¹‘½Ü¹µ}¹]¥¹M¥é•QåÁ”€„ô€¡¥¹Ð¥ÝA…É…´€¥ì($$$$%µ}ÁM¡…É•…Ñ„´ùµ}½µµ½¸¹µ}Í]¥¹‘½Ü¹µ}¹]¥¹M¥é•QåÁ”€ô€¡¥¹Ð¥ÝA…É…´ì($$$%ô($$%õ•±Í•ì($$$$¼¼•É¼M¹…ÃŽ»žâ›šZç–BGšr–’Ÿ–2[ž*Ûš/ŽŸžÖ’êŽ_Ž›š²‡–n{¢Öß–.WŽgŽ
+/Ž£Ž7Ž¿–Ž»Ž
+×Ž
+“Ž
+ëŽ¯ŽgŽ
+/–þ¢šŽ3ŽŽ
+/Ž»ŽŸŽ($$$$¼¼•Ñ]¥¹‘½ÝI•Ð §ŽŸŽ¿Ž«Ž=•Ñ]¥¹‘½ÝA±…•µ•¹Ð §ŽŸ–ú_ŽŽ¿ŽóŽ
+¿Ž
+£Ž«Ž
+‹–êŸš¢gŽ
+KŽ
+çŽ
+¿Ž«ŽóŽÏ–êŸš¢gŽ¯–’'š>oŽ_Ž›¢¢cšÛŽgŽ
+,$¼¼€ÈÀÀä¸Àä¸ÀÈÉå½©¤($$$%]%9=]A159PÝÀì($$$%ÝÀ¹±•¹Ñ €ôÍ¥é•½˜¡ÝÀ¤ì($$$$èé•Ñ]¥¹‘½ÝA±…•µ•¹Ð •Ñ!Ý¹ ¤°€™ÝÀ€¤ì$¼¼ƒŽ¿ŽóŽ
+¿Ž
+£Ž«Ž
+‹–êŸš¢d($$$%É]¥¸€ôÝÀ¹É9½Éµ…±A½Í¥Ñ¥½¸ì($$$%IPÉ]½É¬°É5½¸ì($$$%•Ñ5½¹¥Ñ½É]½É­I•Ð •Ñ!Ý¹ ¤°€™É]½É¬°€™É5½¸€¤ì($$$$èé=™™Í•ÑI•Ð ™É]¥¸°É]½É¬¹±•™Ð€´É5½¸¹±•™Ð°É]½É¬¹Ñ½À€´É5½¸¹Ñ½À¤ì$¼¼ƒŽ
+çŽ
+¿Ž«ŽóŽÏ–êŸš¢gŽ¯–’'š>l($$$$¼¨ƒŽ
+›Ž
+ŽÏŽ'Ž
+›Ž
+×Ž
+“Ž
+ëŽ¯¦Z‹ŽgŽ
+/ŽŽóŽ
+ÿŽ3–’'šnÓŽWŽ
+3ŽŽ,€¨¼($$$%¥˜ µ}ÁM¡…É•…Ñ„´ùµ}½µµ½¸¹µ}Í]¥¹‘½Ü¹µ}¹]¥¹M¥é•QåÁ”€„ô€¡¥¹Ð¥ÝA…É…´ñð($$$$%µ}ÁM¡…É•…Ñ„´ùµ}½µµ½¸¹µ}Í]¥¹‘½Ü¹µ}¹]¥¹M¥é•`€„ôÉ]¥¸¹É¥¡Ð€´É]¥¸¹±•™Ðñð($$$$%µ}ÁM¡…É•…Ñ„´ùµ}½µµ½¸¹µ}Í]¥¹‘½Ü¹µ}¹]¥¹M¥é•d€„ôÉ]¥¸¹‰½ÑÑ½´€´É]¥¸¹Ñ½À($$$$¥ì($$$$%µ}ÁM¡…É•…Ñ„´ùµ}½µµ½¸¹µ}Í]¥¹‘½Ü¹µ}¹]¥¹M¥é•QåÁ”€ô€¡¥¹Ð¥ÝA…É…´ì($$$$%µ}ÁM¡…É•…Ñ„´ùµ}½µµ½¸¹µ}Í]¥¹‘½Ü¹µ}¹]¥¹M¥é•`€ôÉ]¥¸¹É¥¡Ð€´É]¥¸¹±•™Ðì($$$$%µ}ÁM¡…É•…Ñ„´ùµ}½µµ½¸¹µ}Í]¥¹‘½Ü¹µ}¹]¥¹M¥é•d€ôÉ]¥¸¹‰½ÑÑ½´€´É]¥¸¹Ñ½Àì($$$%ô($$%ô($%ô(($$¼¼ƒ–Ž¯š"ïŽgŽ£Ž7Ž»Ž
+×Ž
+“Ž
+ëž¢»–"—Ž
+K¢¢cšØ$¼¼€ÈÀÀÜ¸ÀØ¸ÈÀÉå½©¤($%‘¥Ñ9½‘”€©À€ôÁÁ9½‘•5…¹…•Èèé•Ñ%¹ÍÑ…¹” ¤´ù•Ñ‘¥Ñ9½‘” •Ñ!Ý¹ ¤€¤ì($%¥˜ À€„ô¹Õ±±ÁÑÈ€¥ì($$%À´ùµ}Í¡½Ýµ‘I•ÍÑ½É”€ô€èé%Íi½½µ• À´ù•Ñ!Ý¹ ¤€¤üM]}M!=]5a%5%ièM]}M!=]9=I50ì($%ô(%ô((%µ}¹]¥¹M¥é•QåÁ”€ô€¡¥¹Ð¥ÝA…É…´ì$¼¨ƒŽ
+×Ž
+“Ž
+ë–’'šnÓŽ»Ž
+ÿŽ
+“Ž\€¨¼(($¼¼€ÈÀÀØ¸ÀØ¸ÄÜÉå½©¤I•‰…ÈƒŽ3ŽŽ
+3ŽÃŽwŽ
+3Ž
+KŽŽóŽ¯ŽCŽóš&ÇŽŽgŽ
+,(%¡Ý¹‘Q½½±	…È€ô€¡¹Õ±±ÁÑÈ€„ôµ}Q½½±‰…È¹•ÑI•‰…É!Ý¹ ¤¤üµ}Q½½±‰…È¹•ÑI•‰…É!Ý¹ ¤èµ}Q½½±‰…È¹•ÑQ½½±‰…É!Ý¹ ¤ì(%¹Q½½±	…É!•¥¡Ð€ô€Àì(%¥˜ ¹Õ±±ÁÑÈ€„ô¡Ý¹‘Q½½±	…È€¥ì($$èéM•¹‘5•ÍÍ…” ¡Ý¹‘Q½½±	…È°]5}M%i°ÝA…É…´°±A…É…´€¤ì($$èé•Ñ]¥¹‘½ÝI•Ð ¡Ý¹‘Q½½±	…È°€™ÉŒ€¤ì($%¹Q½½±	…É!•¥¡Ð€ôÉŒ¹‰½ÑÑ½´€´ÉŒ¹Ñ½Àì(%ô(%¹Õ¹-•å]¹‘!•¥¡Ð€ô€Àì(%¥˜ ¹Õ±±ÁÑÈ€„ôµ}Õ¹-•å]¹¹•Ñ!Ý¹ ¤€¥ì($$èéM•¹‘5•ÍÍ…” µ}Õ¹-•å]¹¹•Ñ!Ý¹ ¤°]5}M%i°ÝA…É…´°±A…É…´€¤ì($$èé•Ñ]¥¹‘½ÝI•Ð µ}Õ¹-•å]¹¹•Ñ!Ý¹ ¤°€™ÉŒ€¤ì($%¹Õ¹-•å]¹‘!•¥¡Ð€ôÉŒ¹‰½ÑÑ½´€´ÉŒ¹Ñ½Àì(%ô($¼½ É½´!•É”€ÈÀÀÌ¸ÀÔ¸ÌÄ5%,($¼½ Q¼!•É”€ÈÀÀÌ¸ÀÔ¸ÌÄ5%,(%‰½½°‰5¥¹¥5…ÁM¥é•	½à€ôÑÉÕ”ì(%¥˜ ÝA…É…´€ôôM%i}5a%5%i€¥ì($%‰5¥¹¥5…ÁM¥é•	½à€ô™…±Í”ì(%ô(%¹MÑ…ÑÕÍ	…É!•¥¡Ð€ô€Àì(%¥˜ ¹Õ±±ÁÑÈ€„ôµ}MÑ…ÑÕÍ	…È¹•ÑMÑ…ÑÕÍ!Ý¹ ¤€¥ì($$èéM•¹‘5•ÍÍ…” µ}MÑ…ÑÕÍ	…È¹•ÑMÑ…ÑÕÍ!Ý¹ ¤°]5}M%i°ÝA…É…´°±A…É…´€¤ì($$èé•Ñ±¥•¹ÑI•Ð µ}MÑ…ÑÕÍ	…È¹•ÑMÑ…ÑÕÍ!Ý¹ ¤°€™ÉŒ€¤ì($$¼¼%5…ä€ÄÈ°€ÈÀÀÀ•¹Ñ„($$¼¼$ËŽ
+¯Ž§Žƒžn»Ž¯šRç¢†3Ž
+ÏŽóŽ'Ž»¢†£ž’ëŽ
+Kš2ÿ–”($$¼¼%É½´!•É”($$¼¼€ÈÀÀÌ¸Àà¸ÈØ5½„HÁ1Ã–îš¶‹Ž¯–úOŽŽ¦§–öOŽ¯¢ªÿšVÐ($$¼¼€ÈÀÀÐ´ÀÈ´Èàå…ÍÔƒšZ–¶_–"_Ž
+K–ë–*ošfŽ»šnã–ò?Ž¯–B#Ž
+?ŽoŽ
+,($$¼¼ƒ–æŽ
+K–’'Ž#Ž–‚Ó–B#Ž¯Ž½‘¥ÑY¥•ÜèéM¡½Ý…É•ÑA½Í%¹™¼ §ŽŸŽ»¢†£ž’ëšZçšÎWŽ
+K¢š/žnÓŽg–þ¢šŽŽ
++¾ò8($$¼¼ƒŠíÁÍé1…‰•±lÍtèƒŽ
+çŽŽóŽ
+ÿŽ
+çŽCŽóšZ–¶_Ž
+ÏŽóŽ'¢†£ž’ë¦‚c–~Ž¿–’ŸŽ7Ž
+Ž¯Ž£ŽŽ›Ž+Ž<($%½¹ÍÐ]!H¨ÁÍé1…‰•±mt€ôì0ˆˆ°0ˆäääääƒ¢†0€ääääƒ–"\ˆ°0‰I1ˆ°0‰ˆ°0‰UQ´ÄØ	=7’î`ˆ°0‰Iˆ°0‹’â+šnàˆ°0ˆääää€”ˆôì$¼½=Ð¸€ÌÀ°€ÈÀÀÀ)AI<ƒ–6’â¢†3Ž
+¢šŽ
+'Ž
+L'šZ–¶_Ž
+ÏŽóŽ'šzƒŽ
+K–êŽKŽ
+,€ÈÀÀà¼Ø¼ÈÄ%U¡¤($%½¹ÍÑ•áÁÈ…ÕÑ¼¹MÑÉÉ9Õ´€ôÍÑèéÍ¥é”¡ÁÍé1…‰•°¤ì($%¥¹Ð¹MÑÉÉmÍÑèéÍ¥é”¡ÁÍé1…‰•°¥t€ôíôì($$¼¼%Q¼!•É”($%¥¹Ð$$%¹±±]¥‘Ñ €ôÉŒ¹É¥¡Ð€´ÉŒ¹±•™Ðì($%¥¹Ð$$%¹M‰á]¥‘Ñ €ô€èé•ÑMåÍÑ•µ5•ÑÉ¥Ì¡M5}aYMI=10¤€¬€èé•ÑMåÍÑ•µ5•ÑÉ¥Ì¡M5}a¤ì€¼¼ƒŽ
+×Ž
+“Ž
+ëŽsŽŽ
+¿Ž
+çŽ»–æ($%¥¹Ð$$%¹	‘É]¥‘Ñ €ô€èé•ÑMåÍÑ•µ5•ÑÉ¥Ì¡M5}aM%iI5¤€¬€èé•ÑMåÍÑ•µ5•ÑÉ¥Ì¡M5}a¤€¨€Èì€¼¼ƒ–ŠžV3Ž»–æ($%M%i$%Íèì($%!$$%¡‘Œì(($$¼¼€ÈÀÀÐ´ÀÈ´Èàå…ÍÔ($$¼¼ƒš¶žŠëŽ«–æŽ
+K¢¢#žº_ŽgŽ
+/ŽŽ
+Ž¯Ž¢†£ž’ëŽWŽ
+§ŽÏŽ#Ž
+K–>[–ú_Ž_Ž™¡‘Ž¯¦ãš*{ŽWŽoŽ
+/Ž($%¡‘Œ€ô€èé•Ñ µ}MÑ…ÑÕÍ	…È¹•ÑMÑ…ÑÕÍ!Ý¹ ¤€¤ì($%!=9P¡½¹Ð€ô€¡!=9P¤èéM•¹‘5•ÍÍ…”¡µ}MÑ…ÑÕÍ	…È¹•ÑMÑ…ÑÕÍ!Ý¹ ¤°]5}Q=9P°€À°€À¤ì($%¥˜€¡¡½¹Ð€„ô¹Õ±±ÁÑÈ¤($%ì($$%¡½¹Ð€ô€¡!=9P¤èéM•±•Ñ=‰©•Ð¡¡‘Œ°¡½¹Ð¤ì($%ô($%¹MÑÉÉm¹MÑÉÉ9Õ´€´€Åt€ô¹±±]¥‘Ñ ì($%¥˜ ÝA…É…´€„ôM%i}5a%5%i€¥ì($$%¹MÑÉÉm¹MÑÉÉ9Õ´€´€Åt€´ô¹M‰á]¥‘Ñ ì($%ô($%™½È€¡¥¹Ð¤€ô¹MÑÉÉ9Õ´€´€Äì¤€ø€Àì€´µ¤¤ì($$$èé•ÑQ•áÑáÑ•¹ÑA½¥¹ÐÌÉ\¡¡‘Œ°AMi}IL¡ÁÍé1…‰•±m¥t¤°€™Íè¤ì($$%¹MÑÉÉm¤€´€Åt€ô¹MÑÉÉm¥t€´€ Íè¹à€¬¹	‘É]¥‘Ñ €¤ì($%ô(($$¼¼%9½Ø¸€à°€ÈÀÀÌ•¹Ñ„($$¼¼'–"wšrž*Ûš/ŽŸŽ¿ŽgŽçŽ›Ž»¦£–"Ž3Ž3šzƒŽŽ
++Ž7ŽƒŽ3¾ò3Ž‡ŽŽ
+ïŽóŽ
+ãŽ
+£Ž«Ž
+‹Ž¿šzƒŽ
+Kš>?žRïŽ_Ž«ŽŽ
+#ŽŽ¯Ž_Ž›ŽŽ
+,($$¼¼'ŽŽ
+¾ò3–"wšr–2[šfŽ»šzƒŽ3–’'Ž«¦Š£Ž¯šº/ŽŽ›Ž_ŽûŽ¾ò;–"wšrž*Ûš/ŽŸšzƒŽ
+Kš>?žRïŽWŽoŽ«Ž?ŽgŽ
+/ŽŽ
+¾ò0($$¼¼'šr–"wŽ¯Ž3šzƒž‡Ž_Ž7ž*Ûš/Ž
+K¢¢·–ºkŽ_Ž–ú3ŽŸŽCŽóŽ»–"–&ËŽ
+K¢†3Ž¾ò8($%¥˜ ‰UÁ‘…Ñ•MÑ…ÑÕÌ€¥ì($$%µ}MÑ…ÑÕÍ	…È¹M•ÑMÑ…ÑÕÍQ•áÐ À°M	Q}9=	=IIL°0ˆˆ¤ì($%ô(($%Á¥]É…ÀèéMÑ…ÑÕÍ	…É}M•ÑA…ÉÑÌ µ}MÑ…ÑÕÍ	…È¹•ÑMÑ…ÑÕÍ!Ý¹ ¤°¹MÑÉÉ9Õ´°¹MÑÉÈ€¤ì($%¥˜€¡¡½¹Ð€„ô¹Õ±±ÁÑÈ¤($%ì($$$èéM•±•Ñ=‰©•Ð¡¡‘Œ°¡½¹Ð¤ì($%ô($$èéI•±•…Í• µ}MÑ…ÑÕÍ	…È¹•ÑMÑ…ÑÕÍ!Ý¹ ¤°¡‘Œ€¤ì(($$èéUÁ‘…Ñ•]¥¹‘½Ü µ}MÑ…ÑÕÍ	…È¹•ÑMÑ…ÑÕÍ!Ý¹ ¤€¤ì$¼¼€ÈÀÀØ¸ÀØ¸ÄÜÉå½©¤ƒ–6Ïšfš>?žRïŽŸŽ‡Ž
+'Ž“Ž7Ž
+KšâoŽ
+'Žd($$èé•Ñ]¥¹‘½ÝI•Ð µ}MÑ…ÑÕÍ	…È¹•ÑMÑ…ÑÕÍ!Ý¹ ¤°€™ÉŒ€¤ì($%¹MÑ…ÑÕÍ	…É!•¥¡Ð€ôÉŒ¹‰½ÑÑ½´€´ÉŒ¹Ñ½Àì($%‰5¥¹¥5…ÁM¥é•	½à€ô™…±Í”ì(%ô($èé•Ñ±¥•¹ÑI•Ð •Ñ!Ý¹ ¤°€™É±¥•¹Ð€¤ì(($¼½ É½´€ÈÀÀÌ¸ÀÔ¸ÌÄ5%,($¼¿Ž
+ÿŽ[Ž
+›Ž
+“ŽÏŽ'Ž
+›¢þ÷–*ƒŽ¯’òÓŽ¾ò3ŽWŽ
+‡ŽÏŽ
+¿Ž
+ßŽŸŽÏŽ
+·Žó¢†£ž’ë’ö7žö»Ž
+¢ªÿšVÐ(($¼¿Ž
+ÿŽ[Ž
+›Ž
+“ŽÏŽ'Ž
+˜(%¥¹Ð¹Q…‰!•¥¡Ñ	½ÑÑ½´€ô€Àì(%¹Q…‰]¹‘!•¥¡Ð€ô€Àì(%¥˜ µ}Q…‰]¹¹•Ñ!Ý¹ ¤€¤(%ì($$¼¼ƒŽ
+ÿŽ[–’kšº×Ž½M¥é•	½à¿Ž
+›Ž
+ŽÏŽ'Ž
+›–æŽŸ¦®cŽWŽ3–’'Ž
+?Ž
+/–>¿¢÷šŸŽ3ŽŽ
+,($%Q…‰A½Í¥Ñ¥½¸Ñ…‰A½Í¥Ñ¥½¸€ôµ}ÁM¡…É•…Ñ„´ùµ}½µµ½¸¹µ}ÍQ…‰	…È¹µ}•Q…‰A½Í¥Ñ¥½¸ì($%‰½½°‰!¥‘‘•¸€ô™…±Í”ì($%¥˜ Ñ…‰A½Í¥Ñ¥½¸€ôôQ…‰A½Í¥Ñ¥½¹}Q½À€¥ì($$$¼¼ƒ’â+Ž/Ž
+'’â/Ž¯žžï–.WŽgŽ
+/Ž£Ž
+ÓŽŽ3¢†£ž’ëŽWŽ
+3Ž
+/Ž»ŽŸ’â–ê›¦v{¢†£ž’ëŽ¯ŽgŽ
+,($$%¥˜ µ}Q…‰]¹¹µ}•Q…‰A½Í¥Ñ¥½¸€„ôQ…‰A½Í¥Ñ¥½¹}9½¹”€˜˜µ}Q…‰]¹¹µ}•Q…‰A½Í¥Ñ¥½¸€„ôQ…‰A½Í¥Ñ¥½¹}Q½À€¥ì($$$%‰!¥‘‘•¸€ôÑÉÕ”ì($$$$èéM¡½Ý]¥¹‘½Ü µ}Q…‰]¹¹•Ñ!Ý¹ ¤°M]}!%€¤ì($$%ô($$%µ}Q…‰]¹¹M¥é•	½á}=9= ™…±Í”€¤ì($$$èé•Ñ]¥¹‘½ÝI•Ð µ}Q…‰]¹¹•Ñ!Ý¹ ¤°€™ÉŒ€¤ì($$%¹Q…‰]¹‘!•¥¡Ð€ôÉŒ¹‰½ÑÑ½´€´ÉŒ¹Ñ½Àì($$%¥˜ µ}ÁM¡…É•…Ñ„´ùµ}½µµ½¸¹µ}Í]¥¹‘½Ü¹µ}¹U9-e]9}A±…”€ôô€À€¥ì($$$$èé5½Ù•]¥¹‘½Ü µ}Q…‰]¹¹•Ñ!Ý¹ ¤°€À°¹Q½½±	…É!•¥¡Ð€¬¹Õ¹-•å]¹‘!•¥¡Ð°à°¹Q…‰]¹‘!•¥¡Ð°QIU€¤ì($$%õ•±Í•ì($$$$èé5½Ù•]¥¹‘½Ü µ}Q…‰]¹¹•Ñ!Ý¹ ¤°€À°¹Q½½±	…É!•¥¡Ð°à°¹Q…‰]¹‘!•¥¡Ð°QIU€¤ì($$%ô($$%µ}Q…‰]¹¹=¹M¥é” ¤ì($$$èé•Ñ]¥¹‘½ÝI•Ð µ}Q…‰]¹¹•Ñ!Ý¹ ¤°€™ÉŒ€¤ì($$%¥˜ ¹Q…‰]¹‘!•¥¡Ð€„ôÉŒ¹‰½ÑÑ½´€´ÉŒ¹Ñ½À€¥ì($$$%¹Q…‰]¹‘!•¥¡Ð€ôÉŒ¹‰½ÑÑ½´€´ÉŒ¹Ñ½Àì($$$%¥˜ µ}ÁM¡…É•…Ñ„´ùµ}½µµ½¸¹µ}Í]¥¹‘½Ü¹µ}¹U9-e]9}A±…”€ôô€À€¥ì($$$$$èé5½Ù•]¥¹‘½Ü µ}Q…‰]¹¹•Ñ!Ý¹ ¤°€À°¹Q½½±	…É!•¥¡Ð€¬¹Õ¹-•å]¹‘!•¥¡Ð°à°¹Q…‰]¹‘!•¥¡Ð°QIU€¤ì($$$%õ•±Í•ì($$$$$èé5½Ù•]¥¹‘½Ü µ}Q…‰]¹¹•Ñ!Ý¹ ¤°€À°¹Q½½±	…É!•¥¡Ð°à°¹Q…‰]¹‘!•¥¡Ð°QIU€¤ì($$$%ô($$%ô($%õ•±Í”¥˜ Ñ…‰A½Í¥Ñ¥½¸€ôôQ…‰A½Í¥Ñ¥½¹}	½ÑÑ½´€¥ì($$$¼¼ƒ’â+Ž/Ž
+'’â/Ž¯žžï–.WŽgŽ
+/Ž£Ž
+ÓŽŽ3¢†£ž’ëŽWŽ
+3Ž
+/Ž»ŽŸ’â–ê›¦v{¢†£ž’ëŽ¯ŽgŽ
+,($$%¥˜ µ}Q…‰]¹¹µ}•Q…‰A½Í¥Ñ¥½¸€„ôQ…‰A½Í¥Ñ¥½¹}9½¹”€˜˜µ}Q…‰]¹¹µ}•Q…‰A½Í¥Ñ¥½¸€„ôQ…‰A½Í¥Ñ¥½¹}	½ÑÑ½´€¥ì($$$%‰!¥‘‘•¸€ôÑÉÕ”ì($$$%M¡½Ý]¥¹‘½Ü µ}Q…‰]¹¹•Ñ!Ý¹ ¤°M]}!%€¤ì($$%ô($$%‰½½°%‰M¥é•	½à€ôÑÉÕ”ì($$%¥˜ ¹Õ±±ÁÑÈ€„ôµ}MÑ…ÑÕÍ	…È¹•ÑMÑ…ÑÕÍ!Ý¹ ¤€¥ì($$$%‰M¥é•	½à€ô™…±Í”ì($$%ô($$%¥˜€ Ä€ôôµ}ÁM¡…É•…Ñ„´ùµ}½µµ½¸¹µ}Í]¥¹‘½Ü¹µ}¹U9-e]9}A±…”€˜˜($$$%µ}Õ¹-•å]¹¹•Ñ!Ý¹ ¤¤ì($$$$%‰M¥é•	½à€ô™…±Í”ì($$%ô($$%¥˜ ÝA…É…´€ôôM%i}5a%5%i€¥ì($$$%‰M¥é•	½à€ô™…±Í”ì($$%ô($$%µ}Q…‰]¹¹M¥é•	½á}=9= ‰M¥é•	½à€¤ì($$$èé•Ñ]¥¹‘½ÝI•Ð µ}Q…‰]¹¹•Ñ!Ý¹ ¤°€™ÉŒ€¤ì($$%¹Q…‰]¹‘!•¥¡Ð€ôÉŒ¹‰½ÑÑ½´€´ÉŒ¹Ñ½Àì($$$èé5½Ù•]¥¹‘½Ü µ}Q…‰]¹¹•Ñ!Ý¹ ¤°€À°($$$%ä€´¹Õ¹-•å]¹‘!•¥¡Ð€´¹MÑ…ÑÕÍ	…É!•¥¡Ð€´¹Q…‰]¹‘!•¥¡Ð°à°¹Q…‰]¹‘!•¥¡Ð°QIU€¤ì($$%µ}Q…‰]¹¹=¹M¥é” ¤ì($$$èé•Ñ]¥¹‘½ÝI•Ð µ}Q…‰]¹¹•Ñ!Ý¹ ¤°€™ÉŒ€¤ì($$%¥˜ ¹Q…‰]¹‘!•¥¡Ð€„ôÉŒ¹‰½ÑÑ½´€´ÉŒ¹Ñ½À€¥ì($$$%¹Q…‰]¹‘!•¥¡Ð€ôÉŒ¹‰½ÑÑ½´€´ÉŒ¹Ñ½Àì($$$$èé5½Ù•]¥¹‘½Ü µ}Q…‰]¹¹•Ñ!Ý¹ ¤°€À°($$$$%ä€´¹Õ¹-•å]¹‘!•¥¡Ð€´¹MÑ…ÑÕÍ	…É!•¥¡Ð€´¹Q…‰]¹‘!•¥¡Ð°à°¹Q…‰]¹‘!•¥¡Ð°QIU€¤ì($$%ô($$%¹Q…‰!•¥¡Ñ	½ÑÑ½´€ôÉŒ¹‰½ÑÑ½´€´ÉŒ¹Ñ½Àì($$%¹Q…‰]¹‘!•¥¡Ð€ô€Àì($$%‰5¥¹¥5…ÁM¥é•	½à€ô™…±Í”ì($%ô($%¥˜ ‰!¥‘‘•¸€¥ì($$$èéM¡½Ý]¥¹‘½Ü µ}Q…‰]¹¹•Ñ!Ý¹ ¤°M]}M!=\€¤ì($%ô($%µ}Q…‰]¹¹µ}•Q…‰A½Í¥Ñ¥½¸€ôÑ…‰A½Í¥Ñ¥½¸ì(%ô(($¼¼$ÈÀÀÔ¸ÀÐ¸ÈÌ•¹Ñ„ƒŽWŽ
+‡ŽÏŽ
+¿Ž
+ßŽŸŽÏŽ
+·Žó¦v{¢†£ž’ëŽ»šfŽ¿žžï–.WŽ_Ž«Ž(%¥˜ µ}Õ¹-•å]¹¹•Ñ!Ý¹ ¤€„ô¹Õ±±ÁÑÈ€¥ì($%¥˜ µ}ÁM¡…É•…Ñ„´ùµ}½µµ½¸¹µ}Í]¥¹‘½Ü¹µ}¹U9-e]9}A±…”€ôô€À€¤($%ì$¼¨ƒŽWŽ
+‡ŽÏŽ
+¿Ž
+ßŽŸŽÏŽ
+·Žó¢†£ž’ë’ö7žö»¾ò<Àë’â(€Äë’â,€¨¼($$$èé5½Ù•]¥¹‘½Ü ($$$%µ}Õ¹-•å]¹¹•Ñ!Ý¹ ¤°($$$$À°($$$%¹Q½½±	…É!•¥¡Ð°($$$%à°($$$%¹Õ¹-•å]¹‘!•¥¡Ð°QIU€¤ì($%ô($%•±Í”¥˜ µ}ÁM¡…É•…Ñ„´ùµ}½µµ½¸¹µ}Í]¥¹‘½Ü¹µ}¹U9-e]9}A±…”€ôô€Ä€¤($%ì$¼¨ƒŽWŽ
+‡ŽÏŽ
+¿Ž
+ßŽŸŽÏŽ
+·Žó¢†£ž’ë’ö7žö»¾ò<Àë’â(€Äë’â,€¨¼($$$èé5½Ù•]¥¹‘½Ü ($$$%µ}Õ¹-•å]¹¹•Ñ!Ý¹ ¤°($$$$À°($$$%ä€´¹Õ¹-•å]¹‘!•¥¡Ð€´¹MÑ…ÑÕÍ	…É!•¥¡Ð°($$$%à°($$$%¹Õ¹-•å]¹‘!•¥¡Ð°QIU($$$¤ì(($$%‰½½°%‰M¥é•	½à€ôÑÉÕ”ì($$%¥˜ ¹Õ±±ÁÑÈ€„ôµ}MÑ…ÑÕÍ	…È¹•ÑMÑ…ÑÕÍ!Ý¹ ¤€¥ì($$$%‰M¥é•	½à€ô™…±Í”ì($$%ô($$%¥˜ ÝA…É…´€ôôM%i}5a%5%i€¥ì($$$%‰M¥é•	½à€ô™…±Í”ì($$%ô($$%µ}Õ¹-•å]¹¹M¥é•	½á}=9= ‰M¥é•	½à€¤ì($$%‰5¥¹¥5…ÁM¥é•	½à€ô™…±Í”ì($%ô($$èéUÁ‘…Ñ•]¥¹‘½Ü µ}Õ¹-•å]¹¹•Ñ!Ý¹ ¤€¤ì$¼¼€ÈÀÀØ¸ÀØ¸ÄÜÉå½©¤ƒ–6Ïšfš>?žRïŽŸŽ‡Ž
+'Ž“Ž7Ž
+KšâoŽ
+'Žd(%ô((%¥¹Ð¹Õ¹1¥ÍÑ]¥‘Ñ €ô€Àì(%¥¹Ð¹Õ¹1¥ÍÑ!•¥¡Ð€ô€Àì(%¥˜ µ}±Õ¹1¥ÍÐ¹•Ñ!Ý¹ ¤€˜˜µ}±Õ¹1¥ÍÐ¹%Í½­¥¹œ ¤€¤(%ì($$èéM•¹‘5•ÍÍ…•¹ä µ}±Õ¹1¥ÍÐ¹•Ñ!Ý¹ ¤°]5}M%i°ÝA…É…´°±A…É…´€¤ì($$èé•Ñ]¥¹‘½ÝI•Ð µ}±Õ¹1¥ÍÐ¹•Ñ!Ý¹ ¤°€™ÉŒ€¤ì($%¹Õ¹1¥ÍÑ]¥‘Ñ €ôÉŒ¹É¥¡Ð€´ÉŒ¹±•™Ðì($%¹Õ¹1¥ÍÑ!•¥¡Ð€ôÉŒ¹‰½ÑÑ½´€´ÉŒ¹Ñ½Àì(%ô((%½­M¥‘”•½­M¥‘•0€ôµ}±Õ¹1¥ÍÐ¹•Ñ½­M¥‘” ¤ì(%¥¹Ð¹Q½À€ô¹Q½½±	…É!•¥¡Ð€¬¹Q…‰]¹‘!•¥¡Ðì(%¥˜ µ}ÁM¡…É•…Ñ„´ùµ}½µµ½¸¹µ}Í]¥¹‘½Ü¹µ}¹U9-e]9}A±…”€ôô€À¤($%¹Q½À€¬ô¹Õ¹-•å]¹‘!•¥¡Ðì(%¥¹Ð¹!•¥¡Ð€ôä€´¹Q½½±	…É!•¥¡Ð€´¹Õ¹-•å]¹‘!•¥¡Ð€´¹Q…‰]¹‘!•¥¡Ð€´¹Q…‰!•¥¡Ñ	½ÑÑ½´€´¹MÑ…ÑÕÍ	…É!•¥¡Ðì(%¥˜€¡µ}¡Ý¹‘ÕÉ±Må¹Ñ…áÉÉ½É1¥ÍÐ€˜˜µ}‰ÕÉ±Må¹Ñ…áÉÉ½É1¥ÍÑY¥Í¥‰±”¤ì($%½¹ÍÐ¥¹ÐÁ…¹•±!•¥¡Ð€ôÍÑèéµ¥¸ñ¥¹Ðø¡ÍÑ…Ñ¥}…ÍÐñ¥¹Ðø¡Á¥M…±•d¡µ}¹ÕÉ±Må¹Ñ…áÉÉ½É1¥ÍÑ!•¥¡Ð¤¤°ÍÑèéµ…àñ¥¹Ðø À°¹!•¥¡Ð€¼€È¤¤ì($%½¹ÍÐ¥¹ÐÍÕµµ…Éå!•¥¡Ð€ôÍÑèéµ¥¸ñ¥¹Ðø¡ÍÑ…Ñ¥}…ÍÐñ¥¹Ðø¡Á¥M…±•d ÈÈ¤¤°Á…¹•±!•¥¡Ð¤ì($%½¹ÍÐ¥¹ÐÁ…¹•±Q½À€ô¹Q½À€¬¹!•¥¡Ð€´Á…¹•±!•¥¡Ðì($%¥˜€¡µ}¡Ý¹‘ÕÉ±Må¹Ñ…áÉÉ½ÉMÕµµ…Éä¤ì($$$èé5½Ù•]¥¹‘½Ü¡µ}¡Ý¹‘ÕÉ±Må¹Ñ…áÉÉ½ÉMÕµµ…Éä°€À°Á…¹•±Q½À°à°ÍÕµµ…Éå!•¥¡Ð°QIU¤ì($%ô($$èé5½Ù•]¥¹‘½Ü¡µ}¡Ý¹‘ÕÉ±Må¹Ñ…áÉÉ½É1¥ÍÐ°€À°Á…¹•±Q½À€¬ÍÕµµ…Éå!•¥¡Ð°à°($$%ÍÑèéµ…à À°Á…¹•±!•¥¡Ð€´ÍÕµµ…Éå!•¥¡Ð¤°QIU¤ì($%¹!•¥¡Ð€´ôÁ…¹•±!•¥¡Ðì(%ô(%¥˜ µ}±Õ¹1¥ÍÐ¹•Ñ!Ý¹ ¤€˜˜µ}±Õ¹1¥ÍÐ¹%Í½­¥¹œ ¤€¤(%ì($$èé5½Ù•]¥¹‘½Ü ($$%µ}±Õ¹1¥ÍÐ¹•Ñ!Ý¹ ¤°($$$¡•½­M¥‘•0€ôô=-M%}I%!P¤üà€´¹Õ¹1¥ÍÑ]¥‘Ñ è€À°($$$¡•½­M¥‘•0€ôô=-M%}	=QQ=4¤ü¹Q½À€¬¹!•¥¡Ð€´¹Õ¹1¥ÍÑ!•¥¡Ðè¹Q½À°($$$¡•½­M¥‘•0€ôô=-M%}1Pñð•½­M¥‘•0€ôô=-M%}I%!P¤ü¹Õ¹1¥ÍÑ]¥‘Ñ èà°($$$¡•½­M¥‘•0€ôô=-M%}Q=@ñð•½­M¥‘•0€ôô=-M%}	=QQ=4¤ü¹Õ¹1¥ÍÑ!•¥¡Ðè¹!•¥¡Ð°($$%QIU($$¤ì($%¥˜ •½­M¥‘•0€ôô=-M%}I%!Pñð•½­M¥‘•0€ôô=-M%}	=QQ=4€¥ì($$%‰5¥¹¥5…ÁM¥é•	½à€ô™…±Í”ì($%ô(%ô(($¼¼ƒŽŽ/Ž{ŽŽ\(%¥¹Ð¹5¥¹¥5…Á]¥‘Ñ €ô€Àì(%¥˜ µ}5¥¹¥5…ÁY¥•Ü¹•Ñ!Ý¹ ¤€¥ì($%¹5¥¹¥5…Á]¥‘Ñ €ô€èéÁ¥M…±•`¡•Ñ±±M¡…É•…Ñ„ ¤¹µ}½µµ½¸¹µ}Í]¥¹‘½Ü¹µ}¹5¥¹¥5…Á]¥‘Ñ ¤ì($$èé5½Ù•]¥¹‘½Ü µ}5¥¹¥5…ÁY¥•Ü¹•Ñ!Ý¹ ¤°($$$¡•½­M¥‘•0€ôô=-M%}I%!P¤üà€´¹Õ¹1¥ÍÑ]¥‘Ñ €´¹5¥¹¥5…Á]¥‘Ñ èà€´¹5¥¹¥5…Á]¥‘Ñ °($$$¡•½­M¥‘•0€ôô=-M%}Q=@¤ü¹Q½À€¬¹Õ¹1¥ÍÑ!•¥¡Ðè¹Q½À°($$%¹5¥¹¥5…Á]¥‘Ñ °($$$¡•½­M¥‘•0€ôô=-M%}Q=@ñð•½­M¥‘•0€ôô=-M%}	=QQ=4¤ü¹!•¥¡Ð€´¹Õ¹1¥ÍÑ!•¥¡Ðè¹!•¥¡Ð°($$%QIU($$¤ì($%µ}5¥¹¥5…ÁY¥•Ü¹MÁ±¥Ñ	½á=¹=™˜ 1M°1M°‰5¥¹¥5…ÁM¥é•	½à€¤ì(%ô(($èé5½Ù•]¥¹‘½Ü ($%µ}MÁ±¥ÑÑ•É]¹¹•Ñ!Ý¹ ¤°($$¡•½­M¥‘•0€ôô=-M%}1P¤ü¹Õ¹1¥ÍÑ]¥‘Ñ è€À°($$¡•½­M¥‘•0€ôô=-M%}Q=@¤ü¹Q½À€¬¹Õ¹1¥ÍÑ!•¥¡Ðè¹Q½À°$¼½ €ÈÀÀÌ¸ÀÔ¸ÌÄ5%,($$ ¡•½­M¥‘•0€ôô=-M%}1Pñð•½­M¥‘•0€ôô=-M%}I%!P¤üà€´¹Õ¹1¥ÍÑ]¥‘Ñ èà¤€´¹5¥¹¥5…Á]¥‘Ñ °($$¡•½­M¥‘•0€ôô=-M%}Q=@ñð•½­M¥‘•0€ôô=-M%}	=QQ=4¤ü¹!•¥¡Ð€´¹Õ¹1¥ÍÑ!•¥¡Ðè¹!•¥¡Ð°$¼½ €ÈÀÀÌ¸ÀÔ¸ÌÄ5%,($%QIU($¤ì(%UÁ‘…Ñ•MYQ…‰±•1…å½ÕÐ ¤ì(%UÁ‘…Ñ•I•…±Ñ¥µ•¥±Ñ•É1…å½ÕÐ ¤ì($¼½ Q¼€ÈÀÀÌ¸ÀÔ¸ÌÄ5%,(($¼¨ƒ–6Ã–"ßŽ_Ž³ŽOŽ—ŽóŽ‹ŽóŽ'Ž,€¨¼(¼½ €ÈÀÀÈ¸ÀÄ¸ÄÐei-$ƒ–6Ã–"ßŽ_Ž³ŽOŽ—ŽóŽ
+IAÉ¥¹ÑAÉ•Ù¥•ßŽ¯ž.³ž®/ŽWŽoŽŽOŽ£Ž¯Ž
+#Ž
+/–’'šnÐ(%¥˜ €…µ}ÁAÉ¥¹ÑAÉ•Ù¥•Ü€¥ì($%É•ÑÕÉ¸€Á0ì(%ô(%É•ÑÕÉ¸µ}ÁAÉ¥¹ÑAÉ•Ù¥•Ü´ù=¹M¥é”¡ÝA…É…´°±A…É…´¤ì)ô((¼¨]5}A%9Pƒš>?žRï–›žB€¨¼)1IMU1P‘¥Ñ]¹èé=¹A…¥¹Ð (%!]9$$%¡Ý¹°$¼¼¡…¹‘±”½˜Ý¥¹‘½Ü(%U%9P$$%Õ5Íœ°$¼¼µ•ÍÍ…”¥‘•¹Ñ¥™¥•È(%]AI4$$%ÝA…É…´°$¼¼™¥ÉÍÐµ•ÍÍ…”Á…É…µ•Ñ•È(%1AI4$$%±A…É…´€$¼¼Í•½¹µ•ÍÍ…”Á…É…µ•Ñ•È(¤)ì(¼½ €ÈÀÀÈ¸ÀÄ¸ÄÐei-$ƒ–6Ã–"ßŽ_Ž³ŽOŽ—ŽóŽ
+IAÉ¥¹ÑAÉ•Ù¥•ßŽ¯ž.³ž®/ŽWŽoŽŽOŽ£Ž¯Ž
+#Ž
+/–’'šnÐ($¼¨ƒ–6Ã–"ßŽ_Ž³ŽOŽ—ŽóŽ‹ŽóŽ'Ž,€¨¼(%¥˜ €…µ}ÁAÉ¥¹ÑAÉ•Ù¥•Ü€¥ì($%A%9QMQIUP$%ÁÌì($$èé	•¥¹A…¥¹Ð ¡Ý¹°€™ÁÌ€¤ì($$èé¹‘A…¥¹Ð ¡Ý¹°€™ÁÌ€¤ì($%É•ÑÕÉ¸€Á0ì(%ô(¼½ €ÈÀÀÈ¸ÀÄ¸ÄÐei-$ƒ–6Ã–"ßŽ_Ž³ŽOŽ—ŽóŽ
+IAÉ¥¹ÑAÉ•Ù¥•ßŽ¯ž.³ž®/ŽWŽoŽŽOŽ£Ž¯Ž
+#Ž
+/–’'šnÐ(%É•ÑÕÉ¸µ}ÁAÉ¥¹ÑAÉ•Ù¥•Ü´ù=¹A…¥¹Ð¡¡Ý¹°Õ5Íœ°ÝA…É…´°±A…É…´¤ì)ô((¼¨ƒ–6Ã–"ßŽ_Ž³ŽOŽ—Žðƒ–zžnÓŽ
+çŽ
+¿Ž·ŽóŽ¯ŽCŽóŽ‡ŽŽ
+ïŽóŽ
+ã–›žB]5}YMI=10€¨¼)1IMU1P‘¥Ñ]¹èé=¹YMÉ½±° ]AI4ÝA…É…´°1AI4±A…É…´€¤)ì($¼¨ƒ–6Ã–"ßŽ_Ž³ŽOŽ—ŽóŽ‹ŽóŽ'Ž,€¨¼(%¥˜ €…µ}ÁAÉ¥¹ÑAÉ•Ù¥•Ü€¥ì($%É•ÑÕÉ¸€Àì(%ô(¼½ €ÈÀÀÈ¸ÀÄ¸ÄÐei-$ƒ–6Ã–"ßŽ_Ž³ŽOŽ—ŽóŽ
+IAÉ¥¹ÑAÉ•Ù¥•ßŽ¯ž.³ž®/ŽWŽoŽŽOŽ£Ž¯Ž
+#Ž
+/–’'šnÐ(%É•ÑÕÉ¸µ}ÁAÉ¥¹ÑAÉ•Ù¥•Ü´ù=¹YMÉ½±°¡ÝA…É…´°±A…É…´¤ì)ô((¼¨ƒ–6Ã–"ßŽ_Ž³ŽOŽ—ŽðƒšÂÓ–æÏŽ
+çŽ
+¿Ž·ŽóŽ¯ŽCŽóŽ‡ŽŽ
+ïŽóŽ
+ã–›žB€¨¼)1IMU1P‘¥Ñ]¹èé=¹!MÉ½±° ]AI4ÝA…É…´°1AI4±A…É…´€¤)ì(¼½ €ÈÀÀÈ¸ÀÄ¸ÄÐei-$ƒ–6Ã–"ßŽ_Ž³ŽOŽ—ŽóŽ
+IAÉ¥¹ÑAÉ•Ù¥•ßŽ¯ž.³ž®/ŽWŽoŽŽOŽ£Ž¯Ž
+#Ž
+/–’'šnÐ($¼¨ƒ–6Ã–"ßŽ_Ž³ŽOŽ—ŽóŽ‹ŽóŽ'Ž,€¨¼(%¥˜ €…µ}ÁAÉ¥¹ÑAÉ•Ù¥•Ü€¥ì($%É•ÑÕÉ¸€Àì(%ô(%É•ÑÕÉ¸µ}ÁAÉ¥¹ÑAÉ•Ù¥•Ü´ù=¹!MÉ½±° ÝA…É…´°±A…É…´€¤ì)ô()1IMU1P‘¥Ñ]¹èé=¹1	ÕÑÑ½¹½Ý¸ mmµ…å‰•}Õ¹ÕÍ•‘ut]AI4ÝA…É…´°1AI4±A…É…´€¤)ì($¼½‰äƒ¦²ð È¤ƒŽ
+·ŽŽ_ŽŽŽ_Ž›š*óŽWŽ
+3ŽŽ
+'¦v{Ž
+¿Ž§Ž
+“Ž
+‹ŽÏŽ#ŽŸŽ
+ŽOŽŽ‡Ž¯šv—Ž
+,(%¥˜¡µ}%½¹±¥­•€„ô¥9½¹”¤($%É•ÑÕÉ¸€Àì((%µ}ÁÑÉ…A½Í=Éœ¹à€ô1=]=I¡±A…É…´¤ì$¼¼¡½É¥é½¹Ñ…°Á½Í¥Ñ¥½¸½˜ÕÉÍ½È(%µ}ÁÑÉ…A½Í=Éœ¹ä€ô!%]=I¡±A…É…´¤ì$¼¼Ù•ÉÑ¥…°Á½Í¥Ñ¥½¸½˜ÕÉÍ½È(%µ}‰É…5½‘”€€€€€€ôÑÉÕ”ì(%M•Ñ…ÁÑÕÉ” •Ñ!Ý¹ ¤€¤ì((%É•ÑÕÉ¸€Àì)ô()1IMU1P‘¥Ñ]¹èé=¹1	ÕÑÑ½¹UÀ mmµ…å‰•}Õ¹ÕÍ•‘ut]AI4ÝA…É…´°mmµ…å‰•}Õ¹ÕÍ•‘ut1AI4±A…É…´€¤)ì($¼½‰äƒ¦²ð€ÈÀÀÈ¼ÀÐ¼Äà(%¥˜¡µ}%½¹±¥­•€„ô¥9½¹”¤(%ì($%¥˜¡µ}%½¹±¥­•€ôô¥½Ý¸¤($%ì($$%µ}%½¹±¥­•€ô¥±¥­•ì($$$¼½‰äƒ¦²ð È¤ƒŽ
+ÿŽ
+“Ž{Žð¡%Ž¿¦§–öOŽŸŽd¤($$%M•ÑQ¥µ•È¡•Ñ!Ý¹ ¤°%Q}MeM59T°•Ñ½Õ‰±•±¥­Q¥µ” ¤°¹Õ±±ÁÑÈ¤ì($%ô($%É•ÑÕÉ¸€Àì(%ô((%µ}‰É…5½‘”€ô™…±Í”ì(¼¼%5eQI 0‰µ}‰É…5½‘”€ô1M€¡=¹1	ÕÑÑ½¹UÀ¥q¸ˆ¤ì(%I•±•…Í•…ÁÑÕÉ” ¤ì($èé%¹Ù…±¥‘…Ñ•I•Ð •Ñ!Ý¹ ¤°¹Õ±±ÁÑÈ°QIU€¤ì(%É•ÑÕÉ¸€Àì)ô((¼¨„%]5}5=UM5=Y–›žB(%‘…Ñ”€ÈÀÀà¸ÀÔ¸ÀÔ¹½Ù¥”ƒŽ‡Ž‹Ž«Ž«ŽóŽ
+¿’þ»š¶Œ(¨¼)1IMU1P‘¥Ñ]¹èé=¹5½ÕÍ•5½Ù” ]AI4ÝA…É…´°1AI4±A…É…´€¤)ì($¼½‰äƒ¦²ð(%¥˜¡µ}%½¹±¥­•€„ô¥9½¹”¤(%ì($$¼½‰äƒ¦²ð È¤ƒ’â–n{š*óŽWŽ
+3ŽšfŽƒŽD($%¥˜¡µ}%½¹±¥­•€ôô¥½Ý¸¤($%ì($$%A=%9PÁÑíôì($$$èé•ÑÕÉÍ½ÉA½Ì ™ÁÐ¤ì€¼¿Ž
+çŽ
+¿Ž«ŽóŽÏ–êŸš¢d(($$%¥˜€¡!QMeM59T€ôô€èéM•¹‘5•ÍÍ…•\¡•Ñ!Ý¹ ¤°]5}9!%QQMP°€À°ÁÐ¹àð€¡ÁÐ¹ä€ðð€ÄØ¤¤¤É•ÑÕÉ¸€Á0ì(($$$èéI•±•…Í•…ÁÑÕÉ” ¤ì(($$%µ}%½¹±¥­•€ô¥9½¹”ì(($$%¥˜€¡áàèé½µ}Á½¥¹Ñ•Èñ%…Ñ…=‰©•ÐøÁ…Ñ…=‰©•ÐìMU¡•Ñ½Õµ•¹Ð ¤´ù•Ñ…Ñ…=‰©•Ð ™Á…Ñ…=‰©•Ð¤¤¤ì($$$%É½ÁM½ÕÉ”‘É½À¡ÑÉÕ”¤ì(($$$$¼¿žžï–.Wžšš¶‹Ž«Ž»ŽŸŽš"ïŽ
++–“Ž
+K¢š/Ž«Ž($$$%‘É½À¹½É…É½À¡Á…Ñ…=‰©•Ð°I=AQ}=AdðI=AQ}1%9,¤ì($$%ô($%ô($%É•ÑÕÉ¸€Àì(%ô((¼½ €ÈÀÀÈ¸ÀÄ¸ÄÐei-$ƒ–6Ã–"ßŽ_Ž³ŽOŽ—ŽóŽ
+IAÉ¥¹ÑAÉ•Ù¥•ßŽ¯ž.³ž®/ŽWŽoŽŽOŽ£Ž¯Ž
+#Ž
+/–’'šnÐ(%¥˜€ …µ}ÁAÉ¥¹ÑAÉ•Ù¥•Ü¥ì($%É•ÑÕÉ¸€Àì(%ô(%•±Í”ì($%É•ÑÕÉ¸µ}ÁAÉ¥¹ÑAÉ•Ù¥•Ü´ù=¹5½ÕÍ•5½Ù” ÝA…É…´°±A…É…´€¤ì(%ô)ô()1IMU1P‘¥Ñ]¹èé=¹5½ÕÍ•]¡••° ]AI4ÝA…É…´°1AI4±A…É…´€¤)ì(%¥˜ µ}ÁAÉ¥¹ÑAÉ•Ù¥•Ü€¥ì($%É•ÑÕÉ¸µ}ÁAÉ¥¹ÑAÉ•Ù¥•Ü´ù=¹5½ÕÍ•]¡••° ÝA…É…´°±A…É…´€¤ì(%ô(%É•ÑÕÉ¸Y¥•ÝÍ}¥ÍÁ…Ñ¡Ù•¹Ð •Ñ!Ý¹ ¤°]5}5=UM]!0°ÝA…É…´°±A…É…´€¤ì)ô((¼¨¨ƒŽ{Ž
+›Ž
+çŽoŽ
+“ŽóŽ¯–›žB((%‘…Ñ”€ÈÀÀÜ¸ÄÀ¸ÄØÉå½©¤=¹5½ÕÍ•]¡••° §Ž/Ž
+'–›žBš*sŽ7–ëŽ\(¨¼)	==0‘¥Ñ]¹èé½5½ÕÍ•]¡••° ]AI4ÝA…É…´°1AI4±A…É…´€¤)ì(¼½ €ÈÀÀÈ¸ÀÄ¸ÄÐei-$ƒ–6Ã–"ßŽ_Ž³ŽOŽ—ŽóŽ
+IAÉ¥¹ÑAÉ•Ù¥•ßŽ¯ž.³ž®/ŽWŽoŽŽOŽ£Ž¯Ž
+#Ž
+/–’'šnÐ($¼¨ƒ–6Ã–"ßŽ_Ž³ŽOŽ—ŽóŽ‹ŽóŽ'Ž,€¨¼(%¥˜ €…µ}ÁAÉ¥¹ÑAÉ•Ù¥•Ü€¥ì($$¼¼€ÈÀÀØ¸ÀÌ¸ÈØÉå½©¤‰ä…ÍÍ¥Ñ…¹”Ý¥Ñ )½¡¸ƒŽ
+ÿŽ[’â+Ž«Ž
+'Ž
+›Ž
+ŽÏŽ'Ž
+›–"Ž
++šnÿŽ ($%¥˜ µ}ÁM¡…É•…Ñ„´ùµ}½µµ½¸¹µ}ÍQ…‰	…È¹µ}‰¡]¹‘	å]¡••°€˜˜¹Õ±±ÁÑÈ€„ôµ}Q…‰]¹¹µ}¡Ý¹‘Q…ˆ€¤($%ì($$%A=%9PÁÐì($$%ÁÐ¹à€ô€¡Í¡½ÉÐ¥1=]=I ±A…É…´€¤ì($$%ÁÐ¹ä€ô€¡Í¡½ÉÐ¥!%]=I ±A…É…´€¤ì($$%¥¹Ð¹•±Ñ„€ô€¡Í¡½ÉÐ¥!%]=I ÝA…É…´€¤ì($$%!]9¡Ý¹€ô€èé]¥¹‘½ÝÉ½µA½¥¹Ð ÁÐ€¤ì($$%¥˜ €¡¡Ý¹€ôôµ}Q…‰]¹¹µ}¡Ý¹‘Q…ˆñð¡Ý¹€ôôµ}Q…‰]¹¹•Ñ!Ý¹ ¤¤€¤($$%ì($$$$¼¼ƒž>û–r£¦Z/ŽŽ›ŽŽ
+/žÞ£¦nžªOŽ»Ž«Ž
+çŽ#Ž
+K–ú_Ž
+,($$$%‘¥Ñ9½‘”¨Á‘¥Ñ9½‘•ÉÈì($$$%¥¹Ð¹I½Ý9Õ´€ôÁÁ9½‘•5…¹…•Èèé•Ñ%¹ÍÑ…¹” ¤´ù•Ñ=Á•¹•‘]¥¹‘½ÝÉÈ €™Á‘¥Ñ9½‘•ÉÈ°QIU€¤ì($$$%¥˜ €¹I½Ý9Õ´€ø€À€¤($$$%ì($$$$$¼¼ƒ¢«–"Ž»Ž
+›Ž
+ŽÏŽ'Ž
+›Ž
+K¢ªÿŽçŽ
+,($$$$%¥¹Ð¤°¨ì($$$$%¥¹Ð¹É½ÕÀ€ô€Àì($$$$%™½È ¤€ô€Àì¤€ð¹I½Ý9Õ´ì€¬­¤€¤($$$$%ì($$$$$%¥˜ •Ñ!Ý¹ ¤€ôôÁ‘¥Ñ9½‘•ÉÉm¥t¹•Ñ!Ý¹ ¤€¤($$$$$%ì($$$$$$%¹É½ÕÀ€ôÁ‘¥Ñ9½‘•ÉÉm¥t¹µ}¹É½ÕÀì($$$$$$%‰É•…¬ì($$$$$%ô($$$$%ô($$$$%¥˜ ¤€ð¹I½Ý9Õ´€¤($$$$%ì($$$$$%¥˜ ¹•±Ñ„€ð€À€¤($$$$$%ì($$$$$$$¼¼ƒš²‡Ž»Ž
+›Ž
+ŽÏŽ'Ž
+˜($$$$$$%™½È ¨€ô¤€¬€Äì¨€ð¹I½Ý9Õ´ì€¬­¨€¤($$$$$$%ì($$$$$$$%¥˜ ¹É½ÕÀ€ôôÁ‘¥Ñ9½‘•ÉÉm©t¹µ}¹É½ÕÀ€¤($$$$$$$$%‰É•…¬ì($$$$$$%ô($$$$$$%¥˜ ¨€øô¹I½Ý9Õ´€¤($$$$$$%ì($$$$$$$%™½È ¨€ô€Àì¨€ð¤ì€¬­¨€¤($$$$$$$%ì($$$$$$$$%¥˜ ¹É½ÕÀ€ôôÁ‘¥Ñ9½‘•ÉÉm©t¹µ}¹É½ÕÀ€¤($$$$$$$$$%‰É•…¬ì($$$$$$$%ô($$$$$$%ô($$$$$%ô($$$$$%•±Í”($$$$$%ì($$$$$$$¼¼ƒ–&7Ž»Ž
+›Ž
+ŽÏŽ'Ž
+˜($$$$$$%™½È ¨€ô¤€´€Äì¨€øô€Àì€´µ¨€¤($$$$$$%ì($$$$$$$%¥˜ ¹É½ÕÀ€ôôÁ‘¥Ñ9½‘•ÉÉm©t¹µ}¹É½ÕÀ€¤($$$$$$$$%‰É•…¬ì($$$$$$%ô($$$$$$%¥˜ ¨€ð€À€¤($$$$$$%ì($$$$$$$%™½È ¨€ô¹I½Ý9Õ´€´€Äì¨€ø¤ì€´µ¨€¤($$$$$$$%ì($$$$$$$$%¥˜ ¹É½ÕÀ€ôôÁ‘¥Ñ9½‘•ÉÉm©t¹µ}¹É½ÕÀ€¤($$$$$$$$$%‰É•…¬ì($$$$$$$%ô($$$$$$%ô($$$$$%ô(($$$$$$¼¨ƒš²‡Ž»¾ò!½Èƒ–&7Ž»¾ò'Ž
+›Ž
+ŽÏŽ'Ž
+›Ž
+KŽ
+‹Ž
+¿ŽŽ
+Ž[Ž¯ŽgŽ
+,€¨¼($$$$$%¥˜ ¤€„ô¨€¤($$$$$$%Ñ¥Ù…Ñ•É…µ•]¥¹‘½Ü Á‘¥Ñ9½‘•ÉÉm©t¹•Ñ!Ý¹ ¤€¤ì($$$$%ô(($$$$%‘•±•Ñ”muÁ‘¥Ñ9½‘•ÉÈì($$$%ô($$$%É•ÑÕÉ¸QIUì$¼¼ƒ–›žBŽ_Ž|($$%ô($%ô($%É•ÑÕÉ¸1Mì$¼¼ƒ–›žBŽ_Ž«Ž/ŽŽ|(%ô(%É•ÑÕÉ¸1Mì$¼¼ƒ–›žBŽ_Ž«Ž/ŽŽ|)ô((¼¨ƒ–6Ã–"ßŽkŽóŽ
+ã¢¢·–ºh('–6Ã–"ßŽ_Ž³ŽOŽ—ŽóšfŽ¯Ž
+ŽŽwŽŽŸŽ«ŽŽ£Ž7ŽŸŽ
+–FóŽÃŽ
+3Ž
+/–>¿¢÷šŸŽ3ŽŽ
+/Ž(¨¼)	==0‘¥Ñ]¹èé=¹AÉ¥¹ÑA…•M•ÑÑ¥¹œ Ù½¥€¤)ì($¼¨ƒ–6Ã–"ß¢¢·–ºk¾ò!93š*óŽ_ŽŽ£Ž7Ž¯ž‚ÓšŽŽgŽ
+/ŽŽ
+Ž»¦‚c–~¾ò$€¨¼(%±AÉ¥¹ÑM•ÑÑ¥¹œ%±AÉ¥¹ÑM•ÑÑ¥¹œì(%	==0$$$%‰I•Ìì(%¥¹Ð$$$$%¹ÕÉÉ•¹ÑAÉ¥¹ÑM•ÑÑ¥¹œì(%¥¹Ð$$$$%¹1¥¹•9Õµ‰•É½±Õµ¹Ìì((%¹ÕÉÉ•¹ÑAÉ¥¹ÑM•ÑÑ¥¹œ€ô•Ñ½Õµ•¹Ð ¤´ùµ}½QåÁ”¹•Ñ½Õµ•¹ÑÑÑÉ¥‰ÕÑ” ¤¹µ}¹ÕÉÉ•¹ÑAÉ¥¹ÑM•ÑÑ¥¹œì(%¥˜ µ}ÁAÉ¥¹ÑAÉ•Ù¥•Ü€¥ì($%¹1¥¹•9Õµ‰•É½±Õµ¹Ì€ô•ÑÑ¥Ù•Y¥•Ü ¤¹•ÑQ•áÑÉ•„ ¤¹•Ñ•Ñ]¥‘Ñ¡=™1¥¹•9Õµ‰•ÉÉ•…}…±Õ±…Ñ”¡µ}ÁAÉ¥¹ÑAÉ•Ù¥•Ü´ùµ}Á1…å½ÕÑ5É}AÉ¥¹Ð¤ì€¼¼ƒ–6Ã–"ßŽ_Ž³ŽOŽ—ŽóšfŽ¿šZšnãŽ»š†šVÀ€ÈÀÄÌ¸Ô¸ÄÀ…É½­„(%õ•±Í•ì($%¹1¥¹•9Õµ‰•É½±Õµ¹Ì€ô€Ìì€¼¼ƒŽWŽ
+‡Ž
+“Ž¯Ž‡Ž/Ž—ŽóŽ/Ž
+'Ž»¢¢·–ºkšfŽ¿šr–Â?–€ÈÀÄÌ¸Ô¸ÄÀ…É½­„(%ô((%‰I•Ì€ô±AÉ¥¹ÑM•ÑÑ¥¹œ¹½5½‘…° ($%}ÁÁ%¹ÍÑ…¹” ¤°(¼½ €ÈÀÀÈ¸ÀÄ¸ÄÐei-$ƒ–6Ã–"ßŽ_Ž³ŽOŽ—ŽóŽ
+IAÉ¥¹ÑAÉ•Ù¥•ßŽ¯ž.³ž®/ŽWŽoŽŽOŽ£Ž¯Ž
+#Ž
+/–’'šnÐ($%•Ñ!Ý¹ ¤°($$™¹ÕÉÉ•¹ÑAÉ¥¹ÑM•ÑÑ¥¹œ°€¼¨ƒž>û–r£¦ãš*{Ž_Ž›ŽŽ
+/–6Ã–"ß¢¢·–ºh€¨¼($%µ}ÁM¡…É•…Ñ„´ùµ}AÉ¥¹ÑM•ÑÑ¥¹ÉÈ°€¼¼ƒž>û–r£Ž»¢¢·–ºkŽ¿ŽŽ
+“Ž
+‹Ž·Ž
+Ã–ÓŽŸ’þwš2ŽgŽ
+,€ÈÀÄÌ¸Ô¸Ä…É½­„($%¹1¥¹•9Õµ‰•É½±Õµ¹Ì€¼¼ƒ¢†3žV«–>ß¢†£ž’ëžR£Ž¯š†šVÃŽ
+Kšâ‡Žd€ÈÀÄÌ¸Ô¸ÄÀ…É½­„($¤ì((%¥˜ 1M€„ô‰I•Ì€¥ì($%‰½½°‰¡…¹•AÉ¥¹ÑM•ÑÑ¥¹9¼€ô™…±Í”ì($$¼¨ƒž>û–r£¦ãš*{ŽWŽ
+3Ž›ŽŽ
+/ŽkŽóŽ
+ã¢¢·–ºkŽ»žV«–>ßŽ3–’'šnÓŽWŽ
+3ŽŽ,€¨¼($%¥˜ •Ñ½Õµ•¹Ð ¤´ùµ}½QåÁ”¹•Ñ½Õµ•¹ÑÑÑÉ¥‰ÕÑ” ¤¹µ}¹ÕÉÉ•¹ÑAÉ¥¹ÑM•ÑÑ¥¹œ€„ô¹ÕÉÉ•¹ÑAÉ¥¹ÑM•ÑÑ¥¹œ€¤($%ì($$$¼¨ƒ–’'šnÓŽWŽ§Ž
+À£Ž
+ÿŽ
+“Ž_–"—¢¢·–ºh¤€¨¼($$%MQåÁ•½¹™¥œ¨ÑåÁ”€ô¹•ÜMQåÁ•½¹™¥œ ¤ì($$%½QåÁ•5…¹…•È ¤¹•ÑQåÁ•½¹™¥œ •Ñ½Õµ•¹Ð ¤´ùµ}½QåÁ”¹•Ñ½Õµ•¹ÑQåÁ” ¤°€©ÑåÁ”€¤ì($$%ÑåÁ”´ùµ}¹ÕÉÉ•¹ÑAÉ¥¹ÑM•ÑÑ¥¹œ€ô¹ÕÉÉ•¹ÑAÉ¥¹ÑM•ÑÑ¥¹œì($$%½QåÁ•5…¹…•È ¤¹M•ÑQåÁ•½¹™¥œ •Ñ½Õµ•¹Ð ¤´ùµ}½QåÁ”¹•Ñ½Õµ•¹ÑQåÁ” ¤°€©ÑåÁ”€¤ì($$%‘•±•Ñ”ÑåÁ”ì($$%•Ñ½Õµ•¹Ð ¤´ùµ}½QåÁ”¹•Ñ½Õµ•¹ÑÑÑÉ¥‰ÕÑ•]É¥Ñ” ¤¹µ}¹ÕÉÉ•¹ÑAÉ¥¹ÑM•ÑÑ¥¹œ€ô¹ÕÉÉ•¹ÑAÉ¥¹ÑM•ÑÑ¥¹œì€¼¼ƒ’î+Ž»¢¢·–ºkŽ¯Ž
+–>7šb€($$%ÁÁ9½‘•É½ÕÁ!…¹‘±” À¤¹M•¹‘5•ÍÍ…•Q½±±‘¥Ñ½ÉÌ ($$$%5e]5}!9MQQ%9°($$$$¡]AI4¥•Ñ½Õµ•¹Ð ¤´ùµ}½QåÁ”¹•Ñ½Õµ•¹ÑQåÁ” ¤¹•Ñ%¹‘•à ¤°($$$$¡1AI4¥A5}!9MQQ%9}QeA°($$$%‘¥Ñ]¹èé•Ñ%¹ÍÑ…¹” ¤´ù•Ñ!Ý¹ ¤($$$¤ì($$%‰¡…¹•AÉ¥¹ÑM•ÑÑ¥¹9¼€ôÑÉÕ”ì($%ô((¼½ €ÈÀÀÈ¸ÀÄ¸ÄÐei-$ƒ–6Ã–"ßŽ_Ž³ŽOŽ—ŽóŽ
+IAÉ¥¹ÑAÉ•Ù¥•ßŽ¯ž.³ž®/ŽWŽoŽŽOŽ£Ž¯Ž
+#Ž
+/–’'šnÐ($$¼¼'–6Ã–"ßŽ_Ž³ŽOŽ—ŽóšfŽ»ŽÿŽ($%¥˜€ µ}ÁAÉ¥¹ÑAÉ•Ù¥•Ü€¥ì($$$¼¨ƒž>û–r£Ž»–6Ã–"ß¢¢·–ºh€¨¼($$$¼¼€ÈÀÄÌ¸Àà¸ÈÜƒ–6Ã–"ß¢¢·–ºkžV«–>ßŽ3–’'šnÓŽWŽ
+3ŽšfŽ¯–¾û–þsŽŸŽ7Ž›ŽŽ«Ž/ŽŽ|($$%¥˜ ‰¡…¹•AÉ¥¹ÑM•ÑÑ¥¹9¼€¥ì($$$%µ}ÁAÉ¥¹ÑAÉ•Ù¥•Ü´ùM•ÑAÉ¥¹ÑM•ÑÑ¥¹œ €™µ}ÁM¡…É•…Ñ„´ùµ}AÉ¥¹ÑM•ÑÑ¥¹ÉÉm•Ñ½Õµ•¹Ð ¤´ùµ}½QåÁ”¹•Ñ½Õµ•¹ÑÑÑÉ¥‰ÕÑ” ¤¹µ}¹ÕÉÉ•¹ÑAÉ¥¹ÑM•ÑÑ¥¹t€¤ì($$%ô(($$$¼¨ƒ–6Ã–"ßŽ_Ž³ŽOŽ—ŽðƒŽ
+çŽ
+¿Ž·ŽóŽ¯ŽCŽó–"wšr–2X€¨¼($$$¼½µ}ÁAÉ¥¹ÑAÉ•Ù¥•Ü´ù%¹¥ÑAÉ•Ù¥•ÝMÉ½±±	…È ¤ì(($$$¼¨ƒ–6Ã–"ß¢¢·–ºkŽ»–>7šb€€¨¼($$$¼¼µ}ÁAÉ¥¹ÑAÉ•Ù¥•Ü´ù=¹¡…¹•AÉ¥¹ÑM•ÑÑ¥¹œ €¤ì(($$$¼¼èé%¹Ù…±¥‘…Ñ•I•Ð •Ñ!Ý¹ ¤°9U10°QIU€¤ì($%ô($%ÁÁ9½‘•É½ÕÁ!…¹‘±” À¤¹M•¹‘5•ÍÍ…•Q½±±‘¥Ñ½ÉÌ ($$%5e]5}!9MQQ%9°($$$¡]AI4¤À°($$$¡1AI4¥A5}AI%9QMQQ%9°($$%‘¥Ñ]¹èé•Ñ%¹ÍÑ…¹” ¤´ù•Ñ!Ý¹ ¤($$¤ì(%ô(¼½ €ÈÀÀÈ¸ÀÄ¸ÄÐei-$ƒ–6Ã–"ßŽ_Ž³ŽOŽ—ŽóŽ
+IAÉ¥¹ÑAÉ•Ù¥•ßŽ¯ž.³ž®/ŽWŽoŽŽOŽ£Ž¯Ž
+#Ž
+/–’'šnÐ($èéUÁ‘…Ñ•]¥¹‘½Ü •Ñ!Ý¹ ¤€¼¨µ}ÁAÉ¥¹ÑAÉ•Ù¥•Ü´ù•ÑAÉ¥¹ÑAÉ•Ù¥•Ý	…É!91 ¤€¨¼¤ì(%É•ÑÕÉ¸‰I•Ìì)ô((¼¼¼¼¼¼¼¼¼¼¼¼¼¼¼¼¼¼¼¼¼¼¼¼¼¼¼¼¼‰äƒ¦²ð()1IMU1P‘¥Ñ]¹èé=¹91	ÕÑÑ½¹½Ý¸¡]AI4ÝÀ°1AI4±À¤)ì(%1IMU1PI•ÍÕ±Ðì(%¥˜¡ÝÀ€ôô!QMeM59T¤(%ì($%M•Ñ…ÁÑÕÉ”¡•Ñ!Ý¹ ¤¤ì($%µ}%½¹±¥­•€ô¥½Ý¸ì($%I•ÍÕ±Ð€ô€Àì(%ô(%•±Í”($%I•ÍÕ±Ð€ô•™]¥¹‘½ÝAÉ½Œ¡•Ñ!Ý¹ ¤°]5}91	UQQ=9=]8°ÝÀ°±À¤ì((%É•ÑÕÉ¸I•ÍÕ±Ðì)ô()1IMU1P‘¥Ñ]¹èé=¹91	ÕÑÑ½¹UÀ¡]AI4ÝÀ°1AI4±À¤)ì(%1IMU1PI•ÍÕ±Ðì(%¥˜¡µ}%½¹±¥­•€„ô¥9½¹”¤(%ì($$¼¿–þ×Ž»ŽŽ
+($%I•±•…Í•…ÁÑÕÉ” ¤ì($%µ}%½¹±¥­•€ô¥9½¹”ì($%I•ÍÕ±Ð€ô€Àì(%ô(%•±Í”¥˜¡ÝÀ€ôô!QMeM59T¤($%I•ÍÕ±Ð€ô€Àì(%•±Í•ì($$¼¼$ÈÀÀÐ¸ÀÔ¸ÈÌ5½„ƒŽ‡ŽŽ
+ïŽóŽ
+ãŽŽ
+ç’þ»š¶Œ($$¼¼'ŽWŽ³ŽóŽƒŽ»ŽŽ[Ž¯Ž
+¿Ž«ŽŽ
+¿šf–ú3Ž¯Ž
+›Ž
+ŽÏŽ'Ž
+›Ž
+×Ž
+“Ž
+è($$¼¼'–’'šnÓŽ‹ŽóŽ'Ž«ŽŽ›ŽŽ|($%I•ÍÕ±Ð€ô•™]¥¹‘½ÝAÉ½Œ¡•Ñ!Ý¹ ¤°]5}91	UQQ=9U@°ÝÀ°±À¤ì(%ô((%É•ÑÕÉ¸I•ÍÕ±Ðì)ô()1IMU1P‘¥Ñ]¹èé=¹1	ÕÑÑ½¹‰±±¬¡]AI4ÝÀ°1AI4±À¤€¼½‰äƒ¦²ð È¤)ì(%1IMU1PI•ÍÕ±Ðì(%¥˜¡µ}%½¹±¥­•€„ô¥9½¹”¤(%ì($%I•±•…Í•…ÁÑÕÉ” ¤ì($%µ}%½¹±¥­•€ô¥½Õ‰±•±¥­•ì(($%M•¹‘5•ÍÍ…”¡•Ñ!Ý¹ ¤°]5}MeM=559°M}1=M°€À¤ì(($%I•ÍÕ±Ð€ô€Àì(%ô(%•±Í”ì($$¼¼$ÈÀÀÐ¸ÀÔ¸ÈÌ5½„ƒŽ‡ŽŽ
+ïŽóŽ
+ãŽŽ
+ç’þ»š¶Œ($%I•ÍÕ±Ð€ô•™]¥¹‘½ÝAÉ½Œ¡•Ñ!Ý¹ ¤°]5}1	UQQ=9	11,°ÝÀ°±À¤ì(%ô((%É•ÑÕÉ¸I•ÍÕ±Ðì)ô((¼¨„ƒŽ'Ž·ŽŽ_ŽŽ
+›ŽÏŽ‡Ž/Ž—Žð£¦Z/Ž<¤€¨¼$¼½ €ÈÀÀÈ¸ÀØ¸ÄÔ5%,)¥¹Ð%‘¥Ñ]¹èéÉ•…Ñ•¥±•É½Á½Ý¹5•¹Ô !]9¡Ý¹€¤)ì(%¥¹Ð$$%¹%ì(%!59T$%¡5•¹Ôì(%!59T$%¡5•¹ÕA½ÁUÀì(%A=%9P$%Á¼ì(%IP$%ÉŒì(%¥¹Ð$$%¹%¹‘•àì(($¼¼ƒŽ‡Ž/Ž—Žó¢†£ž’ë’ö7žö»Ž
+KšÆëŽ
+Ž
+,$¼¼€ÈÀÀÜ¸ÀÌ¸ÈÔÉå½©¤($¼¼ƒŠìQ	9}I=A=]8ƒšfŽ¸95Q==1	Hèé¥%Ñ•´ƒŽ
+95Q==1	HèéÉ	ÕÑÑ½¸ƒŽ¯Ž¿Ž'Ž·ŽŽ_ŽŽ
+›ŽÏŽ‡Ž/Ž—Žð£¦Z/Ž<§ŽsŽ
+ÿŽÏŽ0($¼¼€€€ƒ¢’šVÃŽŽ
+/Ž£Ž7Ž¿Ž§Ž
+3Ž
+Kš*óŽ_ŽšfŽ
+¾òG–/žn»Ž»ŽsŽ
+ÿŽÏš–‚ÇŽ3–—Ž
+/Ž
+#ŽŽ«Ž»ŽŸŽ{Ž
+›Ž
+ç’ö7žö»Ž/Ž
+'ŽsŽ
+ÿŽÏ’ö7žö»Ž
+KšÆŽ
+Ž
+,($èé•ÑÕÉÍ½ÉA½Ì €™Á¼€¤ì($èéMÉ••¹Q½±¥•¹Ð ¡Ý¹°€™Á¼€¤ì(%¹%¹‘•à€ôÁ¥]É…ÀèéQ½½±‰…É}!¥ÑÑ•ÍÐ ¡Ý¹°€™Á¼€¤ì(%¥˜ ¹%¹‘•à€ð€À€¥ì($%É•ÑÕÉ¸€Àì(%ô(%Á¥]É…ÀèéQ½½±‰…É}•Ñ%Ñ•µI•Ð ¡Ý¹°¹%¹‘•à°€™ÉŒ€¤ì(%Á¼¹à€ôÉŒ¹±•™Ðì(%Á¼¹ä€ôÉŒ¹‰½ÑÑ½´ì($èé±¥•¹ÑQ½MÉ••¸ ¡Ý¹°€™Á¼€¤ì(%•Ñ5½¹¥Ñ½É]½É­I•Ð Á¼°€™ÉŒ€¤ì(%¥˜ Á¼¹à€ðÉŒ¹±•™Ð€¤($%Á¼¹à€ôÉŒ¹±•™Ðì(%¥˜ Á¼¹ä€ðÉŒ¹Ñ½À€¤($%Á¼¹ä€ôÉŒ¹Ñ½Àì((%µ}5•¹ÕÉ…Ý•È¹I•Í•Ñ½¹Ñ•¹ÑÌ ¤ì(($¼¨ƒž¦ëŽ‡Ž/Ž—ŽóŽ
+K’ösŽ
+,€¨¼(%¡5•¹Ô€ô€èéÉ•…Ñ•A½ÁÕÁ5•¹Ô ¤ì(($¼¨5IWŽ«Ž
+çŽ#Ž»ŽWŽ
+‡Ž
+“Ž¯Ž»Ž«Ž
+çŽ#Ž
+KŽ‡Ž/Ž—ŽóŽ¯ŽgŽ
+,€¨¼(%½¹ÍÐ5IU¥±”5ITì(%¡5•¹Ô€ô5IT¹É•…Ñ•5•¹Ô ¡5•¹Ô°€™µ}5•¹ÕÉ…Ý•È€¤ì(%¥˜ 5IT¹5•¹Õ1•¹Ñ  ¤€ø€À€¤(%ì($%µ}5•¹ÕÉ…Ý•È¹5åÁÁ•¹‘5•¹ÕM•À ¡5•¹Ô°5}	eA=M%Q%=8ð5}MAIQ=H°€À°¹Õ±±ÁÑÈ°1M€¤ì(%ô(($¼¨ƒšr¢þG’öÿŽŽŽWŽ
+§Ž¯ŽŽóŽ»Ž‡Ž/Ž—ŽóŽ
+K’ösš"@€¨¼(%½¹ÍÐ5IU½±‘•È5IU½±‘•Èì(%¡5•¹ÕA½ÁUÀ€ô5IU½±‘•È¹É•…Ñ•5•¹Ô €™µ}5•¹ÕÉ…Ý•È€¤ì(%¥˜€ 5IU½±‘•È¹5•¹Õ1•¹Ñ  ¤€ø€À€¤(%ì($$¼¼'Ž
+‹Ž
+¿ŽŽ
+ŽX($%µ}5•¹ÕÉ…Ý•È¹5åÁÁ•¹‘5•¹Ô ¡5•¹Ô°5}	eA=M%Q%=8ð5}MQI%9ð5}A=AU@°€¡U%9Q}AQH¥¡5•¹ÕA½ÁUÀ°1L¡}=1I}UM}I9Q1d¤°0ˆˆ€¤ì(%ô(%•±Í”(%ì($$¼¼'¦v{Ž
+‹Ž
+¿ŽŽ
+ŽX($%µ}5•¹ÕÉ…Ý•È¹5åÁÁ•¹‘5•¹Ô ¡5•¹Ô°5}	eA=M%Q%=8ð5}MQI%9ð5}A=AU@ð5}Ie°€¡U%9Q}AQH¥¡5•¹ÕA½ÁUÀ°1L¡}=1I}UM}I9Q1d¤°0ˆˆ€¤ì(%ô((%µ}5•¹ÕÉ…Ý•È¹5åÁÁ•¹‘5•¹ÕM•À ¡5•¹Ô°5}	eA=M%Q%=8ð5}MAIQ=H°€À°¹Õ±±ÁÑÈ°1M€¤ì(($¼¨ƒ–Æ—š¶ÓŽ»žº‡žBŽ»Ž‡Ž/Ž—ŽóŽ
+K’ösš"@€¨¼(%µ}5•¹ÕÉ…Ý•È¹5åÁÁ•¹‘5•¹Ô ¡5•¹Ô°5}	eA=M%Q%=8ð5}MQI%9°}Y=I%Q°0ˆˆ°0‰4ˆ°1M€¤ì(%µ}5•¹ÕÉ…Ý•È¹5åÁÁ•¹‘5•¹ÕM•À ¡5•¹Ô°5}	eA=M%Q%=8ð5}MAIQ=H°€À°¹Õ±±ÁÑÈ°1M€¤ì((%µ}5•¹ÕÉ…Ý•È¹5åÁÁ•¹‘5•¹Ô ¡5•¹Ô°5}	eA=M%Q%=8ð5}MQI%9°}%19\°0ˆˆ°0‰8ˆ°1M€¤ì(%µ}5•¹ÕÉ…Ý•È¹5åÁÁ•¹‘5•¹Ô ¡5•¹Ô°5}	eA=M%Q%=8ð5}MQI%9°}%19]}9]]%9=\°0ˆˆ°0‰4ˆ°1M€¤ì(%µ}5•¹ÕÉ…Ý•È¹5åÁÁ•¹‘5•¹Ô ¡5•¹Ô°5}	eA=M%Q%=8ð5}MQI%9°}%1=A8°0ˆˆ°0‰<ˆ°1M€¤ì((%¹%€ô€èéQÉ…­A½ÁÕÁ5•¹Ô ($%¡5•¹Ô°($%QA5}Q=A1%8($%ðQA5}1Q1%8($%ðQA5}IQUI95($%ðQA5}1Q	UQQ=8($$°($%Á¼¹à°($%Á¼¹ä°($$À°($%•Ñ!Ý¹ ¤°$¼¼€ÈÀÀä¸ÀÈ¸ÀÌÉå½©¤ƒŽ
+‹Ž
+¿Ž
+ïŽ
+çŽ
+·Žóšr'–*ç–2[Ž»ŽŽ
+¡Ý¹€´ø•Ñ!Ý¹ ¤ƒŽ¯–’'šnÐ($%¹Õ±±ÁÑÈ($¤ì(($èé•ÍÑÉ½å5•¹Ô ¡5•¹Ô€¤ì((%É•ÑÕÉ¸¹%ì)ô((¼¨„(%‰É¥•˜ƒŽ
+›Ž
+ŽÏŽ'Ž
+›Ž»Ž
+‹Ž
+“Ž
+ÏŽÏ¢¢·–ºh(('š2–ºkŽWŽ
+3ŽŽ
+‹Ž
+“Ž
+ÏŽÏŽ
+KŽ
+›Ž
+ŽÏŽ'Ž
+›Ž¯¢¢·–ºkŽgŽ
+/¾ò8('’î—–&7Ž»Ž
+‹Ž
+“Ž
+ÏŽÏŽ¿ž‚ÓšŽŽgŽ
+/¾ò8((%Á…É…´¡%½¸m¥¹tƒ¢¢·–ºkŽgŽ
+/Ž
+‹Ž
+“Ž
+ÏŽÌ(%Á…É…´™±…œm¥¹tƒŽ
+‹Ž
+“Ž
+ÏŽÏž¢»–"—¾ò9%=9}	%ŽûŽŽ½%=9}M510¸(%…ÕÑ¡½È•¹Ñ„(%‘…Ñ”€ÈÀÀÈ¸Àä¸ÄÀ(¨¼)Ù½¥‘¥Ñ]¹èéM•Ñ]¥¹‘½Ý%½¸¡!%=8¡%½¸°¥¹Ð™±…œ¤½¹ÍÐ)ì(%¥˜€¡½¹ÍÐ…ÕÑ¼¡=±€ô€¡!%=8¤èéM•¹‘5•ÍÍ…•\¡•Ñ!Ý¹ ¤°]5}MQ%=8°™±…œ°1AI4¡¡%½¸¤¤ì($%¡=±€„ô¹Õ±±ÁÑÈ€¥ì($$èé•ÍÑÉ½å%½¸ ¡=±€¤ì(%ô)ô((¼¨„('š¢gšê[Ž
+‹Ž
+“Ž
+ÏŽÏŽ»–>[–ú\((%Á…É…´¡%½¹	¥œ€€m½ÕÑtƒ–’ŸŽ7ŽŽ
+‹Ž
+“Ž
+ÏŽÏŽ»Ž?ŽÏŽ'Ž¬(%Á…É…´¡%½¹Mµ…±°m½ÕÑtƒ–Â?ŽWŽŽ
+‹Ž
+“Ž
+ÏŽÏŽ»Ž?ŽÏŽ'Ž¬((%…ÕÑ¡½È•¹Ñ„(%‘…Ñ”€ÈÀÀÈ¸Àä¸ÄÀ(%‘…Ñ”€ÈÀÀÈ¸ÄÈ¸ÀÈ•¹Ñ„ƒšZÃ¢¢·Ž_Ž–Ç¦k¦Z‹šVÃŽ
+K’öÿŽŽ
+#ŽŽ¬(¨¼)Ù½¥‘¥Ñ]¹èé•Ñ•™…Õ±Ñ%½¸ !%=8¨¡%½¹	¥œ°!%=8¨¡%½¹Mµ…±°€¤½¹ÍÐ)ì($©¡%½¹	¥œ€€€ô•ÑÁÁ%½¸ }ÁÁ%¹ÍÑ…¹” ¤°%=9}U1Q}A@°9}AA}%=8°™…±Í”€¤ì($©¡%½¹Mµ…±°€ô•ÑÁÁ%½¸ }ÁÁ%¹ÍÑ…¹” ¤°%=9}U1Q}A@°9}AA}%=8°ÑÉÕ”€¤ì)ô((¼¨„('Ž
+‹Ž
+“Ž
+ÏŽÏŽ»–>[–ú\(('š2–ºkŽWŽ
+3ŽŽWŽ
+‡Ž
+“Ž¯–B7Ž¯–¾û–þsŽgŽ
+/Ž
+‹Ž
+“Ž
+ÏŽÌ£–’ŸŽï–Â<§Ž
+K–>[–ú_Ž_Ž›¢þSŽg¾ò8((%Á…É…´Íé¥±”€€€€m¥¹tƒŽWŽ
+‡Ž
+“Ž¯–B4(%Á…É…´¡%½¹	¥œ€€m½ÕÑtƒ–’ŸŽ7ŽŽ
+‹Ž
+“Ž
+ÏŽÏŽ»Ž?ŽÏŽ'Ž¬(%Á…É…´¡%½¹Mµ…±°m½ÕÑtƒ–Â?ŽWŽŽ
+‹Ž
+“Ž
+ÏŽÏŽ»Ž?ŽÏŽ'Ž¬((%É•ÑÙ…°ÑÉÕ”ƒ¦Z‹¦Ž—ŽGŽ
+'Ž
+3ŽŽ
+‹Ž
+“Ž
+ÏŽÏŽ3¢š/Ž“Ž/ŽŽ|(%É•ÑÙ…°™…±Í”ƒ¦Z‹¦Ž—ŽGŽ
+'Ž
+3ŽŽ
+‹Ž
+“Ž
+ÏŽÏŽ3¢š/Ž“Ž/Ž
+'Ž«Ž/ŽŽ|((%…ÕÑ¡½È•¹Ñ„(%‘…Ñ”€ÈÀÀÈ¸Àä¸ÄÀ(¨¼)‰½½°‘¥Ñ]¹èé•ÑI•±…Ñ•‘%½¸¡½¹ÍÐ]!H¨Íé¥±”°!%=8¨¡%½¹	¥œ°!%=8¨¡%½¹Mµ…±°¤½¹ÍÐ)ì(%¥˜ ¹Õ±±ÁÑÈ€„ôÍé¥±”€˜˜Íé¥±•lÁt€„ô0pÀœ€¥ì($%]!HÍéáÑm}5a}aQtì($%]!H¥±•QåÁ•lÄÀÈÑtì(($$¼¼€ »ŽŸ–ž/ŽûŽ
+,§š.‡–ò×–¶CŽ»–>[–ú\($%}ÝÍÁ±¥ÑÁ…Ñ¡}Ì Íé¥±”°¹Õ±±ÁÑÈ°€À°¹Õ±±ÁÑÈ°€À°¹Õ±±ÁÑÈ°€À°ÍéáÐ°ÍÑèéÍ¥é”¡ÍéáÐ¤€¤ì(($%¥˜ I•…‘I•¥ÍÑÉä¡!-e}1MMM}I==P°ÍéáÐ°¹Õ±±ÁÑÈ°¥±•QåÁ”°¥¹Ð¡ÍÑèéÍ¥é”¡¥±•QåÁ”¤¤€´€ÄÌ¤¥ì($$%ÝÍ…Ð ¥±•QåÁ”°0‰qq•™…Õ±Ñ%½¸ˆ€¤ì($$%¥˜ I•…‘I•¥ÍÑÉä¡!-e}1MMM}I==P°¥±•QåÁ”°¹Õ±±ÁÑÈ°¹Õ±±ÁÑÈ°€À¤¥ì($$$$¼¼ƒ¦Z‹¦Ž—ŽGŽ
+'Ž
+3ŽŽ
+‹Ž
+“Ž
+ÏŽÏŽ
+K–>[–ú_ŽgŽ
+,($$$%M!%1%9<Í¡™¤ì($$$%M!•Ñ¥±•%¹™¼ Íé¥±”°€À°€™Í¡™¤°Í¥é•½˜¡Í¡™¤¤°M!%}%=8ðM!%}1I%=8€¤ì($$$$©¡%½¹	¥œ€ôÍ¡™¤¹¡%½¸ì($$$%M!•Ñ¥±•%¹™¼ Íé¥±”°€À°€™Í¡™¤°Í¥é•½˜¡Í¡™¤¤°M!%}%=8ðM!%}M511%=8€¤ì($$$$©¡%½¹Mµ…±°€ôÍ¡™¤¹¡%½¸ì($$$%É•ÑÕÉ¸ÑÉÕ”ì($$%ô($%ô(%ô(($¼¼'š¢gšê[Ž»Ž
+‹Ž
+“Ž
+ÏŽÏŽ
+K¢þSŽd(%•Ñ•™…Õ±Ñ%½¸ ¡%½¹	¥œ°¡%½¹Mµ…±°€¤ì(%É•ÑÕÉ¸™…±Í”ì)ô((¼¨(%‰É¥•˜ƒŽ‡Ž/Ž—ŽóŽCŽó¢†£ž’ëžR£ŽWŽ
+§ŽÏŽ#Ž»–"wšr–2X(('Ž‡Ž/Ž—ŽóŽCŽó¢†£ž’ëžR£ŽWŽ
+§ŽÏŽ#Ž»–"wšr–2[Ž
+K¢†3Ž¾ò8((%‘…Ñ”€ÈÀÀÈ¸ÄÈ¸ÀÐ‘¥ÑY¥•ßŽ»Ž
+ÏŽÏŽ
+çŽ#Ž§Ž
+¿Ž
+ÿŽ/Ž
+'žžï–.T(¨¼)Ù½¥‘¥Ñ]¹èé%¹¥Ñ5•¹Õ‰…É5•ÍÍ…•½¹Ð¡Ù½¥¤)ì(%QaQ5QI%%Ñ´ì(%1==9P$%±˜ì(($¼¨1==9SŽ»–"wšr–2X€¨¼(%µ•µÍ•Ñ}É…Ü €™±˜°€À°Í¥é•½˜ ±˜€¤€¤ì(%±˜¹±™!•¥¡Ð$$$ôÁ¥A½¥¹ÑÍQ½A¥á•±Ì ´ä¤ì$¼¼€ÈÀÀä¸ÄÀ¸ÀÄÉå½©¤ƒ¦®aA'–¾û–þs¾ò#ŽwŽ
+“ŽÏŽ#šVÃŽ/Ž
+'žº_–ë¾ò$(%±˜¹±™]¥‘Ñ $$$ô€Àì(%±˜¹±™Í…Á•µ•¹Ð$$ô€Àì(%±˜¹±™=É¥•¹Ñ…Ñ¥½¸$ô€Àì(%±˜¹±™]•¥¡Ð$$$ô€ÐÀÀì(%±˜¹±™%Ñ…±¥Œ$$$ô€ÁàÀì(%±˜¹±™U¹‘•É±¥¹”$$ô€ÁàÀì(%±˜¹±™MÑÉ¥­•=ÕÐ$$ô€ÁàÀì(%±˜¹±™¡…ÉM•Ð$$ô€ÁààÀì(%±˜¹±™=ÕÑAÉ•¥Í¥½¸$ô€ÁàÌì(%±˜¹±™±¥ÁAÉ•¥Í¥½¸$ô€ÁàÈì(%±˜¹±™EÕ…±¥Ñä$$ô€ÁàÄì(%±˜¹±™A¥Ñ¡¹‘…µ¥±ä$ô€ÁàÌÄì(%ÝÍÁä ±˜¹±™…•9…µ”°0‹¾ò·¾òÌƒŽ
+ÓŽ
+ßŽŽ
+¼ˆ€¤ì(%µ}¡½¹Ñ…É•ÑA½Í%¹™¼€ô€èéÉ•…Ñ•½¹Ñ%¹‘¥É•Ð €™±˜€¤ì((%5•µ!½±‘•È¡‘Œ€ô€èéÉ•…Ñ•½µÁ…Ñ¥‰±•¡¹Õ±±ÁÑÈ¤ì(%M•±•Ñ¥½¹!½±‘•È¡½¹Ñ=±‘ì¡‘Œôì(%¡½¹Ñ=±€ô€èéM•±•Ñ=‰©•Ð ¡‘Œ°µ}¡½¹Ñ…É•ÑA½Í%¹™¼€¤ì($èé•ÑQ•áÑ5•ÑÉ¥Ì ¡‘Œ°€™Ñ´€¤ì(%µ}¹…É•ÑA½Í%¹™½¡…É]¥‘Ñ €ôÑ´¹ÑµÙ•¡…É]¥‘Ñ ì(%µ}¹…É•ÑA½Í%¹™½¡…É!•¥¡Ð€ôÑ´¹Ñµ!•¥¡Ðì)ô((¼¨(%‰É¥•˜ƒŽ‡Ž/Ž—ŽóŽCŽóŽ¯Ž‡ŽŽ
+ïŽóŽ
+ãŽ
+K¢†£ž’ëŽgŽ
+,(('’ê/–&7Ž¯Ž‡Ž/Ž—ŽóŽCŽó¢†£ž’ëžR£ŽWŽ
+§ŽÏŽ#Ž3–"wšr–2[ŽWŽ
+3Ž›ŽŽ«Ž?Ž›Ž¿Ž«Ž
+'Ž«Ž¾ò8('š2–ºkŽŸŽ7Ž
+/šZ–¶_šVÃŽ¿šr–’œÌÃšZ–¶_¾ò;ŽwŽ
+3’î—’â+Ž»–‚Ó–B#Ž¿ŽŽ‡–"ŽŽ›¢†£ž’ëŽgŽ
+/¾ò8((%…ÕÑ¡½È•¹Ñ„(%‘…Ñ”€ÈÀÀÈ¸ÄÈ¸ÀÐ(¨¼)Ù½¥‘¥Ñ]¹èéAÉ¥¹Ñ5•¹Õ‰…É5•ÍÍ…” ½¹ÍÐ]!H¨µÍœ€¤)ì(%½¹ÍÐ…ÕÑ¼¡]¹€ô•Ñ!Ý¹ ¤ì((%¥˜ ¹Õ±±ÁÑÈ€ôô€èé•Ñ5•¹Ô •Ñ!Ý¹ ¤€¤€¤$¼¼€ÈÀÀÜ¸ÀÌ¸ÀàÉå½©¤ƒ¢þ÷–*€($%É•ÑÕÉ¸ì((%A=%9P%Á¼±Á½É…µ”ì(%IP%ÉŒ±ÉÉ…µ”ì(%¥¹Ð$%¹MÑÉ1•¸ì(($¼¼µÍœ€ôô9U10ƒŽ»Ž£Ž7Ž¿’î—–&7Ž¸µ}ÁÍé5•¹Õ‰…É5•ÍÍ…”ƒŽŸ–7š>?žRì(%¥˜ µÍœ€¥ì($%…ÕÑ¼±•¸€ô¥¹Ð¡ÝÍ±•¸¡µÍœ¤¤ì($%ÝÍ¹Áä µ}ÁÍé5•¹Õ‰…É5•ÍÍ…”°µÍœ°59U	I}5MM}5a}18€¤ì($%¥˜ ±•¸€ð59U	I}5MM}5a}18€¥ì($$%Ýµ•µÍ•Ð µ}ÁÍé5•¹Õ‰…É5•ÍÍ…”€¬±•¸°0œ€œ°59U	I}5MM}5a}18€´±•¸€¤ì$¼¼€¹Õ±³žÖž®¿Ž¿’â7¢š($%ô(%ô((%]¥¹‘½Ý!½±‘•È¡‘ì¡]¹ôì(%¡‘Œ€ô€èé•Ñ]¥¹‘½Ý¡¡]¹¤ì(%M•±•Ñ¥½¹!½±‘•È¡½¹Ñ=±‘ì¡‘Œôì(%Á½É…µ”¹à€ô€Àì(%Á½É…µ”¹ä€ô€Àì($èé±¥•¹ÑQ½MÉ••¸ •Ñ!Ý¹ ¤°€™Á½É…µ”€¤ì($èé•Ñ]¥¹‘½ÝI•Ð •Ñ!Ý¹ ¤°€™ÉÉ…µ”€¤ì(%Á¼¹à€ôÉÉ…µ”¹É¥¡Ð€´ÉÉ…µ”¹±•™Ðì(%Á¼¹ä€ôÁ½É…µ”¹ä€´ÉÉ…µ”¹Ñ½Àì(%¡½¹Ñ=±€ô€èéM•±•Ñ=‰©•Ð ¡‘Œ°µ}¡½¹Ñ…É•ÑA½Í%¹™¼€¤ì(%¹MÑÉ1•¸€ô59U	I}5MM}5a}18ì(%ÉŒ¹±•™Ð€ôÁ¼¹à€´¹MÑÉ1•¸€¨µ}¹…É•ÑA½Í%¹™½¡…É]¥‘Ñ €´€ €èé•ÑMåÍÑ•µ5•ÑÉ¥Ì M5}aM%iI5€¤€¬€È€¤ì(%ÉŒ¹É¥¡Ð€ôÉŒ¹±•™Ð€¬¹MÑÉ1•¸€¨µ}¹…É•ÑA½Í%¹™½¡…É]¥‘Ñ €¬€Èì(%ÉŒ¹Ñ½À€ôÁ¼¹ä€´µ}¹…É•ÑA½Í%¹™½¡…É!•¥¡Ð€´€Èì(%ÉŒ¹‰½ÑÑ½´€ôÉŒ¹Ñ½À€¬µ}¹…É•ÑA½Í%¹™½¡…É!•¥¡Ðì($èéM•ÑQ•áÑ½±½È ¡‘Œ°…É­5½‘”èé•ÑQ•áÑ½±½È ¤€¤ì($èéM•Ñ	­½±½È ¡‘Œ°…É­5½‘”èé•Ñ±	…­É½Õ¹‘½±½È ¤¤ì(%ì($%½¹ÍÐ]!H¨Á¡Q•áÐ€ôµ}ÁÍé5•¹Õ‰…É5•ÍÍ…”ì($%½¹ÍÐU1=9¡Q•áÐ€ô¹MÑÉ1•¸ì($%½¹ÍÐ%9P¹5…ááÑ•¹Ð€ôÉŒ¹É¥¡Ð€´ÉŒ¹±•™Ðì($%½¹ÍÐ]=I‘Ý±…Ì€ô€èé•Ñ½¹Ñ1…¹Õ…•%¹™¼¡¡‘Œ¤ì($%%9PÙám59U	I}5MM}5a}19t€ôì€Àôì($%]!HÙ±åÁ¡Íl¡59U	I}5MM}5a}18€¨€Ì€¼€È¤€¬€ÄÙtì€¼¼ƒŽ
+£Ž§ŽóŽ
+ÃŽ«ŽWŽ»–Š_–"Ž
+K–*ƒ–FÏŽ_Ž¦‚c–~Ž
+KžŠë’þt(($%A}IMU1QLÉ•ÍÕ±ÑÌ€ôìÍ¥é•½˜¡A}IMU1QL¤ôì($%É•ÍÕ±ÑÌ¹±Áà€ôÙàì($%É•ÍÕ±ÑÌ¹±Á±åÁ¡Ì€ôÙ±åÁ¡Ìì($%É•ÍÕ±ÑÌ¹¹±åÁ¡Ì€ô¥¹Ð¡ÍÑèéÍ¥é”¡Ù±åÁ¡Ì¤¤ì($%É•ÍÕ±ÑÌ¹¹5…á¥Ð€ô¡Q•áÐì($%…ÕÑ¼Á±…•µ•¹Ð€ô€èé•Ñ¡…É…Ñ•ÉA±…•µ•¹Ð¡¡‘Œ°Á¡Q•áÐ°¡Q•áÐ°¹5…ááÑ•¹Ð°€™É•ÍÕ±ÑÌ°‘Ý±…Ì¤ì(($%¥˜€¡Á±…•µ•¹Ð€„ô€À¤ì($$$èéáÑQ•áÑ=ÕÐ¡¡‘Œ°ÉŒ¹±•™Ð°ÉŒ¹Ñ½À°Q=}1%AAðQ=}=AEU°€™ÉŒ°µ}ÁÍé5•¹Õ‰…É5•ÍÍ…”°¹MÑÉ1•¸°Ùà¤ì($%ô(%ô)ô((¼¨„(%‰É¥•˜ƒŽ‡ŽŽ
+ïŽóŽ
+ãŽ»¢†£ž’è(('š2–ºkŽWŽ
+3ŽŽ‡ŽŽ
+ïŽóŽ
+ãŽ
+KŽ
+çŽŽóŽ
+ÿŽ
+çŽCŽóŽ¯¢†£ž’ëŽgŽ
+/¾ò8('Ž
+çŽŽóŽ
+ÿŽ
+çŽCŽóŽ3¦v{¢†£ž’ëŽ»–‚Ó–B#Ž¿Ž‡Ž/Ž—ŽóŽCŽóŽ»–>Ïž®¿Ž¯¢†£ž’ëŽgŽ
+/¾ò8((%Á…É…´µÍœm¥¹tƒ¢†£ž’ëŽgŽ
+/Ž‡ŽŽ
+ïŽóŽ
+à(%‘…Ñ”€ÈÀÀÈ¸ÀÄ¸ÈØ¡½ÈƒšZÃ¢š?’ösš"@(%‘…Ñ”€ÈÀÀÈ¸ÄÈ¸ÀÐ•¹Ñ„‘¥ÑY¥•ßŽ
+#Ž
++žžï–.T(¨¼)Ù½¥‘¥Ñ]¹èéM•¹‘MÑ…ÑÕÍ5•ÍÍ…” ½¹ÍÐ]!H¨µÍœ€¤)ì(%¥˜ ¹Õ±±ÁÑÈ€ôôµ}MÑ…ÑÕÍ	…È¹•ÑMÑ…ÑÕÍ!Ý¹ ¤€¥ì($$¼¼ƒŽ‡Ž/Ž—ŽóŽCŽóŽà($%AÉ¥¹Ñ5•¹Õ‰…É5•ÍÍ…” µÍœ€¤ì(%ô(%•±Í•ì($$¼¼ƒŽ
+çŽŽóŽ
+ÿŽ
+çŽCŽóŽà($%µ}MÑ…ÑÕÍ	…È¹M•ÑMÑ…ÑÕÍQ•áÐ À°M	Q}9=	=IIL°µÍœ¤ì(%ô)ô((¼¨„ƒŽWŽ
+‡Ž
+“Ž¯–B7–’'šnÓ¦kž~”((%…ÕÑ¡½È5%,(%‘…Ñ”€ÈÀÀÌ¸ÀÔ¸ÌÄƒšZÃ¢š?’ösš"@(%‘…Ñ”€ÈÀÀØ¸ÀÄ¸ÈàÉå½©¤ƒŽWŽ
+‡Ž
+“Ž¯–B7ŽÉ•ÃŽ‹ŽóŽ'ŽGŽ§Ž‡ŽóŽ
+ÿŽ
+K¢þ÷–*€(¨¼)Ù½¥‘¥Ñ]¹èé¡…¹•¥±•9…µ•9½Ñ¥™ä (%ÍÑèéÝÍÑÉ¥¹}Ù¥•ÜÑ…‰…ÁÑ¥½¸°(%ÍÑèéÝÍÑÉ¥¹}Ù¥•ÜÑ…‰¥±•A…Ñ °(%‰½½°‰%ÍÉ•À(¤½¹ÍÐ)ì(%½¹ÍÐ…ÕÑ¼ÁÍéQ…‰…ÁÑ¥½¸€ôÍÑèé‘…Ñ„¡Ñ…‰…ÁÑ¥½¸¤ì(%½¹ÍÐ…ÕÑ¼ÁÍé¥±•A…Ñ €ôÍÑèé‘…Ñ„¡Ñ…‰¥±•A…Ñ ¤ì((%I••¹Ñ‘¥Ñ9½‘”%I••¹Ñ‘¥Ñ9½‘”ì(%¥¹Ð¹%¹‘•à€ôI••¹Ñ‘¥Ñ9½‘”¹¥¹‘%Ñ•µ	å!Ý¹ •Ñ!Ý¹ ¤€¤ì(%‰½½°¡…¹•€ô™…±Í”ì(%¥˜ €´Ä€„ô¹%¹‘•à€¤(%ì($%‘¥Ñ9½‘”€©À€ôI••¹Ñ‘¥Ñ9½‘”¹•Ñ%Ñ•´ ¹%¹‘•à€¤ì($%¥˜ À€¤($%ì($$%‘•±ÑåÁ”¡À´ùµ}ÍéQ…‰…ÁÑ¥½¸¤…ÁÑ¥½¸ì($$%ÝÍ¹Áå}Ì¡…ÁÑ¥½¸°ÍÑèéÍ¥é”¡…ÁÑ¥½¸¤°ÁÍéQ…‰…ÁÑ¥½¸°}QIU9Q¤ì($$%¥˜€¡ÝÍµÀ¡…ÁÑ¥½¸°À´ùµ}ÍéQ…‰…ÁÑ¥½¸¤€„ô€À¤ì($$$%ÝÍÁå}Ì¡À´ùµ}ÍéQ…‰…ÁÑ¥½¸°…ÁÑ¥½¸¤ì($$$%¡…¹•€ôÑÉÕ”ì($$%ô(($$$¼¼€ÈÀÀØ¸ÀÄ¸ÈàÉå½©¤ƒŽWŽ
+‡Ž
+“Ž¯–B7ŽÉ•ÃŽ‹ŽóŽ'¢þ÷–*€($$%‘•±ÑåÁ”¡À´ùµ}Íé¥±•A…Ñ ¤™¥±•A…Ñ ì($$%ÝÍ¹Áå}Ì¡™¥±•A…Ñ °ÍÑèéÍ¥é”¡™¥±•A…Ñ ¤°ÁÍé¥±•A…Ñ °}QIU9Q€¤ì($$%¥˜€¡ÝÍµÀ¡™¥±•A…Ñ °À´ùµ}Íé¥±•A…Ñ ¤€„ô€À¤ì($$$%À´ùµ}Íé¥±•A…Ñ €ô™¥±•A…Ñ ì($$$%¡…¹•€ôÑÉÕ”ì($$%ô(($$%À´ùµ}‰%ÍÉ•À€ô‰%ÍÉ•Àì($%ô(%ô(%I••¹Ñ‘¥Ñ9½‘”¹Q•Éµ¥¹…Ñ” ¤ì((%¥˜€¡¡…¹•¤ì($$¼¿ŽWŽ
+‡Ž
+“Ž¯–B7–’'šnÓ¦kž~—Ž
+KŽ[Ž·ŽóŽ'Ž
+·ŽŽ
+çŽ#ŽgŽ
+/Ž($%¥¹Ð¹É½ÕÀ€ôÁÁ9½‘•5…¹…•Èèé•Ñ%¹ÍÑ…¹” ¤´ù•Ñ‘¥Ñ9½‘” •Ñ!Ý¹ ¤€¤´ù•ÑÉ½ÕÀ ¤ì($%ÁÁ9½‘•É½ÕÁ!…¹‘±”¡¹É½ÕÀ¤¹A½ÍÑ5•ÍÍ…•Q½±±‘¥Ñ½ÉÌ ($$%5e]5}Q	}]%9=]}9=Q%d°($$$¡]AI4¥Q]9Q}%1°($$$¡1AI4¥•Ñ!Ý¹ ¤°($$%•Ñ!Ý¹ ¤($$¤ì(%ô((%É•ÑÕÉ¸ì)ô((¼¨„ƒ–âãŽ¯š&/–&7Ž¯¢†£ž’è(%Á…É…´Ñ½À€€ÀëŽ#Ž
+ÃŽ¯–.W’öp€Äëšr–&7¦vˆ€Èëšr–&7¦v‹¢ž¦fƒŽwŽ»’îXëŽ«Ž¯Ž
+Ž_Ž«Ž(%‘…Ñ”€ÈÀÀÐ¸Àä¸ÈÄ5½„(¨¼)Ù½¥‘¥Ñ]¹èé]¥¹‘½ÝQ½Á5½ÍÐ¡¥¹ÐÑ½À¤½¹ÍÐ)ì(%¥˜ €À€ôôÑ½À€¥ì($%]=I‘ÝáÍÑå±”€ô€¡]=I¤èé•Ñ]¥¹‘½Ý1½¹AÑÈ •Ñ!Ý¹ ¤°]1}aMQe1€¤ì($%¥˜ ‘ÝáÍÑå±”€˜]M}a}Q=A5=MP€¥ì($$%Ñ½À€ô€Èì€¼¼ƒšr–&7¦v‹ŽŸŽŽ
+,€´øƒ¢ž¦f($%õ•±Í•ì($$%Ñ½À€ô€Äì($%ô(%ô((%!]9¡Ý¹‘%¹Í•ÉÑ™Ñ•Èì(%ÍÝ¥Ñ  Ñ½À€¥ì(%…Í”€Äè($%¡Ý¹‘%¹Í•ÉÑ™Ñ•È€ô!]9}Q=A5=MPì($%‰É•…¬ì(%…Í”€Èè($%¡Ý¹‘%¹Í•ÉÑ™Ñ•È€ô!]9}9=Q=A5=MPì($%‰É•…¬ì(%‘•™…Õ±Ðè($%É•ÑÕÉ¸ì(%ô(($èéM•Ñ]¥¹‘½ÝA½Ì •Ñ!Ý¹ ¤°¡Ý¹‘%¹Í•ÉÑ™Ñ•È°€À°€À°€À°€À°M]A}9=5=YðM]A}9=M%iðM]A}9=Q%YQ€¤ì(($¼¼ƒŽ
+ÿŽ[ŽûŽ£Ž
+šfŽ¼]M}a}Q=A5=MPƒž*Ûš/Ž
+K–£Ž
+›Ž
+ŽÏŽ'Ž
+›ŽŸ–B3šrŽgŽ
+,$¼¼€ÈÀÀÜ¸ÀÔ¸ÄàÉå½©¤(%¥˜ µ}ÁM¡…É•…Ñ„´ùµ}½µµ½¸¹µ}ÍQ…‰	…È¹µ}‰¥ÍÁQ…‰]¹€˜˜€…µ}ÁM¡…É•…Ñ„´ùµ}½µµ½¸¹µ}ÍQ…‰	…È¹µ}‰¥ÍÁQ…‰]¹‘5Õ±Ñ¥]¥¸€¥ì($%!]9¡Ý¹ì($%¥¹Ð¤ì($%™½È ¤€ô€À°¡Ý¹‘%¹Í•ÉÑ™Ñ•È€ô•Ñ!Ý¹ ¤ì¤€ðµ}ÁM¡…É•…Ñ„´ùµ}Í9½‘•Ì¹µ}¹‘¥ÑÉÉ9Õ´ì¤¬¬€¥ì($$%¡Ý¹€ôµ}ÁM¡…É•…Ñ„´ùµ}Í9½‘•Ì¹µ}Á‘¥ÑÉÉm¥t¹•Ñ!Ý¹ ¤ì($$%¥˜ ¡Ý¹€„ô•Ñ!Ý¹ ¤€˜˜%ÍM…­ÕÉ…5…¥¹]¥¹‘½Ü ¡Ý¹€¤€¥ì($$$%¥˜ €…ÁÁ9½‘•5…¹…•Èèé%ÍM…µ•É½ÕÀ •Ñ!Ý¹ ¤°¡Ý¹€¤€¤($$$$%½¹Ñ¥¹Õ”ì($$$$èéM•Ñ]¥¹‘½ÝA½Ì ¡Ý¹°¡Ý¹‘%¹Í•ÉÑ™Ñ•È°€À°€À°€À°€À°M]A}9=5=YðM]A}9=M%iðM]A}9=Q%YQ€¤ì($$$%¡Ý¹‘%¹Í•ÉÑ™Ñ•È€ô¡Ý¹ì($$%ô($%ô(%ô)ô((¼¼ƒŽ
+ÿŽ
+“Ž{ŽóŽ»šnÓšZÃŽ
+K¦Z/–ž/¾ò?–sš¶‹ŽgŽ
+/Ž€ÈÀÀØÀÄÈà…É½­„(¼¼ƒŽŽóŽ¯ŽCŽó¢†£ž’ëŽ¿Ž
+ÿŽ
+“Ž{ŽóŽ¯Ž
+#Ž
++šnÓšZÃŽ_Ž›ŽŽ
+/Ž3Ž(¼¼ƒŽ
+‹Ž_Ž«Ž»ŽWŽ
+§ŽóŽ
+¯Ž
+çŽ3–’[Ž
+3ŽŽ£Ž7Ž¯Ž
+›Ž
+ŽÏŽ'Ž
+›Ž/Ž
+%=8½=Ž
+H(¼¼'–FóŽÏ–ëŽ_Ž›Ž
+Ž
+'ŽŽOŽ£Ž¯Ž
+#Ž
++Ž’ög¢¢#Ž«¢Êƒ¢6ßŽ
+K–sš¶‹Ž_ŽŽŽ)Ù½¥‘¥Ñ]¹èéQ¥µ•É}=9=¡‰½½°‰MÑ…ÉÐ¤½¹ÍÐ)ì(%¥˜ ¹Õ±±ÁÑÈ€„ô•Ñ!Ý¹ ¤€¥ì($%¥˜ ‰MÑ…ÉÐ€¥ì($$$¼¨ƒŽ
+ÿŽ
+“Ž{ŽóŽ
+K¢Öß–.T€¨¼($$%¥˜ €À€ôô€èéM•ÑQ¥µ•È •Ñ!Ý¹ ¤°%Q}Q==1	H°€ÌÀÀ°¹Õ±±ÁÑÈ€¤€¥ì($$$%]…É¹¥¹5•ÍÍ…” •Ñ!Ý¹ ¤°1L¡MQI}II}1%Q]9ÀÌ¤€¤ì($$%ô($%ô•±Í”ì($$$¼¨ƒŽ
+ýŽ{ŽóŽ
+K–&+¦f€¨¼($$$èé-¥±±Q¥µ•È •Ñ!Ý¹ ¤°%Q}Q==1	H€¤ì($%ô(%ô(%É•ÑÕÉ¸ì)ô((¼¨„%‰É¥•˜ƒŽ
+›Ž
+ŽÏŽ'Ž
+›’â¢šŸŽ
+KŽwŽŽ_Ž
+‹ŽŽ_¢†£ž’è((%Á…É…µm¥¹t‰5½ÕÍ•A½ÌÑÉÕ”èƒŽ{Ž
+›Ž
+ç’ö7žö»Ž¯ŽwŽŽ_Ž
+‹ŽŽ_¢†£ž’ëŽgŽ
+,((%‘…Ñ”€ÈÀÀØ¸ÀÌ¸ÈÌ™½¸=¹1¥ÍÑ	Ñ¹±¥¯Ž
+KŽgŽóŽ
+çŽ¯šZÃ¢š?’ösš"@(%‘…Ñ”€ÈÀÀØ¸ÀÔ¸ÄÀÉå½©¤ƒŽwŽŽ_Ž
+‹ŽŽ_’ö7žö»–’'šnÓŽŽwŽ»’î[–ú»’þ»š¶Œ(%‘…Ñ”€ÈÀÀÜ¸ÀÈ¸ÈàÉå½©¤ƒŽWŽ¯ŽGŽ
+çš2–ºkŽ»ŽGŽ§Ž‡ŽóŽ
+ÿŽ
+K–&+¦f(%‘…Ñ”€ÈÀÀä¸ÀØ¸ÀÈÉå½©¤µ}5•¹ÕÉ…Ý•ËŽ»–"wšr–2[šò?Ž
+3’þ»š¶Œ(¨¼)1IMU1P‘¥Ñ]¹èéA½ÁÕÁ]¥¹1¥ÍÐ ‰½½°‰5½ÕÍ•A½Ì€¤)ì(%A=%9PÁÐì(($¼¼ƒŽwŽŽ_Ž
+‹ŽŽ_’ö7žö»Ž
+KŽ
+‹Ž
+¿ŽŽ
+Ž[ŽOŽ—ŽóŽ»’â+¢úëŽ¯¢¢·–ºh(%IPÉŒì((%¥˜ ‰5½ÕÍ•A½Ì€¥ì($$èé•ÑÕÉÍ½ÉA½Ì €™ÁÐ€¤ì$¼¼ƒŽ{Ž
+›Ž
+çŽ
+¯ŽóŽ
+÷Ž¯’ö7žö»Ž¯–’'šnÐ(%ô(%•±Í”ì($$èé•Ñ]¥¹‘½ÝI•Ð •ÑÑ¥Ù•Y¥•Ü ¤¹•Ñ!Ý¹ ¤°€™ÉŒ€¤ì($%ÁÐ¹à€ôÉŒ¹É¥¡Ð€´€ÄÔÀì($%¥˜ ÁÐ¹à€ðÉŒ¹±•™Ð€¤($$%ÁÐ¹à€ôÉŒ¹±•™Ðì($%ÁÐ¹ä€ôÉŒ¹Ñ½Àì(%ô(($¼¼ƒŽ
+›Ž
+ŽÏŽ'Ž
+›’â¢šŸŽ‡Ž/Ž—ŽóŽ
+KŽwŽŽ_Ž
+‹ŽŽ_¢†£ž’ëŽgŽ
+,(%¥˜ ¹Õ±±ÁÑÈ€„ôµ}Q…‰]¹¹•Ñ!Ý¹ ¤€¥ì($%µ}Q…‰]¹¹Q…‰1¥ÍÑ5•¹Ô ÁÐ€¤ì(%ô(%•±Í•ì($%µ}5•¹ÕÉ…Ý•È¹I•Í•Ñ½¹Ñ•¹ÑÌ ¤ì$¼¼€ÈÀÀä¸ÀØ¸ÀÈÉå½©¤ƒ¢þ÷–*€($%‘¥Ñ9½‘”¨%Á‘¥Ñ9½‘•ÉÈì($%!59T¡5•¹Ô€ô€èéÉ•…Ñ•A½ÁÕÁ5•¹Ô ¤ì$¼¼€ÈÀÀØ¸ÀÌ¸ÈÌ™½¸($%¥¹Ð¹I½Ý9Õ´€ôÁÁ9½‘•5…¹…•Èèé•Ñ%¹ÍÑ…¹” ¤´ù•Ñ=Á•¹•‘]¥¹‘½ÝÉÈ €™Á‘¥Ñ9½‘•ÉÈ°QIU€¤ì($%]¥¹1¥ÍÑ5•¹Ô ¡5•¹Ô°Á‘¥Ñ9½‘•ÉÈ°¹I½Ý9Õ´°QIU€¤ì($$¼¼ƒŽ‡Ž/Ž—ŽóŽ
+K¢†£ž’ëŽgŽ
+,($%IPÉ]½É¬ì($%•Ñ5½¹¥Ñ½É]½É­I•Ð ÁÐ°€™É]½É¬€¤ì$¼¼ƒŽ‹Ž/Ž
+ÿŽ»Ž¿ŽóŽ
+¿Ž
+£Ž«Ž
+ˆ($%¥¹Ð¹%€ô€èéQÉ…­A½ÁÕÁ5•¹Ô ¡5•¹Ô°QA5}1Q1%8ðQA5}Q=A1%8ðQA5}1Q	UQQ=8ðQA5}IQUI95°($$$$$$$$$ ÁÐ¹à€øÉ]½É¬¹±•™Ð€¤üÁÐ¹àèÉ]½É¬¹±•™Ð°($$$$$$$$$ ÁÐ¹ä€ðÉ]½É¬¹‰½ÑÑ½´€¤üÁÐ¹äèÉ]½É¬¹‰½ÑÑ½´°($$$$$$$$$À°•Ñ!Ý¹ ¤°¹Õ±±ÁÑÈ¤ì($%‘•±•Ñ”mtÁ‘¥Ñ9½‘•ÉÈì($$èé•ÍÑÉ½å5•¹Ô ¡5•¹Ô€¤ì($$èéM•¹‘5•ÍÍ…” •Ñ!Ý¹ ¤°]5}=559°€¡]AI4¥¹%°€¡1AI4¥¹Õ±±ÁÑÈ€¤ì(%ô((%É•ÑÕÉ¸€Á0ì)ô((¼¨„‰É¥•˜ƒž>û–r£¦Z/ŽŽ›ŽŽ
+/žÞ£¦nžªOŽ»Ž«Ž
+çŽ#Ž
+KŽ‡Ž/Ž—ŽóŽ¯ŽgŽ
+,(%‘…Ñ”€€ÈÀÀØ¸ÀÌ¸ÈÌ™½¸‘¥Ñ]¹èé%¹¥Ñ5•¹×Ž/Ž
+'žžï–.WŽ¼¼¼¿Ž3–Ž/Ž
+'ŽŽ
+/Ž
+ÏŽ‡ŽÏŽ#Ž¼¼ûŽ¿¢þ÷–*ƒŽ
+ÏŽ‡ŽÏŽ#Ž
+‹Ž
+›Ž#Ž(%‘…Ñ”€ÈÀÀä¸ÀØ¸ÀÈÉå½©¤ƒŽ
+‹Ž
+“ŽŽƒšVÃŽ3–’kŽŽ£Ž7Ž¿Ž
+‹Ž
+¿Ž
+ïŽ
+çŽ
+·ŽóŽ
+H€Ä´ä±µhƒŽ»ž¾–nËŽŸ–7’öÿžR£ŽgŽ
+/¾ò#–úOšv—Ž¼ÌÛ–/šr«šêŽ
+K’î»–ºk¾ò$(¨¼)1IMU1P‘¥Ñ]¹èé]¥¹1¥ÍÑ5•¹Ô !59T¡5•¹Ô°‘¥Ñ9½‘”¨Á‘¥Ñ9½‘•ÉÈ°¥¹Ð¹I½Ý9Õ´°mmµ…å‰•}Õ¹ÕÍ•‘ut	==0‰Õ±°€¤)ì(%¥¹Ð$$%¤ì(%]!H$%Íé5•¹Õm}5a}AQ €¨€È€¬€Ítì(%½¹ÍÐ‘¥Ñ%¹™¼¨%Á™¤ì((%¥˜ ¹I½Ý9Õ´€ø€À€¥ì($%¥±•9…µ•5…¹…•Èèé•Ñ%¹ÍÑ…¹” ¤´ùQÉ…¹Í™½Éµ¥±•9…µ•}5…­•…¡” ¤ì(($%9=91%9Q5QI%Lµ•Ðì($%µ•Ð¹‰M¥é”€ôM%i=}MQIUP¡9=91%9Q5QI%L°±™5•ÍÍ…•½¹Ð¤ì($$èéMåÍÑ•µA…É…µ•Ñ•ÉÍ%¹™¼¡MA%}Q9=91%9Q5QI%L°µ•Ð¹‰M¥é”°€™µ•Ð°€À¤ì($%½¹Ð‘½¹Ð¡µ•Ð¹±™5•¹Õ½¹Ð°•Ñ!Ý¹ ¤¤ì($%™½È ¤€ô€Àì¤€ð¹I½Ý9Õ´ì€¬­¤€¥ì($$$¼¨ƒŽ#Ž³Ž
+“Ž/Ž
+'Ž
+£ŽŽ
+Ž
+ÿŽãŽ»žÞ£¦nŽWŽ
+‡Ž
+“Ž¯–B7¢ššÆ¦kž~”€¨¼($$$èéM•¹‘5•ÍÍ…” Á‘¥Ñ9½‘•ÉÉm¥t¹•Ñ!Ý¹ ¤°5e]5}Q%1%9<°€À°€À€¤ì(¼¼¼¼%É½´!•É”=Ð¸€Ð°€ÈÀÀÀ)AI<½µµ•¹Ñ•½ÕÐ€˜µ½‘¥™¥•'¦Z/ŽŽ›ŽŽ
+/ŽWŽ
+‡Ž
+“Ž¯šVÃŽ3Ž
+?Ž/Ž
+/Ž
+#ŽŽ¯–Æ—š¶ÓŽ£Ž¿¦WŽŽ˜ÇŽ/Ž
+'šVÃŽ#Ž
+,($$%Á™¤€ô€¡‘¥Ñ%¹™¼¨¤™µ}ÁM¡…É•…Ñ„´ùµ}Í]½É­	Õ™™•È¹µ}‘¥Ñ%¹™½}5e]5}Q%1%9<ì($$%¥±•9…µ•5…¹…•Èèé•Ñ%¹ÍÑ…¹” ¤´ù•Ñ5•¹ÕÕ±±1…‰•±}]¥¹1¥ÍÐ Íé5•¹Ô°¥¹Ð¡ÍÑèéÍ¥é”¡Íé5•¹Ô¤¤°Á™¤°Á‘¥Ñ9½‘•ÉÉm¥t¹µ}¹%°¤°‘½¹Ð¹•Ñ! ¤€¤ì($$%µ}5•¹ÕÉ…Ý•È¹5åÁÁ•¹‘5•¹Ô ¡5•¹Ô°5}	eA=M%Q%=8ð5}MQI%9°%5}M1]%9=\€¬Á‘¥Ñ9½‘•ÉÉm¥t¹µ}¹%¹‘•à°Íé5•¹Ô°0ˆˆ€¤ì($$%¥˜ •Ñ!Ý¹ ¤€ôôÁ‘¥Ñ9½‘•ÉÉm¥t¹•Ñ!Ý¹ ¤€¥ì($$$$èé¡•­5•¹Õ%Ñ•´ ¡5•¹Ô°%5}M1]%9=\€¬Á‘¥Ñ9½‘•ÉÉm¥t¹µ}¹%¹‘•à°5}	e=559ð5}!-€¤ì($$%ô($%ô(%ô(%É•ÑÕÉ¸€Á0ì)ô((¼¼ÈÀÀÜ¸Àä¸Àà­½‰…­”ƒ¢þ÷–*€(¼¼‡ŽŽóŽ¯ŽŽŽ_Ž»ŽŽ
+·Ž
+çŽ#Ž
+K–>[–ú\)Ù½¥‘¥Ñ]¹èé•ÑQ½½±Ñ¥ÁQ•áÐ¡]!H¨ÁÍé	Õ˜°Í¥é•}Ð¹	Õ™½Õ¹Ð°U%9Q}AQH¥‘É½´¤½¹ÍÐ)ì(%½¹ÍÐ…ÕÑ¼¹%€ô¥¹Ð¡¥‘É½´¤ì(($¼¼ƒš¦¢÷šZ–¶_–"_Ž»–>[–ú\€´øÁÍé	Õ˜(%•Ñ½Õµ•¹Ð ¤´ùµ}Õ¹1½½­ÕÀ¹Õ¹½‘”É9…µ” ¹%°ÁÍé	Õ˜°¹	Õ™½Õ¹Ð€¤ì(%Í¥é•}Ð¹1•¸€ôÝÍ¹±•¸ ÁÍé	Õ˜°¹	Õ™½Õ¹Ð€¤ì(($¼¼ƒš¦¢÷Ž¯–¾û–þsŽgŽ
+/Ž
+·Žó–B7Ž»–>[–ú\£¢’šVÀ¤(%9…Ñ¥Ù•\¨¨%ÁÁÍÍ¥¹•‘-•å1¥ÍÐì(%¥¹Ð¹ÍÍ¥¹•‘-•å9Õ´€ô-•å	¥¹èé•Ñ-•åMÑÉ1¥ÍÐ ($%}ÁÁ%¹ÍÑ…¹” ¤°($%µ}ÁM¡…É•…Ñ„´ùµ}½µµ½¸¹µ}Í-•å	¥¹¹µ}¹-•å9…µ•ÉÉ9Õ´°($%µ}ÁM¡…É•…Ñ„´ùµ}½µµ½¸¹µ}Í-•å	¥¹¹µ}Á-•å9…µ•ÉÈ°($$™ÁÁÍÍ¥¹•‘-•å1¥ÍÐ°($%¹%($¤ì(($¼¼ÁÍé	Õ›ŽãžÖC–B (%¥˜ €À€ð¹ÍÍ¥¹•‘-•å9Õ´€¥ì($%™½È ¥¹Ð¨€ô€Àì¨€ð¹ÍÍ¥¹•‘-•å9Õ´ì€¬­¨€¥ì($$%½¹ÍÐ]!H¨ÁÍé-•ä€ôÁÁÍÍ¥¹•‘-•å1¥ÍÑm©t´ù•ÑMÑÉ¥¹AÑÈ ¤ì($$%…ÕÑ¼¹-•å1•¸€ô¥¹Ð¡ÝÍ±•¸¡ÁÍé-•ä¤¤ì($$%¥˜€ ¹1•¸€¬€ä€¬¹-•å1•¸€ð¹	Õ™½Õ¹Ð€¥ì($$$%ÝÍ…Ñ}Ì ÁÍé	Õ˜°¹	Õ™½Õ¹Ð°0‰q¸€€€€€€€€ˆ€¤ì($$$%ÝÍ…Ñ}Ì ÁÍé	Õ˜°¹	Õ™½Õ¹Ð°ÁÍé-•ä€¤ì($$$%¹1•¸€¬ô€ä€¬¹-•å1•¸ì($$%ô($$%‘•±•Ñ”ÁÁÍÍ¥¹•‘-•å1¥ÍÑm©tì($%ô($%‘•±•Ñ”mtÁÁÍÍ¥¹•‘-•å1¥ÍÐì(%ô)ô((¼¨„ƒŽ
+ÿŽ
+“Ž{ŽóŽ»–›žB(%‘…Ñ”€ÈÀÀÈ¸ÀÄ¸ÀÌei-$µ}Ñ‰5å	ÕÑÑ½»Ž«Ž§Ž
+IM¡…É•…Ñ‡Ž/Ž
+%5•¹ÕÉ…Ý•ËŽãžžï–.WŽ_ŽŽOŽ£Ž¯Ž
+#Ž
+/’þ»š¶Ž(%‘…Ñ”€ÈÀÀÌ¸Àà¸ÈäÝµ±¡Ä°Éå½©¤¹Q¥µ•É½Õ¹ÓŽ»–Â;–”(%‘…Ñ”€ÈÀÀØ¸ÀÄ¸Èà…É½­„ƒŽŽóŽ¯ŽCŽóšnÓšZÃŽ
+H=¹Q½½±‰…ÉQ¥µ•ËŽ¯žžï–.WŽ_Ž|(%‘…Ñ”€ÈÀÀÜ¸ÀÐ¸ÀÌÉå½©¤ƒŽGŽ§Ž‡ŽóŽ
+ÿž‡Ž_Ž¯Ž_Ž|(¨¼)Ù½¥‘¥Ñ]¹èé=¹‘¥ÑQ¥µ•È Ù½¥€¤)ì($¼½ÍÑ…Ñ¥Œ%¥¹Ð%¹1½½Á½Õ¹Ð€ô€Àì€¼¼Ýµ±¡Äµ}¹Q¥µ•É½Õ¹ÓŽ¯žžï¢†0($¼¼ƒŽ
+ÿŽ
+“Ž{ŽóŽ»–FóŽÏ–ëŽ_¦ZO¦jSŽ
+H€ÔÀÁµÏŽ¯–’'šnÓŽÌÀÀ¨ÄÃŠHÔÀÀ¨ÛŽ¯ŽgŽ
+/Ž€ÈÀÀØÀÄÈà…É½­„(%%¹É•µ•¹ÑQ¥µ•É½Õ¹Ð Ø¤ì(($¼¼€ÈÀÀØ¸ÀÄ¸Èà…É½­„ƒŽŽóŽ¯ŽCŽóšnÓšZÃ¦Z‹¦Ž¼=¹Q½½±‰…ÉQ¥µ•ËŽ¯žžï–.WŽ_ŽŽ(($¼¼%Õœ¸€Èä°€ÈÀÀÌÝµ±¡Ä°Éå½©¤(%¥˜ µ}¹Q¥µ•É½Õ¹Ð€ôô€À€˜˜•Ñ…ÁÑÕÉ” ¤€ôô¹Õ±±ÁÑÈ€¥ì($$¼¼ƒŽWŽ
+‡Ž
+“Ž¯Ž»Ž
+ÿŽ
+“ŽƒŽ
+çŽ
+ÿŽÏŽ_Ž»ŽŽ
+ŸŽŽ
+¿–›žB($%•Ñ½Õµ•¹Ð ¤´ùµ}ÕÑ½I•±½…‘•¹Ð¹¡•­¥±•Q¥µ•MÑ…µÀ ¤ì((¥˜€À$¼¼€ÈÀÄÄ¸ÀÈ¸ÄÄÉå½©¤ƒšnã¢úóžšš¶‹Ž»žn¢š[Ž
+K–îš¶‹¾ò#–ú§šÒïŽWŽoŽ
+/Ž«Ž
+'Ž3šnÓšZÃŽ»žn¢š[Ž7’îc¦j?ŽŸŽ¿Ž«Ž?–"—Ž
+«Ž_Ž
+ßŽŸŽÏŽ¯Ž_Ž›ŽïŽ_Ž¾ò$($$¼¼ƒŽWŽ
+‡Ž
+“Ž¯šnã¢úó–>¿¢÷Ž»ŽŽ
+ŸŽŽ
+¿–›žB($%¥˜¡•Ñ½Õµ•¹Ð ¤´ùµ}ÕÑ½I•±½…‘•¹Ð¹}Q½½¡•­¥¹œ ¤¥ì($$%‰½½°‰=±€ô•Ñ½Õµ•¹Ð ¤´ùµ}½1½­•È¹%Í½]É¥Ñ…‰±” ¤ì($$%•Ñ½Õµ•¹Ð ¤´ùµ}½1½­•È¹¡•­]É¥Ñ…‰±”¡™…±Í”¤ì($$%¥˜¡‰=±€„ô•Ñ½Õµ•¹Ð ¤´ùµ}½1½­•È¹%Í½]É¥Ñ…‰±” ¤¥ì($$$%Ñ¡¥Ì´ùUÁ‘…Ñ•…ÁÑ¥½¸ ¤ì($$%ô($%ô(•¹‘¥˜(%ô((%•Ñ½Õµ•¹Ð ¤´ùµ}ÕÑ½M…Ù••¹Ð¹¡•­ÕÑ½M…Ù” ¤ì)ô((¼¼€´´€´´€´´€´´€´´€´´€´´€´´€´´€´´€´´€´´€´´€´´€´´€´´€´´€´´€´´€´´€¼¼(¼¼€€€€€€€€€€€€€€€€€€€€€€€ƒŽOŽ—Žóžº‡žB€€€€€€€€€€€€€€€€€€€€€€€€€€€¼¼(¼¼€´´€´´€´´€´´€´´€´´€´´€´´€´´€´´€´´€´´€´´€´´€´´€´´€´´€´´€´´€´´€¼¼((¼¨„(%‘¥ÑY¥•ßŽ»žRï¦v‹ŽCŽŽWŽ
+‡Ž
+K–&+¦f(%‘…Ñ”€ÈÀÀÜ¸Àä¸Àä5½„ƒšZÃ¢š?’ösš"@(¨¼)Ù½¥‘¥Ñ]¹èéY¥•ÝÍ}•±•Ñ•½µÁ…Ñ¥‰±•	¥Ñµ…À ¤)ì($¼¼‘¥ÑY¥•ßžú“Žã¢î‹¦ŽgŽ
+,(%™½È ¥¹Ð¤€ô€Àì¤€ð•Ñ±±Y¥•Ý½Õ¹Ð ¤ì¤¬¬€¥ì($%¥˜ •ÑY¥•Ü¡¤¤¹•Ñ!Ý¹ ¤€¥ì($$%•ÑY¥•Ü¡¤¤¹•±•Ñ•½µÁ…Ñ¥‰±•	¥Ñµ…À ¤ì($%ô(%ô(%µ}5¥¹¥5…ÁY¥•Ü¹•±•Ñ•½µÁ…Ñ¥‰±•	¥Ñµ…À ¤ì)ô()1IMU1P‘¥Ñ]¹èéY¥•ÝÍ}¥ÍÁ…Ñ¡Ù•¹Ð¡!]9¡Ý¹°U%9PµÍœ°]AI4ÝA…É…´°1AI4±A…É…´¤)ì(%ÍÝ¥Ñ  µÍœ€¥ì(%…Í”]5}9QI59U1==@è(%…Í”]5}a%Q59U1==@è($%™½È ¥¹Ð¤€ô€Àì¤€ð•Ñ±±Y¥•Ý½Õ¹Ð ¤ì¤¬¬¥ì($$%•ÑY¥•Ü¡¤¤¹¥ÍÁ…Ñ¡Ù•¹Ð ¡Ý¹°µÍœ°ÝA…É…´°±A…É…´€¤ì($%ô($%É•ÑÕÉ¸€Á0ì(%‘•™…Õ±Ðè($%É•ÑÕÉ¸•ÑÑ¥Ù•Y¥•Ü ¤¹¥ÍÁ…Ñ¡Ù•¹Ð ¡Ý¹°µÍœ°ÝA…É…´°±A…É…´€¤ì(%ô)ô((¼¨('–"–&Ëš2ž’ëŽËŽ“žn»’î—¦f7Ž»ŽOŽ—ŽóŽ
+K’ösŽ
+,(%Á…É…´¹Y¥•Ý½Õ¹Ð€ƒš^‹–¶cŽ»ŽOŽ—ŽóŽ
+–B¯Ž
+ŽŽOŽ—ŽóŽ»–B#¢¢#¢ššÆšVÀ(¨¼)‰½½°‘¥Ñ]¹èéÉ•…Ñ•‘¥ÑY¥•Ý	åMÁ±¥Ð¡¥¹Ð¹Y¥•Ý½Õ¹Ð€¤)ì(%¥˜ µ}¹‘¥ÑY¥•Ý5…á½Õ¹Ð€ð¹Y¥•Ý½Õ¹Ð€¥ì($%É•ÑÕÉ¸™…±Í”ì(%ô(%¥˜ •Ñ±±Y¥•Ý½Õ¹Ð ¤€ð¹Y¥•Ý½Õ¹Ð€¥ì($%™½È ¥¹Ð¤€ô•Ñ±±Y¥•Ý½Õ¹Ð ¤ì¤€ð¹Y¥•Ý½Õ¹Ðì¤¬¬€¥ì($$%…ÍÍ•ÉÐ ¹Õ±±ÁÑÈ€ôôµ}Á‘¥ÑY¥•ÝÉÉm¥t€¤ì($$%µ}Á‘¥ÑY¥•ÝÉÉm¥t€ôÍÑèéµ…­•}Õ¹¥ÅÕ”ñ‘¥ÑY¥•Üø ¤ì($$%µ}Á‘¥ÑY¥•ÝÉÉm¥t´ùÉ•…Ñ” µ}MÁ±¥ÑÑ•É]¹¹•Ñ!Ý¹ ¤°•Ñ½Õµ•¹Ð ¤°¤°1M°™…±Í”€¤ì($%ô($%µ}¹‘¥ÑY¥•Ý½Õ¹Ð€ô¹Y¥•Ý½Õ¹Ðì(($%ÍÑèéÙ•Ñ½Èñ!]9ø¡]¹‘ÉÈì($%¡]¹‘ÉÈ¹É•Í•ÉÙ”¡¹Y¥•Ý½Õ¹Ð€¬€Ä¤ì($%™½È ¥¹Ð¤€ô€Àì¤€ð¹Y¥•Ý½Õ¹Ðì¤¬¬€¥ì($$%¡]¹‘ÉÈ¹ÁÕÍ¡}‰…¬ •ÑY¥•Ü¡¤¤¹•Ñ!Ý¹ ¤€¤ì($%ô($%¡]¹‘ÉÈ¹ÁÕÍ¡}‰…¬ ¹Õ±±ÁÑÈ€¤ì(($%µ}MÁ±¥ÑÑ•É]¹¹M•Ñ¡¥±‘]¹‘ÉÈ €™¡]¹‘ÉÉlÁt€¤ì(%ô(%É•ÑÕÉ¸ÑÉÕ”ì)ô((¼¨('ŽOŽ—ŽóŽ»–7–"wšr–2X(%‘…Ñ”€ÈÀÄÀ¸ÀÐ¸ÄÀ‘¥Ñ½Œèé%¹¥Ñ±±Y¥•ßŽ/Ž
+'žžï–.T(¨¼)Ù½¥‘¥Ñ]¹èé%¹¥Ñ±±Y¥•ÝÌ ¤)ì($¼¨ƒ–#¦‚·ŽãŽ
+¯ŽóŽ
+÷Ž¯Ž
+Kžžï–.T€¨¼(%™½È ¥¹Ð¤€ô€Àì¤€ð•Ñ±±Y¥•Ý½Õ¹Ð ¤ì€¬­¤€¥ì($$¼¼%ÁÈ¸€Ä°€ÈÀÀÄ•¹Ñ„($$¼¼ƒžžï–.W–Æ—š¶ÓŽ»šÚ#–:ì($%•ÑY¥•Ü¡¤¤¹µ}!¥ÍÑ½Éä´ù±ÕÍ  ¤ì(($$¼¨ƒž>û–r£Ž»¦ãš*{ž¾–nËŽ
+K¦v{¦ãš*{ž*Ûš/Ž¯š"ïŽd€¨¼($%•ÑY¥•Ü¡¤¤¹•ÑM•±•Ñ¥½¹%¹™¼ ¤¹¥Í…‰±•M•±•ÑÉ•„ ™…±Í”€¤ì(($%•ÑY¥•Ü¡¤¤¹=¹¡…¹•M•ÑÑ¥¹œ ¤ì($%•ÑY¥•Ü¡¤¤¹•Ñ…É•Ð ¤¹5½Ù•ÕÉÍ½È 1…å½ÕÑA½¥¹Ð À°€À¤°ÑÉÕ”€¤ì($%•ÑY¥•Ü¡¤¤¹•Ñ…É•Ð ¤¹µ}¹…É•ÑA½Ía}AÉ•Ø€ô1…å½ÕÑ%¹Ð À¤ì(%ô(%µ}5¥¹¥5…ÁY¥•Ü¹=¹¡…¹•M•ÑÑ¥¹œ ¤ì)ô()Ù½¥‘¥Ñ]¹èéY¥•ÝÍ}I•‘É…Ý±° ¤)ì($¼¿Ž
+‹Ž
+¿ŽŽ
+Ž[’î—–’[Ž
+K–7š>?žRïŽ_Ž›Ž/Ž
+'Š˜(%™½È ¥¹ÐØ€ô€ÀìØ€ð•Ñ±±Y¥•Ý½Õ¹Ð ¤ì€¬­Ø€¥ì($%¥˜ µ}¹Ñ¥Ù•A…¹•%¹‘•à€„ôØ€¥ì($$%•ÑY¥•Ü¡Ø¤¹I•‘É…Ý±° ¤ì($%ô(%ô(%µ}5¥¹¥5…ÁY¥•Ü¹I•‘É…Ý±° ¤ì($¼¿Ž
+‹Ž
+¿ŽŽ
+Ž[Ž
+K–7š>?žRì(%•ÑÑ¥Ù•Y¥•Ü ¤¹I•‘É…Ý±° ¤ì)ô()Ù½¥‘¥Ñ]¹èéY¥•ÝÍ}I•‘É…Ü ¤)ì($¼¿Ž
+‹Ž
+¿ŽŽ
+Ž[’î—–’[Ž
+K–7š>?žRïŽ_Ž›Ž/Ž
+'Š˜(%™½È ¥¹ÐØ€ô€ÀìØ€ð•Ñ±±Y¥•Ý½Õ¹Ð ¤ì€¬­Ø€¥ì($%¥˜ µ}¹Ñ¥Ù•A…¹•%¹‘•à€„ôØ€¤($$%•ÑY¥•Ü¡Ø¤¹I•‘É…Ü ¤ì(%ô(%µ}5¥¹¥5…ÁY¥•Ü¹I•‘É…Ü ¤ì($¼¿Ž
+‹Ž
+¿ŽŽ
+Ž[Ž
+K–7š>?žRì(%•ÑÑ¥Ù•Y¥•Ü ¤¹I•‘É…Ü ¤ì)ô((¼¨ƒŽ
+‹Ž
+¿ŽŽ
+Ž[Ž«ŽkŽ
+“ŽÏŽ
+K¢¢·–ºh€¨¼)Ù½¥€‘¥Ñ]¹èéM•ÑÑ¥Ù•A…¹” ¥¹Ð¹%¹‘•à€¤)ì(%…ÍÍ•ÉÑ}Ý…É¹¥¹œ ¹%¹‘•à€ð•Ñ±±Y¥•Ý½Õ¹Ð ¤€¤ì(%	U}QI 0‰‘¥Ñ]¹èéM•ÑÑ¥Ù•A…¹”€•‘q¸ˆ°¹%¹‘•à€¤ì(($¼¨ƒŽ
+‹Ž
+¿ŽŽ
+Ž[Ž«ŽOŽ—ŽóŽ
+K–"Ž
++šnÿŽ#Ž
+,€¨¼(%¥¹Ð¹=±‘%¹‘•à€ôµ}¹Ñ¥Ù•A…¹•%¹‘•àì(%µ}¹Ñ¥Ù•A…¹•%¹‘•à€ô¹%¹‘•àì(%µ}Á‘¥ÑY¥•Ü€ôµ}Á‘¥ÑY¥•ÝÉÉmµ}¹Ñ¥Ù•A…¹•%¹‘•át¹•Ð ¤ì(($¼¼ƒŽWŽ
+§ŽóŽ
+¯Ž
+çŽ
+Kžžï–.WŽgŽ
+,$¼¼€ÈÀÀÜ¸ÄÀ¸ÄØÉå½©¤(%•ÑY¥•Ü¡¹=±‘%¹‘•à¤¹•Ñ…É•Ð ¤¹µ}U¹‘•É1¥¹”¹…É•ÑU¹‘•É1¥¹•= ÑÉÕ”€¤ì$¼¼$ÈÀÀÈ¼ÀÔ¼ÄÄei-$(%¥˜ €èé•ÑÑ¥Ù•]¥¹‘½Ü ¤€ôô•Ñ!Ý¹ ¤($$˜˜€èé•Ñ½ÕÌ ¤€„ô•ÑÑ¥Ù•Y¥•Ü ¤¹•Ñ!Ý¹ ¤€¤(%ì($$¼¼€èéM•Ñ½ÕÌ §ŽŸŽWŽ
+§ŽóŽ
+¯Ž
+çŽ
+K–"Ž
++šnÿŽ#Ž
+,($$èéM•Ñ½ÕÌ •ÑÑ¥Ù•Y¥•Ü ¤¹•Ñ!Ý¹ ¤€¤ì(%õ•±Í•ì($$¼¼€ÈÀÄÀ¸ÀÐ¸ÀàÉå½©¤($$¼¼ƒ¢Öß–.WŽ£–B3šfŽ¯Ž
+£ŽŽ
+ŽŽ#ŽsŽŽ
+¿Ž
+çŽ¯ŽWŽ
+§ŽóŽ
+¯Ž
+çŽ»ŽŽ
+/ŽŽ
+“Ž
+‹Ž·Ž
+ÃŽ
+K¢†£ž’ëŽgŽ
+/Ž£–öO¢¦ËŽ
+£ŽŽ
+ŽŽ#ŽsŽŽ
+¿Ž
+çŽ¬($$¼¼ƒŽ
+·ŽŽ³ŽŽ#Ž3¢†£ž’ëŽWŽ
+3Ž«Ž–V?¦†0 ¨Ä§Ž
+K’þ»š¶ŽgŽ
+/Ž»ŽŽ
+Ž–¦£žjŽ«–"Ž
++šnÿŽ#Ž
+KŽgŽ
+/Ž»Ž¿Ž
+‹Ž
+¿ŽŽ
+Ž[ŽkŽ
+“ŽÏŽ0($$¼¼ƒ–"Ž
++šnÿŽ
+?Ž
+/Ž£Ž7ŽƒŽGŽ¯Ž_ŽŽŠ@‘¥ÑY¥•Üèé=¹-¥±±½ÕÌ §Ž¿¢«Ž
+çŽ³ŽŽ'Ž»Ž
+·ŽŽ³ŽŽ#Ž
+Kž‚ÓšŽŽgŽ
+/Ž»Žœ($$¼¼€ ¨Ä¤€µIA1Ž
+«Ž_Ž
+ßŽŸŽÏŽ¯Ž
+#Ž
+-ICŽŽ
+“Ž
+‹Ž·Ž
+Ã¢†£ž’ëŽ
+¦Z/ŽWŽ
+‡Ž
+“Ž¯–ú3¢«–.W–º¢†3Ž{Ž
+¿Ž·ŽŸŽ¹%¹ÁÕÑ	½ã¢†£ž’è($%¥˜ µ}¹Ñ¥Ù•A…¹•%¹‘•à€„ô¹=±‘%¹‘•à€¥ì($$$¼¼ƒŽ
+‹Ž
+¿ŽŽ
+Ž[ŽŸŽ«ŽŽ£Ž7Ž¬èéM•Ñ½ÕÌ §ŽgŽ
+/Ž£Ž
+‹Ž
+¿ŽŽ
+Ž[Ž¯Ž«ŽŽ›Ž_ŽûŽ($$$¼¼ƒ¾ò#’â7–>¿¢š[Ž«Ž
+'–>¿¢š[Ž¯Ž«Ž
+/¾ò'Ž»ŽŸ–¦£žjŽ¯–"Ž
++šnÿŽ#Ž
+/ŽƒŽGŽ¯ŽgŽ
+,($$%•ÑY¥•Ü¡¹=±‘%¹‘•à¤¹=¹-¥±±½ÕÌ ¤ì($$%•ÑÑ¥Ù•Y¥•Ü ¤¹=¹M•Ñ½ÕÌ ¤ì($%ô(%ô((%•ÑÑ¥Ù•Y¥•Ü ¤¹I•‘É…Ý±° ¤ì$¼¨ƒŽWŽ
+§ŽóŽ
+¯Ž
+çžžï–.WšfŽ»–7š>?žRì€¨¼((%µ}MÁ±¥ÑÑ•É]¹¹M•ÑÑ¥Ù•A…¹” ¹%¹‘•à€¤ì(%I•™É•Í¡ÕÉ±Må¹Ñ…áÉÉ½É1¥ÍÐ ¤ì(%µ}Q½½±‰…È¹UÁ‘…Ñ•Q½½±‰…È ¤ì((%¥˜ ¹Õ±±ÁÑÈ€„ôµ}±¥¹¹•Ñ!Ý¹ ¤€¥ì$$¼¨ƒŽ3š’sžÒ‹Ž7ŽŽ
+“Ž
+‹Ž·Ž
+À€¨¼($$¼¨ƒŽ‹ŽóŽ'Ž³Ž
+çšf¾òkš’sžÒ‹–¾û¢Æ‡Ž£Ž«Ž
+/ŽOŽ—ŽóŽ»–’'šnÐ€¨¼($%µ}±¥¹¹¡…¹•Y¥•Ü €¡1AI4¤™•ÑÑ¥Ù•Y¥•Ü ¤€¤ì(%ô(%¥˜ ¹Õ±±ÁÑÈ€„ôµ}±I•Á±…”¹•Ñ!Ý¹ ¤€¥ì$¼¨ƒŽ3žö»š>oŽ7ŽŽ
+“Ž
+‹Ž·Ž
+À€¨¼($$¼¨ƒŽ‹ŽóŽ'Ž³Ž
+çšf¾òkš’sžÒ‹–¾û¢Æ‡Ž£Ž«Ž
+/ŽOŽ—ŽóŽ»–’'šnÐ€¨¼($%µ}±I•Á±…”¹¡…¹•Y¥•Ü €¡1AI4¤™•ÑÑ¥Ù•Y¥•Ü ¤€¤ì(%ô(%¥˜ ¹Õ±±ÁÑÈ€„ôµ}!½­…¹5È¹•Ñ!Ý¹ ¤€¥ì$¼¨ƒŽ3–—–*o¢Žs–º3Ž7ŽŽ
+“Ž
+‹Ž·Ž
+À€¨¼($$¼¨ƒŽ‹ŽóŽ'Ž³Ž
+çšf¾òkš’sžÒ‹–¾û¢Æ‡Ž£Ž«Ž
+/ŽOŽ—ŽóŽ»–’'šnÐ€¨¼($%µ}!½­…¹5È¹¡…¹•Y¥•Ü €¡1AI4¤™•ÑÑ¥Ù•Y¥•Ü ¤€¤ì(%ô(%¥˜ ¹Õ±±ÁÑÈ€„ôµ}±Õ¹1¥ÍÐ¹•Ñ!Ý¹ ¤€¥ì$¼¨ƒŽ3Ž
+‹Ž
+›Ž#Ž§Ž
+“ŽÏŽ7ŽŽ
+“Ž
+‹Ž·Ž
+À€¨¼€¼¼€ÈÀÀØÀÈÀÄ…É½­„($$¼¨ƒŽ‹ŽóŽ'Ž³Ž
+çšf¾òkž>û–r£’ö7žö»¢†£ž’ëŽ»–¾û¢Æ‡Ž£Ž«Ž
+/ŽOŽ—ŽóŽ»–’'šnÐ€¨¼($%µ}±Õ¹1¥ÍÐ¹¡…¹•Y¥•Ü €¡1AI4¤™•ÑÑ¥Ù•Y¥•Ü ¤€¤ì(%ô((%É•ÑÕÉ¸ì)ô((¼¨¨ƒŽgŽçŽ›Ž»ŽkŽ
+“ŽÏŽ»š>?žRïŽ
+çŽ
+“ŽŽŽ
+K¢¢·–ºkŽgŽ
+,((%Á…É…´‰É…Üm¥¹tƒš>?žRïŽ
+çŽ
+“ŽŽŽ»¢¢·–ºk–((%‘…Ñ”€ÈÀÀà¸ÀØ¸ÀàÉå½©¤ƒšZÃ¢š?’ösš"@(¨¼)‰½½°‘¥Ñ]¹èéM•ÑÉ…ÝMÝ¥Ñ¡=™±±Y¥•ÝÌ ‰½½°‰É…Ü€¤)ì(%‰½½°‰É…ÝMÝ¥Ñ¡=±€ô•ÑÑ¥Ù•Y¥•Ü ¤¹•ÑÉ…ÝMÝ¥Ñ  ¤ì((%™½È€¡¥¹Ð¤€ô€Àì¤€ð•Ñ±±Y¥•Ý½Õ¹Ð ¤ì€¬­¤¤ì($%•ÑY¥•Ü¡¤¤¹M•ÑÉ…ÝMÝ¥Ñ  ‰É…Ü€¤ì(%ô(%µ}5¥¹¥5…ÁY¥•Ü¹M•ÑÉ…ÝMÝ¥Ñ  ‰É…Ü€¤ì(%É•ÑÕÉ¸‰É…ÝMÝ¥Ñ¡=±ì)ô((¼¨¨ƒŽgŽçŽ›Ž»ŽkŽ
+“ŽÏŽ
+II•‘É…ßŽgŽ
+,(('Ž
+çŽ
+¿Ž·ŽóŽ¯ŽCŽóŽ»ž*Ûš/šnÓšZÃŽ¿ŽGŽ§Ž‡ŽóŽ
+ÿŽŸŽWŽ§Ž
+Ã–"Û–ú„½Èƒ–"—¦Z‹šVÃŽ¯Ž_ŽŽïŽŽ3ŽŽ¾ò|(%‘…Ñ”€ÈÀÀÜ¸ÀÜ¸ÈÈÉå½©¤ƒŽ
+çŽ
+¿Ž·ŽóŽ¯ŽCŽóŽ»ž*Ûš/šnÓšZÃŽ
+K¢þ÷–*€((%Á…É…´ÁY¥•Ýá±Õ‘”m¥¹tI•‘É…ßŽ/Ž
+'¦f“–’[ŽgŽ
+/ŽOŽ—Žð(%‘…Ñ”€ÈÀÀà¸ÀØ¸ÀàÉå½©¤ÁY¥•Ýá±Õ‘”ƒŽGŽ§Ž‡ŽóŽ
+ÿ¢þ÷–*€(¨¼)Ù½¥‘¥Ñ]¹èéI•‘É…Ý±±Y¥•ÝÌ ‘¥ÑY¥•Ü¨ÁY¥•Ýá±Õ‘”€¤)ì(%™½È€¡¥¹Ð¤€ô€Àì¤€ð•Ñ±±Y¥•Ý½Õ¹Ð ¤ì€¬­¤¤ì($%½¹ÍÐ…ÕÑ¼ÁY¥•Ü€ô€™•ÑY¥•Ü¡¤¤ì($%¥˜ ÁY¥•Ü€ôôÁY¥•Ýá±Õ‘”€¤($$%½¹Ñ¥¹Õ”ì($%¥˜ ¤€ôôµ}¹Ñ¥Ù•A…¹•%¹‘•à€¥ì($$%ÁY¥•Ü´ùI•‘É…Ý±° ¤ì($%õ•±Í•ì($$%ÁY¥•Ü´ùI•‘É…Ü ¤ì($$%ÁY¥•Ü´ù‘©ÕÍÑMÉ½±±	…ÉÌ ¤ì($%ô(%ô(%µ}5¥¹¥5…ÁY¥•Ü¹I•‘É…Ü ¤ì(%µ}5¥¹¥5…ÁY¥•Ü¹‘©ÕÍÑMÉ½±±	…ÉÌ ¤ì)ô()Ù½¥‘¥Ñ]¹èéY¥•ÝÍ}¥Í…‰±•M•±•ÑÉ•„¡mmµ…å‰•}Õ¹ÕÍ•‘ut‰½½°‰I•‘É…Ü¤)ì(%™½È ¥¹Ð¤€ô€Àì¤€ð•Ñ±±Y¥•Ý½Õ¹Ð ¤ì€¬­¤€¥ì($%¥˜ •ÑY¥•Ü¡¤¤¹•ÑM•±•Ñ¥½¹%¹™¼ ¤¹%ÍQ•áÑM•±•Ñ• ¤€¥ì$¼¨ƒŽŽ
+·Ž
+çŽ#Ž3¦ãš*{ŽWŽ
+3Ž›ŽŽ
+/Ž,€¨¼($$$¼¨ƒž>û–r£Ž»¦ãš*{ž¾–nËŽ
+K¦v{¦ãš*{ž*Ûš/Ž¯š"ïŽd€¨¼($$%•ÑY¥•Ü¡¤¤¹•ÑM•±•Ñ¥½¹%¹™¼ ¤¹¥Í…‰±•M•±•ÑÉ•„ ÑÉÕ”€¤ì($%ô(%ô)ô((¼¨ƒŽgŽçŽ›Ž»ŽkŽ
+“ŽÏŽŸŽ¢†3žV«–>ß¢†£ž’ëŽ¯–þ¢šŽ«–æŽ
+K–7¢¢·–ºkŽgŽ
+/¾ò#–þ¢šŽ«Ž
+'–7š>?žRïŽgŽ
+/¾ò$€¨¼)	==0‘¥Ñ]¹èé•Ñ•Ñ]¥‘Ñ¡=™1¥¹•9Õµ‰•ÉÉ•…±±A…¹” ‰½½°‰I•‘É…Ü€¤)ì(%¥˜ €Ä€ôô•Ñ±±Y¥•Ý½Õ¹Ð ¤€¥ì($%É•ÑÕÉ¸•ÑÑ¥Ù•Y¥•Ü ¤¹•ÑQ•áÑÉ•„ ¤¹•Ñ•Ñ]¥‘Ñ¡=™1¥¹•9Õµ‰•ÉÉ•„ ‰I•‘É…Ü€¤ì(%ô($¼¼ƒ’î—’â,È°Ó–"–&Ë¦fC–ºh((%¥˜€ •ÑÑ¥Ù•Y¥•Ü ¤¹•ÑQ•áÑÉ•„ ¤¹•Ñ•Ñ]¥‘Ñ¡=™1¥¹•9Õµ‰•ÉÉ•„ ‰I•‘É…Ü€¤€¥ì($$¼¨Ñ¥Ù•A…¹—ŽŸ¢¢#žº_Ž_ŽŽ
+'Ž–7¢¢·–ºkŽï–7š>?žRïŽ3–þ¢šŽ£–"“šb;Ž_Ž|€¨¼($%¥˜€ µ}MÁ±¥ÑÑ•É]¹¹•Ñ±±MÁ±¥Ñ½±Ì ¤€ôô€È€¥ì($$%•ÑY¥•Ü¡µ}¹Ñ¥Ù•A…¹•%¹‘•áxÄ¤¹•ÑQ•áÑÉ•„ ¤¹•Ñ•Ñ]¥‘Ñ¡=™1¥¹•9Õµ‰•ÉÉ•„ ‰I•‘É…Ü€¤ì($%ô($%•±Í”ì($$$¼¼'¢†£ž’ëŽWŽ
+3Ž›ŽŽ«ŽŽ»ŽŸ–7š>?žRïŽ_Ž«Ž($$%•ÑY¥•Ü¡µ}¹Ñ¥Ù•A…¹•%¹‘•áxÄ¤¹•ÑQ•áÑÉ•„ ¤¹•Ñ•Ñ]¥‘Ñ¡=™1¥¹•9Õµ‰•ÉÉ•„ ™…±Í”€¤ì($%ô($%¥˜€ µ}MÁ±¥ÑÑ•É]¹¹•Ñ±±MÁ±¥ÑI½ÝÌ ¤€ôô€È€¥ì($$%•ÑY¥•Ü¡µ}¹Ñ¥Ù•A…¹•%¹‘•áxÈ¤¹•ÑQ•áÑÉ•„ ¤¹•Ñ•Ñ]¥‘Ñ¡=™1¥¹•9Õµ‰•ÉÉ•„ ‰I•‘É…Ü€¤ì($$%¥˜€ µ}MÁ±¥ÑÑ•É]¹¹•Ñ±±MÁ±¥Ñ½±Ì ¤€ôô€È€¥ì($$$%•ÑY¥•Ü ¡µ}¹Ñ¥Ù•A…¹•%¹‘•áxÄ¥xÈ¤¹•ÑQ•áÑÉ•„ ¤¹•Ñ•Ñ]¥‘Ñ¡=™1¥¹•9Õµ‰•ÉÉ•„ ‰I•‘É…Ü€¤ì($$%ô($%ô($%•±Í”ì($$%•ÑY¥•Ü¡µ}¹Ñ¥Ù•A…¹•%¹‘•áxÈ¤¹•ÑQ•áÑÉ•„ ¤¹•Ñ•Ñ]¥‘Ñ¡=™1¥¹•9Õµ‰•ÉÉ•„ ™…±Í”€¤ì($$%•ÑY¥•Ü ¡µ}¹Ñ¥Ù•A…¹•%¹‘•áxÄ¥xÈ¤¹•ÑQ•áÑÉ•„ ¤¹•Ñ•Ñ]¥‘Ñ¡=™1¥¹•9Õµ‰•ÉÉ•„ ™…±Í”€¤ì($%ô($%É•ÑÕÉ¸QIUì(%ô(%É•ÑÕÉ¸1Mì)ô((¼¨¨ƒ–>Ïž®¿ŽŸš*cŽ
++¢þSŽd(%Á…É…´¹Y¥•Ý½±9Õ´%m¥¹tƒ–>Ïž®¿ŽŸš*cŽ
++¢þSŽgŽkŽ
+“ŽÏŽ»žV«–>Ü(%É•ÑÙ…°ƒš*cŽ
++¢þSŽ_Ž
+K–’'šnÓŽ_ŽŽ/Ž§ŽŽ,(%‘…Ñ”€ÈÀÀà¸ÀØ¸ÀàÉå½©¤ƒšZÃ¢š?’ösš"@(¨¼)	==0‘¥Ñ]¹èé]É…Á]¥¹‘½Ý]¥‘Ñ  ¥¹Ð¹A…¹”€¤)ì($¼¼ƒ–>Ïž®¿ŽŸš*cŽ
++¢þSŽd(%-•Ñ…a%¹Ð¹]¥‘Ñ €ô•ÑY¥•Ü¡¹A…¹”¤¹Y¥•Ý½±9ÕµQ½]É…Á½±9Õ´ •ÑY¥•Ü¡¹A…¹”¤¹•ÑQ•áÑÉ•„ ¤¹µ}¹Y¥•Ý½±9Õ´€¤ì(%¥˜ •Ñ½Õµ•¹Ð ¤´ùµ}1…å½ÕÑ5È¹•Ñ5…á1¥¹•-•Ñ…Ì ¤€„ô¹]¥‘Ñ €¥ì($%¡…¹•1…å½ÕÑA…É…´ ™…±Í”°•Ñ½Õµ•¹Ð ¤´ùµ}1…å½ÕÑ5È¹•ÑQ…‰MÁ…•-•Ñ…Ì ¤°•Ñ½Õµ•¹Ð ¤´ùµ}1…å½ÕÑ5È¹µ}ÑÍÙ%¹™¼¹µ}¹QÍÙ5½‘”°¹]¥‘Ñ €¤ì($%±•…ÉY¥•Ý…É•ÑA½Í%¹™¼ ¤ì($%É•ÑÕÉ¸QIUì(%ô(%É•ÑÕÉ¸1Mì)ô((¼¨¨ƒš*cŽ
++¢þSŽ_šZçšÎW¦Z‹¦Ž»šnÓšZÀ(%É•ÑÙ…°ƒžRï¦v‹šnÓšZÃŽ_ŽŽ/Ž§ŽŽ,(%‘…Ñ”€ÈÀÀà¸ÀØ¸ÄÀÉå½©¤ƒšZÃ¢š?’ösš"@(¨¼)	==0‘¥Ñ]¹èéUÁ‘…Ñ•Q•áÑ]É…À Ù½¥€¤)ì($¼¼ƒŽOŽ»¦Z‹šVÃŽ¿Ž
+ÏŽ{ŽÏŽ'–º¢†3ŽSŽ£Ž¯–›žBŽ»šržÖšº×¦j;ŽŸ–"§žR£ŽgŽ
+,($¼¼ƒ¾ò#Ž
+‹ŽÏŽ'Ž
+—žfï¦2Ë¾ò–£ŽOŽ—ŽóšnÓšZÃŽ»Ž
+ÿŽ
+“ŽŽÏŽ
+Ã¾ò$(%¥˜ •Ñ½Õµ•¹Ð ¤´ùµ}¹Q•áÑ]É…Á5•Ñ¡½‘ÕÈ€ôô]IA}]%9=]}]%Q €¥ì($%	==0‰]É…À€ô]É…Á]¥¹‘½Ý]¥‘Ñ  €À€¤ì$¼¼ƒ–>Ïž®¿ŽŸš*cŽ
++¢þSŽd($%¥˜ ‰]É…À€¥ì($$$¼¼]É…Á]¥¹‘½Ý]¥‘Ñ  ¤ƒŽŸ¢þ÷–*ƒŽ_ŽšnÓšZÃŽ«ŽóŽ
+ãŽŸŽÏŽŸžRï¦v‹šnÓšZÃŽgŽ
+,($$%™½È ¥¹Ð¤€ô€Àì¤€ð•Ñ±±Y¥•Ý½Õ¹Ð ¤ì¤¬¬€¥ì($$$$èéUÁ‘…Ñ•]¥¹‘½Ü •ÑY¥•Ü¡¤¤¹•Ñ!Ý¹ ¤€¤ì($$%ô($$%¥˜ µ}5¥¹¥5…ÁY¥•Ü¹•Ñ!Ý¹ ¤€¥ì($$$$èéUÁ‘…Ñ•]¥¹‘½Ü µ}5¥¹¥5…ÁY¥•Ü¹•Ñ!Ý¹ ¤€¤ì($$%ô($%ô($%É•ÑÕÉ¸‰]É…Àì$¼¼ƒžRï¦v‹šnÓšZÃ¾òwš*cŽ
++¢þSŽ_–’'šnÐ(%ô(%É•ÑÕÉ¸1Mì$¼¼ƒžRï¦v‹šnÓšZÃŽ_Ž«Ž/ŽŽ|)ô((¼¨„'Ž³Ž
+“Ž
+‹Ž
+›Ž#ŽGŽ§Ž‡ŽóŽ
+ÿŽ»–’'šnÐ(('–ß’öOžjŽ¯Ž¿Ž
+ÿŽ[–æŽ£š*cŽ
++¢þSŽ_’ö7žö»Ž
+K–’'šnÓŽgŽ
+/¾ò8('ž>û–r£Ž»Ž'Ž
+·Ž—Ž‡ŽÏŽ#Ž»Ž³Ž
+“Ž
+‹Ž
+›Ž#Ž»ŽÿŽ
+K–’'šnÓŽ_¾ò3–Ç¦k¢¢·–ºkŽ¿–’'šnÓŽ_Ž«Ž¾ò8((%‘…Ñ”€ÈÀÀÔ¸Àà¸ÄÐ•¹Ñ„ƒšZÃ¢š?’ösš"@(%‘…Ñ”€ÈÀÀà¸ÀØ¸ÄàÉå½©¤ƒŽ³Ž
+“Ž
+‹Ž
+›Ž#–’'šnÓ¦S’â·Ž¿Ž
+¯ŽóŽ
+÷Ž¯žžï–.WŽ»žRï¦v‹Ž
+çŽ
+¿Ž·ŽóŽ¯Ž
+K¢š/ŽoŽ«Ž¾ò#žRï¦v‹Ž»Ž‡Ž
+'Ž“Ž7š*Gš¶‹¾ò$(¨¼)Ù½¥‘¥Ñ]¹èé¡…¹•1…å½ÕÑA…É…´ ‰½½°‰M¡½ÝAÉ½É•ÍÌ°-•Ñ…a%¹Ð¹Q…‰M¥é”°¥¹Ð¹QÍÙ5½‘”°-•Ñ…a%¹Ð¹5…á1¥¹•-•Ñ…Ì€¤)ì(%!]9$%¡Ý¹‘AÉ½É•ÍÌ€ô¹Õ±±ÁÑÈì(%¥˜ ‰M¡½ÝAÉ½É•ÍÌ€˜˜¹Õ±±ÁÑÈ€„ôÑ¡¥Ì€¥ì€¼¼Q=<èI•µ½Ù”€‰Ñ¡¥Ìˆ¡•¬($%¡Ý¹‘AÉ½É•ÍÌ€ôµ}MÑ…ÑÕÍ	…È¹•ÑAÉ½É•ÍÍ!Ý¹ ¤ì($$¼¼%MÑ…ÑÕÌ	…ËŽ3¢†£ž’ëŽWŽ
+3Ž›ŽŽ«ŽŽ£Ž7Ž½µ}¡Ý¹‘AÉ½É•ÍÍ	…È€ôô9U10(%ô((%¥˜ ¡Ý¹‘AÉ½É•ÍÌ€¥ì($$èéM¡½Ý]¥¹‘½Ü ¡Ý¹‘AÉ½É•ÍÌ°M]}M!=\€¤ì(%ô(($¼¼'–êŸš¢gŽ»’þw–¶`(%1½¥A½¥¹Ñà¨Á½ÍM…Ù”€ôM…Ù•A¡åÍA½Í=™±±Y¥•Ü ¤ì(($¼¼'Ž³Ž
+“Ž
+‹Ž
+›Ž#Ž»šnÓšZÀ(%•Ñ½Õµ•¹Ð ¤´ùµ}1…å½ÕÑ5È¹¡…¹•1…å½ÕÑA…É…´ ¹Q…‰M¥é”°¹QÍÙ5½‘”°¹5…á1¥¹•-•Ñ…Ì€¤ì(%±•…ÉY¥•Ý…É•ÑA½Í%¹™¼ ¤ì(($¼¼'–êŸš¢gŽ»–ú§–($¼¼'Ž³Ž
+“Ž
+‹Ž
+›Ž#–’'šnÓ¦S’â·Ž¿Ž
+¯ŽóŽ
+÷Ž¯žžï–.WŽ»žRï¦v‹Ž
+çŽ
+¿Ž·ŽóŽ¯Ž
+K¢š/ŽoŽ«Ž$¼¼€ÈÀÀà¸ÀØ¸ÄàÉå½©¤(%½¹ÍÐ‰½½°‰É…ÝMÝ¥Ñ¡=±€ôM•ÑÉ…ÝMÝ¥Ñ¡=™±±Y¥•ÝÌ ™…±Í”€¤ì(%I•ÍÑ½É•A¡åÍA½Í=™±±Y¥•Ü Á½ÍM…Ù”€¤ì(%M•ÑÉ…ÝMÝ¥Ñ¡=™±±Y¥•ÝÌ ‰É…ÝMÝ¥Ñ¡=±€¤ì((%™½È ¥¹Ð¤€ô€Àì¤€ð•Ñ±±Y¥•Ý½Õ¹Ð ¤ì¤¬¬€¥ì($%¥˜ •ÑY¥•Ü¡¤¤¹•Ñ!Ý¹ ¤€¥ì($$%%¹Ù…±¥‘…Ñ•I•Ð •ÑY¥•Ü¡¤¤¹•Ñ!Ý¹ ¤°¹Õ±±ÁÑÈ°QIU€¤ì($$%•ÑY¥•Ü¡¤¤¹‘©ÕÍÑMÉ½±±	…ÉÌ ¤ì$¼¼€ÈÀÀà¸ÀØ¸ÄàÉå½©¤($%ô(%ô(%¥˜ µ}5¥¹¥5…ÁY¥•Ü¹•Ñ!Ý¹ ¤€¥ì($%%¹Ù…±¥‘…Ñ•I•Ð µ}5¥¹¥5…ÁY¥•Ü¹•Ñ!Ý¹ ¤°¹Õ±±ÁÑÈ°QIU€¤ì($%µ}5¥¹¥5…ÁY¥•Ü¹‘©ÕÍÑMÉ½±±	…ÉÌ ¤ì(%ô(%•ÑÑ¥Ù•Y¥•Ü ¤¹•Ñ…É•Ð ¤¹M¡½Ý…É•ÑA½Í%¹™¼ ¤ì$¼¼€ÈÀÀä¸ÀÜ¸ÈÔÉå½©¤((%¥˜ ¡Ý¹‘AÉ½É•ÍÌ€¥ì($$èéM¡½Ý]¥¹‘½Ü ¡Ý¹‘AÉ½É•ÍÌ°M]}!%€¤ì(%ô)ô((¼¨„('Ž³Ž
+“Ž
+‹Ž
+›Ž#Ž»–’'šnÓŽ¯–#ž®/ŽŽ›¾ò3–£Ž›Ž¹Y¥•ßŽ»–êŸš¢gŽ
+Kž&§žB–êŸš¢gŽ¯–’'š>oŽ_Ž›’þw–¶cŽgŽ
+/¾ò8((%É•ÑÕÉ¸ƒŽŽóŽ
+ÿŽ
+K’þw–¶cŽ_Ž¦7–"_ŽãŽ»ŽwŽ
+“ŽÏŽ
+ü((%¹½Ñ”ƒ–>[–ú_Ž_Ž–“Ž¿Ž³Ž
+“Ž
+‹Ž
+›Ž#–’'šnÓ–ú3Ž­‘¥Ñ]¹èéI•ÍÑ½É•A¡åÍA½Í=™±±Y¥•ßŽãšâ‡Žg¾ò8('šâ‡Ž_–þcŽ
+3Ž
+/Ž£Ž‡Ž‹Ž«Ž«ŽóŽ
+¿Ž£Ž«Ž
+/¾ò8((%‘…Ñ”€ÈÀÀÔ¸Àà¸ÄÄ•¹Ñ„€ƒšZÃ¢š?’ösš"@(%‘…Ñ”€ÈÀÀÜ¸Àä¸ÀØ­½‰…­”ƒš"ïŽ
++–“Ž
+I1½¥A½¥¹Ð«Ž¯–’'šnÐ(%‘…Ñ”€ÈÀÄÄ¸ÄÈ¸Èà1½¥A½¥¹ÓŽ
+I1½¥A½¥¹ÑãŽ¯–’'šnÓŽšRç¢†3Ž
+#Ž
++–>Ï–ÓŽŸŽ
+–ú§–âÃŽŸŽ7Ž
+/Ž
+#ŽŽ¬(¨¼)1½¥A½¥¹Ñà¨‘¥Ñ]¹èéM…Ù•A¡åÍA½Í=™±±Y¥•Ü ¤)ì(%½¹ÍÐ¥¹Ð9U5}=}Y%\€ô•Ñ±±Y¥•Ý½Õ¹Ð ¤ì(%½¹ÍÐ¥¹Ð9U5}=}A=L€ô€Øì((%1½¥A½¥¹Ñà¨ÁÁÑA½ÍÉÉ…ä€ô¹•Ü1½¥A½¥¹Ñám9U5}=}Y%\€¨9U5}=}A=Mtì((%™½È ¥¹Ð¤€ô€Àì¤€ð9U5}=}Y%\ì€¬­¤€¥ì($%1…å½ÕÑA½¥¹ÐÑµÀ€ô1…å½ÕÑA½¥¹Ð¡1…å½ÕÑ%¹Ð À¤°•ÑY¥•Ü¡¤¤¹µ}ÁQ•áÑÉ•„´ù•ÑY¥•ÝQ½Á1¥¹” ¤¤ì($%¥˜€¡½¹ÍÐ…ÕÑ¼±…å½ÕÑ1¥¹”€ô•Ñ½Õµ•¹Ð ¤´ùµ}1…å½ÕÑ5È¹M•…É¡1¥¹•	å1…å½ÕÑd¡ÑµÀ¹•ÑdÈ ¤¤¤ì($$%1½¥%¹Ð¹1¥¹••¹Ñ•È€ô±…å½ÕÑ1¥¹”´ù•Ñ1½¥=™™Í•Ð ¤€¬±…å½ÕÑ1¥¹”´ù•Ñ1•¹Ñ¡]¥Ñ¡½ÕÑ=0 ¤€¼€Èì($$%ÁÁÑA½ÍÉÉ…åm¤€¨9U5}=}A=L€¬€Át¹à€ô¹1¥¹••¹Ñ•Èì($$%ÁÁÑA½ÍÉÉ…åm¤€¨9U5}=}A=L€¬€Át¹ä€ô±…å½ÕÑ1¥¹”´ù•Ñ1½¥1¥¹•9¼ ¤ì($%õ•±Í•ì($$%ÁÁÑA½ÍÉÉ…åm¤€¨9U5}=}A=L€¬€Át¹à€ô1½¥%¹Ð À¤ì($$%ÁÁÑA½ÍÉÉ…åm¤€¨9U5}=}A=L€¬€Át¹ä€ô1½¥%¹Ð À¤ì($%ô($%ÁÁÑA½ÍÉÉ…åm¤€¨9U5}=}A=L€¬€Át¹•áÐ€ô1…å½ÕÑ%¹Ð À¤ì($%¥˜ •ÑY¥•Ü¡¤¤¹•ÑM•±•Ñ¥½¹%¹™¼ ¤¹µ}ÍM•±•Ñ	¸¹•ÑÉ½´ ¤¹ä€øô€À€¥ì($$%•Ñ½Õµ•¹Ð ¤´ùµ}1…å½ÕÑ5È¹1…å½ÕÑQ½1½¥à ($$$%•ÑY¥•Ü¡¤¤¹•ÑM•±•Ñ¥½¹%¹™¼ ¤¹µ}ÍM•±•Ñ	¸¹•ÑÉ½´ ¤°($$$$™ÁÁÑA½ÍÉÉ…åm¤€¨9U5}=}A=L€¬€Åt($$$¤ì($%ô($%¥˜ •ÑY¥•Ü¡¤¤¹•ÑM•±•Ñ¥½¹%¹™¼ ¤¹µ}ÍM•±•Ñ	¸¹•ÑQ¼ ¤¹ä€øô€À€¥ì($$%•Ñ½Õµ•¹Ð ¤´ùµ}1…å½ÕÑ5È¹1…å½ÕÑQ½1½¥à ($$$%•ÑY¥•Ü¡¤¤¹•ÑM•±•Ñ¥½¹%¹™¼ ¤¹µ}ÍM•±•Ñ	¸¹•ÑQ¼ ¤°($$$$™ÁÁÑA½ÍÉÉ…åm¤€¨9U5}=}A=L€¬€Ét($$$¤ì($%ô($%¥˜ •ÑY¥•Ü¡¤¤¹•ÑM•±•Ñ¥½¹%¹™¼ ¤¹µ}ÍM•±•Ð¹•ÑÉ½´ ¤¹ä€øô€À€¥ì($$%•Ñ½Õµ•¹Ð ¤´ùµ}1…å½ÕÑ5È¹1…å½ÕÑQ½1½¥à ($$$%•ÑY¥•Ü¡¤¤¹•ÑM•±•Ñ¥½¹%¹™¼ ¤¹µ}ÍM•±•Ð¹•ÑÉ½´ ¤°($$$$™ÁÁÑA½ÍÉÉ…åm¤€¨9U5}=}A=L€¬€Ít($$$¤ì($%ô($%¥˜ •ÑY¥•Ü¡¤¤¹•ÑM•±•Ñ¥½¹%¹™¼ ¤¹µ}ÍM•±•Ð¹•ÑQ¼ ¤¹ä€øô€À€¥ì($$%•Ñ½Õµ•¹Ð ¤´ùµ}1…å½ÕÑ5È¹1…å½ÕÑQ½1½¥à ($$$%•ÑY¥•Ü¡¤¤¹•ÑM•±•Ñ¥½¹%¹™¼ ¤¹µ}ÍM•±•Ð¹•ÑQ¼ ¤°($$$$™ÁÁÑA½ÍÉÉ…åm¤€¨9U5}=}A=L€¬€Ñt($$$¤ì($%ô($%•Ñ½Õµ•¹Ð ¤´ùµ}1…å½ÕÑ5È¹1…å½ÕÑQ½1½¥à ($$%•ÑY¥•Ü¡¤¤¹•Ñ…É•Ð ¤¹•Ñ…É•Ñ1…å½ÕÑA½Ì ¤°($$$™ÁÁÑA½ÍÉÉ…åm¤€¨9U5}=}A=L€¬€Õt($$¤ì(%ô(%É•ÑÕÉ¸ÁÁÑA½ÍÉÉ…äì)ô((¼¨„'–êŸš¢gŽ»–ú§–((%‘¥Ñ]¹èéM…Ù•A¡åÍA½Í=™±±Y¥•ßŽŸ’þw–¶cŽ_ŽŽŽóŽ
+ÿŽ
+K–Ž¯–êŸš¢g–“Ž
+K–7¢¢#žº_ŽgŽ
+/¾ò8((%‘…Ñ”€ÈÀÀÔ¸Àà¸ÄÄ•¹Ñ„€ƒšZÃ¢š?’ösš"@(%‘…Ñ”€ÈÀÀÜ¸Àä¸ÀØ­½‰…­”ƒ–òWšVÃŽ
+I1½¥A½¥¹Ð«Ž¯–’'šnÐ(%‘…Ñ”€ÈÀÄÄ¸ÄÈ¸Èà1½¥A½¥¹ÓŽ
+I1½¥A½¥¹ÑãŽ¯–’'šnÓŽšRç¢†3Ž
+#Ž
++–>Ï–ÓŽŸŽ
+–ú§–âÃŽŸŽ7Ž
+/Ž
+#ŽŽ¬(¨¼)Ù½¥‘¥Ñ]¹èéI•ÍÑ½É•A¡åÍA½Í=™±±Y¥•Ü 1½¥A½¥¹Ñà¨ÁÁÑA½ÍÉÉ…ä€¤)ì(%½¹ÍÐ¥¹Ð9U5}=}Y%\€ô•Ñ±±Y¥•Ý½Õ¹Ð ¤ì(%½¹ÍÐ¥¹Ð9U5}=}A=L€ô€Øì((%™½È ¥¹Ð¤€ô€Àì¤€ð9U5}=}Y%\ì€¬­¤€¥ì($%1…å½ÕÑA½¥¹ÐÑµÀì($%•Ñ½Õµ•¹Ð ¤´ùµ}1…å½ÕÑ5È¹1½¥Q½1…å½ÕÑà ($$%ÁÁÑA½ÍÉÉ…åm¤€¨9U5}=}A=L€¬€Át°($$$™ÑµÀ($$¤ì($%•ÑY¥•Ü¡¤¤¹µ}ÁQ•áÑÉ•„´ùM•ÑY¥•ÝQ½Á1¥¹”¡ÑµÀ¹•ÑdÈ ¤¤ì(($%¥˜ •ÑY¥•Ü¡¤¤¹•ÑM•±•Ñ¥½¹%¹™¼ ¤¹µ}ÍM•±•Ñ	¸¹•ÑÉ½´ ¤¹ä€øô€À€¥ì($$%•Ñ½Õµ•¹Ð ¤´ùµ}1…å½ÕÑ5È¹1½¥Q½1…å½ÕÑà ($$$%ÁÁÑA½ÍÉÉ…åm¤€¨9U5}=}A=L€¬€Åt°($$$%•ÑY¥•Ü¡¤¤¹•ÑM•±•Ñ¥½¹%¹™¼ ¤¹µ}ÍM•±•Ñ	¸¹•ÑÉ½µA½¥¹Ñ•È ¤($$$¤ì($%ô($%¥˜ •ÑY¥•Ü¡¤¤¹•ÑM•±•Ñ¥½¹%¹™¼ ¤¹µ}ÍM•±•Ñ	¸¹•ÑQ¼ ¤¹ä€øô€À€¥ì($$%•Ñ½Õµ•¹Ð ¤´ùµ}1…å½ÕÑ5È¹1½¥Q½1…å½ÕÑà ($$$%ÁÁÑA½ÍÉÉ…åm¤€¨9U5}=}A=L€¬€Ét°($$$%•ÑY¥•Ü¡¤¤¹•ÑM•±•Ñ¥½¹%¹™¼ ¤¹µ}ÍM•±•Ñ	¸¹•ÑQ½A½¥¹Ñ•È ¤($$$¤ì($%ô($%¥˜ •ÑY¥•Ü¡¤¤¹•ÑM•±•Ñ¥½¹%¹™¼ ¤¹µ}ÍM•±•Ð¹•ÑÉ½´ ¤¹ä€øô€À€¥ì($$%•Ñ½Õµ•¹Ð ¤´ùµ}1…å½ÕÑ5È¹1½¥Q½1…å½ÕÑà ($$$%ÁÁÑA½ÍÉÉ…åm¤€¨9U5}=}A=L€¬€Ít°($$$%•ÑY¥•Ü¡¤¤¹•ÑM•±•Ñ¥½¹%¹™¼ ¤¹µ}ÍM•±•Ð¹•ÑÉ½µA½¥¹Ñ•È ¤($$$¤ì($%ô($%¥˜ •ÑY¥•Ü¡¤¤¹•ÑM•±•Ñ¥½¹%¹™¼ ¤¹µ}ÍM•±•Ð¹•ÑQ¼ ¤¹ä€øô€À€¥ì($$%•Ñ½Õµ•¹Ð ¤´ùµ}1…å½ÕÑ5È¹1½¥Q½1…å½ÕÑà ($$$%ÁÁÑA½ÍÉÉ…åm¤€¨9U5}=}A=L€¬€Ñt°($$$%•ÑY¥•Ü¡¤¤¹•ÑM•±•Ñ¥½¹%¹™¼ ¤¹µ}ÍM•±•Ð¹•ÑQ½A½¥¹Ñ•È ¤($$$¤ì($%ô($%1…å½ÕÑA½¥¹ÐÁÑA½Íadì($%•Ñ½Õµ•¹Ð ¤´ùµ}1…å½ÕÑ5È¹1½¥Q½1…å½ÕÑà ($$%ÁÁÑA½ÍÉÉ…åm¤€¨9U5}=}A=L€¬€Õt°($$$™ÁÑA½Íad($$¤ì($%•ÑY¥•Ü¡¤¤¹•Ñ…É•Ð ¤¹5½Ù•ÕÉÍ½È ÁÑA½Íad°™…±Í”€¤ì€¼¼€ÈÀÄÌ¸ÀØ¸ÀÔ‰MÉ½±³Ž
+IÑÉÕ”ôù™…±…Í”($%•ÑY¥•Ü¡¤¤¹•Ñ…É•Ð ¤¹µ}¹…É•ÑA½Ía}AÉ•Ø€ô•ÑY¥•Ü¡¤¤¹•Ñ…É•Ð ¤¹•Ñ…É•Ñ1…å½ÕÑA½Ì ¤¹•Ñ`È ¤ì(($%1…å½ÕÑ%¹Ð¹1•™Ð€ô1…å½ÕÑ%¹Ð À¤ì($%¥˜ •ÑY¥•Ü¡¤¤¹•ÑQ•áÑÉ•„ ¤¹µ}¹Y¥•Ý½±9Õ´€ð•ÑY¥•Ü¡¤¤¹•ÑI¥¡Ñ‘•½ÉMÉ½±±	…È ¤€¥ì($$%¹1•™Ð€ô•ÑY¥•Ü¡¤¤¹•ÑI¥¡Ñ‘•½ÉMÉ½±±	…È ¤€´•ÑY¥•Ü¡¤¤¹•ÑQ•áÑÉ•„ ¤¹µ}¹Y¥•Ý½±9Õ´ì($%ô($%¥˜ ¹1•™Ð€ð•ÑY¥•Ü¡¤¤¹•ÑQ•áÑÉ•„ ¤¹•ÑY¥•Ý1•™Ñ½° ¤€¥ì($$%•ÑY¥•Ü¡¤¤¹•ÑQ•áÑÉ•„ ¤¹M•ÑY¥•Ý1•™Ñ½° ¹1•™Ð€¤ì($%ô(($%•ÑY¥•Ü¡¤¤¹•Ñ…É•Ð ¤¹M¡½Ý‘¥Ñ…É•Ð ¤ì(%ô(%•ÑÑ¥Ù•Y¥•Ü ¤¹•Ñ…É•Ð ¤¹M¡½Ý…É•ÑA½Í%¹™¼ ¤ì(%‘•±•Ñ•mtÁÁÑA½ÍÉÉ…äì)ô((¼¨„(%‰É¥•˜ƒŽ{Ž
+›Ž
+çŽ»ž*Ûš/Ž
+KŽ
+¿Ž«Ž
+‹ŽgŽ
+/¾ò#ŽoŽ
+“ŽóŽ¯Ž
+çŽ
+¿Ž·ŽóŽ¯šr'ž‡ž*Ûš/Ž
+KŽ
+¿Ž«Ž
+‹¾ò$((%¹½Ñ”ƒŽoŽ
+“ŽóŽ¯šN7’ösŽ¯Ž
+#Ž
+/ŽkŽóŽ
+ãŽ
+çŽ
+¿Ž·ŽóŽ¯Žïš¢«Ž
+çŽ
+¿Ž·ŽóŽ¯–¾û–þsŽ»ŽŽ
+Ž¯¢þ÷–*ƒŽ($$€ƒŽkŽóŽ
+ãŽ
+çŽ
+¿Ž·ŽóŽ¯Žïš¢«Ž
+çŽ
+¿Ž·ŽóŽ¯ŽŽ
++ŽWŽ§Ž
+ÃŽ
+I=ŽgŽ
+/Ž((%‘…Ñ”€ÈÀÀä¸ÀÄ¸ÄÜ¹…ÍÕ­½©¤'šZÃ¢š?’ösš"@(¨¼)Ù½¥‘¥Ñ]¹èé±•…É5½ÕÍ•MÑ…Ñ” Ù½¥€¤)ì(%M•ÑA…•MÉ½±±	å]¡••° 1M€¤ì$$¼¼ƒŽoŽ
+“ŽóŽ¯šN7’ösŽ¯Ž
+#Ž
+/ŽkŽóŽ
+ãŽ
+çŽ
+¿Ž·ŽóŽ¯šr'ž„(%M•Ñ!MÉ½±±	å]¡••° 1M€¤ì$$$¼¼ƒŽoŽ
+“ŽóŽ¯šN7’ösŽ¯Ž
+#Ž
+/š¢«Ž
+çŽ
+¿Ž·ŽóŽ¯šr'ž„)ô((¼¨„ƒŽ
+›Ž
+ŽÏŽ'Ž
+›š¾;Ž¯Ž
+‹Ž
+¿Ž
+ïŽ§Ž³ŽóŽ
+ÿŽŽóŽ[Ž¯Ž
+K’ösš"CŽgŽ
+,(%‘…Ñ”€ÈÀÀä¸Àà¸ÄÔ!¥‘•Ñ…­„M…­…¤°¹…ÍÕ­½©¤(%‘…Ñ”€ÈÀÄÌ¸ÄÀ¸Ää¹½Ù¥”ƒ–Çšr'Ž‡Ž‹Ž«Ž»’îŽ
+?Ž
++Ž­]¥¹—–º¢†3–"“–ºk–›žBŽ
+K–FóŽÏ–ëŽd((%¹½Ñ”]¥¹—ŽŸŽ¿–"—Ž_Ž·Ž
+ïŽ
+çŽŸ’ösš"CŽ_ŽŽ
+‹Ž
+¿Ž
+ïŽ§Ž³ŽóŽ
+ÿŽŽóŽ[Ž¯Ž
+K’öÿžR£ŽgŽ
+/ŽOŽ£Ž3ŽŸŽ7Ž«ŽŽ($€€€€€%Í]¥¹” §Ž¯Ž
+#Ž
++Ž_Ž·Ž
+ïŽ
+çš¾;Ž¯Ž
+‹Ž
+¿Ž
+ïŽ§Ž³ŽóŽ
+ÿŽŽóŽ[Ž¯Ž3’ösš"CŽWŽ
+3Ž
+/Ž
+#ŽŽ¯Ž«Ž
+,($€€€€€ƒŽŽ
+ŽŽ
+ßŽŸŽóŽ#Ž
+¯ŽŽ#Ž
+·ŽóŽ
+Ž
+¯ŽóŽ
+÷Ž¯Ž
+·ŽóŽ3š¶–âãŽ¯–›žBŽWŽ
+3Ž
+/Ž
+#ŽŽ¯Ž«Ž
+/Ž(¨¼)Ù½¥‘¥Ñ]¹èéÉ•…Ñ••±Q‰° Ù½¥€¤)ì(%µ}¡•°€ô-•å	¥¹èéÉ•…Ñ••É•±…Ñ½È ($%µ}ÁM¡…É•…Ñ„´ùµ}½µµ½¸¹µ}Í-•å	¥¹¹µ}¹-•å9…µ•ÉÉ9Õ´°($%µ}ÁM¡…É•…Ñ„´ùµ}½µµ½¸¹µ}Í-•å	¥¹¹µ}Á-•å9…µ•ÉÈ($¤ì((%¥˜ ¹Õ±±ÁÑÈ€ôôµ}¡•°€¥ì($%ÉÉ½É5•ÍÍ…” ($$%¹Õ±±ÁÑÈ°($$%1L¡MQI}II}1%Q]9ÀÄ¤($$¤ì(%ô)ô((¼¨„ƒŽ
+›Ž
+ŽÏŽ'Ž
+›š¾;Ž¯’ösš"CŽ_ŽŽ
+‹Ž
+¿Ž
+ïŽ§Ž³ŽóŽ
+ÿŽŽóŽ[Ž¯Ž
+Kž‚ÓšŽŽgŽ
+,(%‘…Ñ•Ð€ÈÀÀä¸Àà¸ÄÔ!¥‘•Ñ…­„M…­…¤°¹…ÍÕ­½©¤(¨¼)Ù½¥‘¥Ñ]¹èé•±•Ñ••±Q‰° Ù½¥€¤)ì(%¥˜ µ}¡•°€¥ì($%µ}¡•°€ô¹Õ±±ÁÑÈì(%ô)ô((¼¿Ž_Ž§Ž
+ÃŽ
+“ŽÏŽ
+ÏŽ{ŽÏŽ'Ž
+KŽ
+£ŽŽ
+Ž
+ÿŽ¯žfï¦2ËŽgŽ
+,)Ù½¥‘¥Ñ]¹èéI•¥ÍÑ•ÉA±Õ¥¹½µµ…¹ ¥¹Ð¥‘½µµ…¹€¤)ì(%A±Õœ¨Á±Õœ€ô)…­5…¹…•Èèé•Ñ%¹ÍÑ…¹” ¤´ù•Ñ½µµ…¹‘	å% ¥‘½µµ…¹€¤ì(%I•¥ÍÑ•ÉA±Õ¥¹½µµ…¹ Á±Õœ€¤ì)ô((¼¿Ž_Ž§Ž
+ÃŽ
+“ŽÏŽ
+ÏŽ{ŽÏŽ'Ž
+KŽ
+£ŽŽ
+Ž
+ÿŽ¯žfï¦2ËŽgŽ
+/¾ò#’âš.³¾ò$)Ù½¥‘¥Ñ]¹èéI•¥ÍÑ•ÉA±Õ¥¹½µµ…¹ ¤)ì(%½¹ÍÐA±ÕœèéÉÉ…ä˜Á±ÕÌ€ô)…­5…¹…•Èèé•Ñ%¹ÍÑ…¹” ¤´ù•ÑA±ÕÌ AA}=559€¤ì(%™½È A±ÕœèéÉÉ…å%Ñ•È¥Ð€ôÁ±ÕÌ¹‰•¥¸ ¤ì¥Ð€„ôÁ±ÕÌ¹•¹ ¤ì¥Ð¬¬€¤ì($%I•¥ÍÑ•ÉA±Õ¥¹½µµ…¹ €©¥Ð€¤ì(%ô)ô((¼¿Ž_Ž§Ž
+ÃŽ
+“ŽÏŽ
+ÏŽ{ŽÏŽ'Ž
+KŽ
+£ŽŽ
+Ž
+ÿŽ¯žfï¦2ËŽgŽ
+,)Ù½¥‘¥Ñ]¹èéI•¥ÍÑ•ÉA±Õ¥¹½µµ…¹ A±Õœ¨Á±Õœ€¤)ì(%¥¹Ð¥	¥Ñµ…À€ô5•¹ÕÉ…Ý•ÈèéQ==1	I}%=9}A1U=559}U1P€´€Äì(%¥˜ €…Á±Õœ´ùµ}Í%½¸¹•µÁÑä ¤€¥ì($%¥	¥Ñµ…À€ôµ}5•¹ÕÉ…Ý•È¹µ}Á%½¹Ì´ù‘ Á±Õœ´ùµ}A±Õ¥¸¹•Ñ¥±•A…Ñ  Á±Õœ´ùµ}Í%½¸€¤¹}ÍÑÈ ¤€¤ì(%ô((%µ}5•¹ÕÉ…Ý•È¹‘‘Q½½±	ÕÑÑ½¸ ¥	¥Ñµ…À°Á±Õœ´ù•ÑÕ¹Ñ¥½¹½‘” ¤€¤ì)ô()½¹ÍÐ1==9P˜‘¥Ñ]¹èé•Ñ1½™½¹Ð¡‰½½°‰Q•µÁM•ÑÑ¥¹œ¤)ì(%¥˜ ‰Q•µÁM•ÑÑ¥¹œ€˜˜•Ñ½Õµ•¹Ð ¤´ùµ}‰±™ÕÉQ•µÀ€¥ì($%É•ÑÕÉ¸•Ñ½Õµ•¹Ð ¤´ùµ}±™ÕÈì(%ô(%¥˜€¡½¹ÍÐ…ÕÑ¼‰UÍ•QåÁ•½¹Ð€ô•Ñ½Õµ•¹Ð ¤´ùµ}½QåÁ”¹•Ñ½Õµ•¹ÑÑÑÉ¥‰ÕÑ” ¤¹µ}‰UÍ•QåÁ•½¹Ð¤ì($%É•ÑÕÉ¸•Ñ½Õµ•¹Ð ¤´ùµ}½QåÁ”¹•Ñ½Õµ•¹ÑÑÑÉ¥‰ÕÑ” ¤¹µ}±˜ì(%ô(%É•ÑÕÉ¸µ}ÁM¡…É•…Ñ„´ùµ}½µµ½¸¹µ}ÍY¥•Ü¹µ}±˜ì)ô()¥¹Ð‘¥Ñ]¹èé•Ñ½¹ÑA½¥¹ÑM¥é”¡‰½½°‰Q•µÁM•ÑÑ¥¹œ¤)ì(%¥˜ ‰Q•µÁM•ÑÑ¥¹œ€˜˜•Ñ½Õµ•¹Ð ¤´ùµ}‰±™ÕÉQ•µÀ€¥ì($%É•ÑÕÉ¸•Ñ½Õµ•¹Ð ¤´ùµ}¹A½¥¹ÑM¥é•ÕÈì(%ô(%¥˜€¡½¹ÍÐ…ÕÑ¼‰UÍ•QåÁ•½¹Ð€ô•Ñ½Õµ•¹Ð ¤´ùµ}½QåÁ”¹•Ñ½Õµ•¹ÑÑÑÉ¥‰ÕÑ” ¤¹µ}‰UÍ•QåÁ•½¹Ð¤ì($%É•ÑÕÉ¸•Ñ½Õµ•¹Ð ¤´ùµ}½QåÁ”¹•Ñ½Õµ•¹ÑÑÑÉ¥‰ÕÑ” ¤¹µ}¹A½¥¹ÑM¥é”ì(%ô(%É•ÑÕÉ¸µ}ÁM¡…É•…Ñ„´ùµ}½µµ½¸¹µ}ÍY¥•Ü¹µ}¹A½¥¹ÑM¥é”ì)ô)¡…É]¥‘Ñ¡…¡•5½‘”‘¥Ñ]¹èé•Ñ1½™½¹Ñ…¡•5½‘” ¤)ì(%¥˜ •Ñ½Õµ•¹Ð ¤´ùµ}‰±™ÕÉQ•µÀ€¥ì($%É•ÑÕÉ¸]5}!}1=0ì(%ô(%¥˜€¡½¹ÍÐ…ÕÑ¼‰UÍ•QåÁ•½¹Ð€ô•Ñ½Õµ•¹Ð ¤´ùµ}½QåÁ”¹•Ñ½Õµ•¹ÑÑÑÉ¥‰ÕÑ” ¤¹µ}‰UÍ•QåÁ•½¹Ð¤ì($%É•ÑÕÉ¸]5}!}1=0ì(%ô(%É•ÑÕÉ¸]5}!}M!Iì)ô((¼¨„(%‰É¥•˜ƒž>û–r£Ž»Ž
+ëŽóŽƒ–7ž:Ž
+K–>[–ú\(%É•ÑÕÉ¸€Ä¸ÃŽ
+Kž¶'–7Ž£ŽgŽ
+/Ž
+ëŽóŽƒ–7ž:(¨¼)‘½Õ‰±”‘¥Ñ]¹èé•Ñ½¹Ñi½½´ ¤)ì(%¥˜ •Ñ½Õµ•¹Ð ¤´ùµ}‰±™ÕÉQ•µÀ€¥ì($%É•ÑÕÉ¸•Ñ½Õµ•¹Ð ¤´ùµ}¹ÕÉÉ•¹Ñi½½´ì(%õ•±Í•ì($%É•ÑÕÉ¸€Ä¸Àì(%ô)ô()Ù½¥‘¥Ñ]¹èé±•…ÉY¥•Ý…É•ÑA½Í%¹™¼ ¤)ì(%™½È ¥¹ÐØ€ô€ÀìØ€ð•Ñ±±Y¥•Ý½Õ¹Ð ¤ì€¬­Ø€¥ì($%•ÑY¥•Ü¡Ø¤¹•Ñ…É•Ð ¤¹±•…É…É•ÑA½Í%¹™½…¡” ¤ì(%ô)ô

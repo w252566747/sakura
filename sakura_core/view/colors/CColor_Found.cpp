@@ -156,7 +156,7 @@ bool CColor_WordMarker::BeginColor(const CStringRef& cStr, int nPos)
 	const auto& colors = view->GetDocument()->m_cDocType.GetDocumentAttribute().m_ColorInfoArr;
 	if (m_index == 33) {
 		// Keep automatic selection highlighting independent from the document's
-		// diff palette: the user requested a consistent pale green.
+		// diff palette and use the consistent pale sky blue configured for Marker.
 		m_color = COLORIDX_TEXT;
 		m_directBackColor = static_cast<COLORREF>(CWordMarker::AUTOMATIC_HIGHLIGHT_COLOR);
 		m_hasDirectBackColor = true;
