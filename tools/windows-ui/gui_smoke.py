@@ -45,6 +45,9 @@ _GET_MENU_ITEM_RECT.argtypes = [
     ctypes.POINTER(wintypes.RECT),
 ]
 _GET_MENU_ITEM_RECT.restype = wintypes.BOOL
+_SEND_MESSAGE_W = USER32.SendMessageW
+_SEND_MESSAGE_W.argtypes = [wintypes.HWND, wintypes.UINT, wintypes.WPARAM, wintypes.LPARAM]
+_SEND_MESSAGE_W.restype = ctypes.c_ssize_t
 _OPEN_PROCESS = KERNEL32.OpenProcess
 _OPEN_PROCESS.argtypes = [wintypes.DWORD, wintypes.BOOL, wintypes.DWORD]
 _OPEN_PROCESS.restype = wintypes.HANDLE
@@ -71,6 +74,13 @@ def click_menu_position(hwnd: int, menu: int, index: int) -> None:
 def menu_item_text(menu: int, index: int) -> str:
     buffer = ctypes.create_unicode_buffer(512)
     _GET_MENU_STRING(menu, index, buffer, len(buffer), win32con.MF_BYPOSITION)
+    return buffer.value
+
+
+def control_text(hwnd: int) -> str:
+    """Read child-control text across processes using the marshalled WM_GETTEXT."""
+    buffer = ctypes.create_unicode_buffer(4096)
+    _SEND_MESSAGE_W(hwnd, 0x000D, len(buffer), ctypes.cast(buffer, ctypes.c_void_p).value)
     return buffer.value
 
 
@@ -2401,7 +2411,7 @@ def main() -> int:
             )
 
         initial_reload_stats = run_reload_filter_and_wait(1)
-        initial_reload_keyword = win32gui.GetWindowText(include_hwnd)
+        initial_reload_keyword = control_text(include_hwnd)
         if initial_reload_keyword != "APPEND_HIT":
             raise AssertionError(
                 "filter query was lost before external reload began: "
@@ -2426,7 +2436,7 @@ def main() -> int:
 
         def externally_replace_file(text: bytes, timestamp_offset: int) -> None:
             nonlocal include_hwnd, run_hwnd, cancel_hwnd
-            before_reload_keyword = win32gui.GetWindowText(include_hwnd)
+            before_reload_keyword = control_text(include_hwnd)
             if before_reload_keyword != "APPEND_HIT":
                 raise AssertionError(
                     "filter query changed before external file replacement: "
@@ -2443,7 +2453,7 @@ def main() -> int:
                 prompt = find_reload_prompt()
             if prompt is None:
                 raise AssertionError("external file change did not show the native reload confirmation dialog")
-            pre_reload_keyword = win32gui.GetWindowText(include_hwnd)
+            pre_reload_keyword = control_text(include_hwnd)
             if pre_reload_keyword != "APPEND_HIT":
                 raise AssertionError(
                     "filter query was lost before accepting external reload: "
@@ -2463,7 +2473,7 @@ def main() -> int:
             include_hwnd = win32gui.GetDlgItem(filter_hwnd, 0x7CE2)
             run_hwnd = win32gui.GetDlgItem(filter_hwnd, 0x7CF1)
             cancel_hwnd = win32gui.GetDlgItem(filter_hwnd, 0x7CF0)
-            current_keyword = win32gui.GetWindowText(include_hwnd) if include_hwnd else "<missing>"
+            current_keyword = control_text(include_hwnd) if include_hwnd else "<missing>"
             if current_keyword != "APPEND_HIT":
                 raise AssertionError(
                     "external reload did not preserve the active filter keyword: "
