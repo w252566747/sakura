@@ -2034,6 +2034,31 @@ def main() -> int:
         select_all_fold_delta = assert_hidden_body_stays_collapsed(
             fold_after_select_all, "selecting the whole document")
         record("select_all_preserves_code_folds", pixel_delta=select_all_fold_delta)
+        # The rich-copy command must traverse hidden logical rows between the
+        # selected visible endpoints, just like plain text copy. Check the
+        # registered CF_HTML payload because the regular clipboard format alone
+        # cannot prove that syntax-colored copy retained the folded body.
+        win32gui.SendMessage(window.handle, win32con.WM_COMMAND, 30613, 0)  # F_COPY_COLOR_HTML
+        html_format = win32clipboard.RegisterClipboardFormat("HTML Format")
+        if not win32clipboard.IsClipboardFormatAvailable(html_format):
+            raise AssertionError("folded HTML copy did not publish the HTML Format clipboard payload")
+        win32clipboard.OpenClipboard()
+        try:
+            html_clipboard_data = win32clipboard.GetClipboardData(html_format)
+        finally:
+            win32clipboard.CloseClipboard()
+        if isinstance(html_clipboard_data, bytes):
+            html_clipboard_text = html_clipboard_data.decode("utf-8", errors="replace")
+        else:
+            html_clipboard_text = str(html_clipboard_data)
+        for required_line in ("int main()", "value = 2;", "return value;"):
+            if required_line not in html_clipboard_text:
+                raise AssertionError(
+                    f"folded HTML copy omitted source line {required_line!r}: "
+                    f"payload length={len(html_clipboard_text)}"
+                )
+        record("folded_selection_html_copy_includes_hidden_source", payload_bytes=len(html_clipboard_text),
+               checked_lines=["int main()", "value = 2;", "return value;"])
         rainbow_control = toolbar_button(window, 0x7CFD)
         if rainbow_control is None:
             raise AssertionError("rainbow bracket toolbar button was not present beside the fold control")
