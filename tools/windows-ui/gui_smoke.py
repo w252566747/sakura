@@ -2406,8 +2406,13 @@ def main() -> int:
             dialogs: list[int] = []
 
             def collect(hwnd: int, _context: object) -> bool:
-                if win32gui.IsWindowVisible(hwnd) and win32gui.GetDlgItem(hwnd, 1417):
-                    dialogs.append(hwnd)
+                if win32gui.IsWindowVisible(hwnd):
+                    try:
+                        reload_button = win32gui.GetDlgItem(hwnd, 1417)
+                    except Exception:
+                        reload_button = 0
+                    if reload_button:
+                        dialogs.append(hwnd)
                 return True
 
             win32gui.EnumWindows(collect, None)
