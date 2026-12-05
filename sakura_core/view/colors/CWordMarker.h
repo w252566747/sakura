@@ -16,6 +16,8 @@ class CWordMarker final {
 public:
 	struct Entry { std::wstring word; unsigned color; bool enabled = true; };
 	static constexpr unsigned CUSTOM_COLOR_FLAG = 0x80000000u;
+	// COLORREF for the automatic highlight used by double-click and selection.
+	static constexpr unsigned AUTOMATIC_HIGHLIGHT_COLOR = 0x00DCF5DCu;
 	static bool IsCustomColor(unsigned color) noexcept { return (color & CUSTOM_COLOR_FLAG) != 0; }
 	static unsigned EncodeCustomColor(unsigned color) noexcept { return CUSTOM_COLOR_FLAG | (color & 0x00ffffffu); }
 	static unsigned DecodeCustomColor(unsigned color) noexcept { return color & 0x00ffffffu; }

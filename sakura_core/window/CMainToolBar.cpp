@@ -175,10 +175,6 @@ void DrawCenteredTextEnhancementButtons(HWND toolbar)
 			if (length <= 0) continue;
 			::SetTextColor(dc, enabled ? GetSysColor(COLOR_BTNTEXT) : GetSysColor(COLOR_GRAYTEXT));
 			RECT textRect = rect;
-			// Center the visible Japanese glyphs optically; their ink bounds sit
-			// slightly left of the font's advance-width center.
-			::OffsetRect(&textRect, DpiScaleX(2), 0);
-			if (latched || pressed) ::OffsetRect(&textRect, DpiScaleX(1), DpiScaleY(1));
 			::DrawTextW(dc, label, static_cast<int>(length), &textRect,
 				DT_CENTER | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX);
 		}
@@ -272,11 +268,6 @@ void DrawCustomEnhancementButton(HWND toolbar, NMTBCUSTOMDRAW* customDraw)
 			::SetTextColor(customDraw->nmcd.hdc,
 				enabled ? GetSysColor(COLOR_BTNTEXT) : GetSysColor(COLOR_GRAYTEXT));
 			if (centeredTextOnly) {
-				// The Japanese glyph ink sits about four pixels left of its advance
-				// center in this toolbar font. Apply a small optical correction after
-				// centering in the full button rectangle.
-				::OffsetRect(&buttonRect, DpiScaleX(4), 0);
-				if (sunken) ::OffsetRect(&buttonRect, DpiScaleX(1), DpiScaleY(1));
 				::DrawTextW(customDraw->nmcd.hdc, label.c_str(), static_cast<int>(label.size()), &buttonRect,
 					DT_CENTER | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX);
 			} else {
@@ -317,8 +308,9 @@ bool CMainToolBar::HandleEnhancementToolbarNotify(NMHDR* header, LRESULT* result
 	NMTBCUSTOMDRAW buttonDraw = *customDraw;
 	buttonDraw.nmcd.dwItemSpec = command;
 	if (IsCenteredTextEnhancementButton(command)) {
-		// Keep native toolbar painting intact; the child WM_PAINT subclass draws
-		// the labels after the common control has finished painting.
+		// The toolbar's NM_CUSTOMDRAW HDC is clipped to its text area on some
+		// common-control versions. Leave native painting intact; the toolbar
+		// subclass centers these four labels after the native WM_PAINT completes.
 		*result = CDRF_DODEFAULT;
 		return true;
 	}
@@ -1070,8 +1062,7 @@ void CMainToolBar::RefreshMarkerControls()
 		markerColors.push_back(entry.enabled ? chosenColor : RGB(210, 210, 210));
 		markerEnabled.push_back(entry.enabled);
 	}
-	COLORREF autoColor = RGB(255, 233, 172);
-	if (hasAutomatic) autoColor = colors[COLORIDX_DIFF_DELETE].m_sColorAttr.m_cBACK;
+	COLORREF autoColor = static_cast<COLORREF>(CWordMarker::AUTOMATIC_HIGHLIGHT_COLOR);
 	const int currentButtonCount = static_cast<int>(::SendMessage(m_hwndEnhancementToolBar, TB_BUTTONCOUNT, 0, 0));
 	const bool toolbarNeedsBuild = currentButtonCount <= m_nEnhancementMarkerStart;
 	const bool layoutChanged = toolbarNeedsBuild || wordsChanged || hasAutomatic != m_markerAutoButtonVisible || autoWord != m_markerAutoWord;
@@ -1273,8 +1264,9 @@ void CMainToolBar::RefreshMarkerControls()
 	if (!buttons.empty()) {
 		::SendMessage(m_hwndEnhancementToolBar, TB_ADDBUTTONS,
 			static_cast<WPARAM>(buttons.size()), reinterpret_cast<LPARAM>(buttons.data()));
-		// Bind each Marker label directly after creating its native toolbar
-		// button so it does not depend on a stale string-pool index.
+		// The Marker toolbar is rebuilt after the base enhancement strings have
+		// already been installed. Bind each label directly so later string-table
+		// additions cannot leave a stale or missing iString index on Win32.
 		for (size_t index = 0; index < buttons.size(); ++index) {
 			TBBUTTONINFO textInfo{};
 			textInfo.cbSize = sizeof(textInfo);
@@ -1752,13 +1744,18 @@ void CMainToolBar::LayoutMarkerControls()
 	}
 	const int width = client.right - leftLimit;
 	const int y = toolbar.top + (toolbar.bottom - toolbar.top - height) / 2;
-	::ShowWindow(m_hwndEnhancementToolBar, SW_SHOW);
+	if (!::IsWindowVisible(m_hwndEnhancementToolBar)) {
+		::ShowWindow(m_hwndEnhancementToolBar, SW_SHOW);
+	}
 	RECT currentToolbar{};
 	::GetWindowRect(m_hwndEnhancementToolBar, &currentToolbar);
 	::MapWindowPoints(nullptr, parent, reinterpret_cast<POINT*>(&currentToolbar), 2);
 	if (currentToolbar.left != leftLimit || currentToolbar.top != y ||
 		currentToolbar.right != leftLimit + width || currentToolbar.bottom != y + height) {
-		::SetWindowPos(m_hwndEnhancementToolBar, HWND_TOP, leftLimit, y, width, height, SWP_NOACTIVATE);
+		// Preserve the established child-window z-order during geometry updates.
+		// Re-raising the overlay on every resize can flash/reorder adjacent toolbar items.
+		::SetWindowPos(m_hwndEnhancementToolBar, nullptr, leftLimit, y, width, height,
+			SWP_NOACTIVATE | SWP_NOZORDER);
 	}
 
 	// Keep the current spacer while measuring. Resetting it to 3 px on each pass
@@ -1794,7 +1791,9 @@ void CMainToolBar::HandleMarkerColorChange(UINT controlId)
 	std::vector<unsigned> palette;
 	for (int index = COLORIDX_SEARCH + 1; index <= COLORIDX_SEARCHTAIL; ++index) {
 		const auto& attr = colors[index].m_sColorAttr;
-		if (attr.m_cTEXT != attr.m_cBACK) palette.push_back(static_cast<unsigned>(index - COLORIDX_SEARCH));
+		if (attr.m_cTEXT != attr.m_cBACK) {
+			palette.push_back(static_cast<unsigned>(index - COLORIDX_SEARCH));
+		}
 	}
 	markers.SetColor(markerIndex, markers.NextColor(palette));
 	m_pOwner->GetActiveView().Redraw();

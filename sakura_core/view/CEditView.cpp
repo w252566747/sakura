@@ -1742,6 +1742,7 @@ int	CEditView::CreatePopUpMenuSub( HMENU hMenu, int nMenuIdx, int* pParentMenus,
 				auto itemMenu = ::CreatePopupMenu();
 				::AppendMenuW(itemMenu, MF_STRING, IDM_WORDMARKER_REMOVE_BASE + static_cast<UINT>(index), L"解除");
 				::AppendMenuW(itemMenu, MF_STRING, IDM_WORDMARKER_COLOR_BASE + static_cast<UINT>(index), L"次の色に変更");
+				::AppendMenuW(itemMenu, MF_STRING, IDM_WORDMARKER_PICK_COLOR_BASE + static_cast<UINT>(index), L"色を選択...");
 				::AppendMenuW(markerMenu, MF_POPUP, reinterpret_cast<UINT_PTR>(itemMenu), label.c_str());
 			}
 			::AppendMenuW(markerMenu, MF_SEPARATOR, 0, nullptr);
@@ -1768,7 +1769,8 @@ int	CEditView::CreatePopUpMenuSub( HMENU hMenu, int nMenuIdx, int* pParentMenus,
 		// enabled state alone instead of letting IsFuncEnable gray them out.
 		if (command == IDM_WORDMARKER_TOGGLE || command == IDM_WORDMARKER_CLEAR ||
 			(command >= IDM_WORDMARKER_REMOVE_BASE && command < IDM_WORDMARKER_REMOVE_BASE + 32) ||
-			(command >= IDM_WORDMARKER_COLOR_BASE && command < IDM_WORDMARKER_COLOR_BASE + 32)) {
+			(command >= IDM_WORDMARKER_COLOR_BASE && command < IDM_WORDMARKER_COLOR_BASE + 32) ||
+			(command >= IDM_WORDMARKER_PICK_COLOR_BASE && command < IDM_WORDMARKER_PICK_COLOR_BASE + 32)) {
 			continue;
 		}
 		UINT		fuFlags;

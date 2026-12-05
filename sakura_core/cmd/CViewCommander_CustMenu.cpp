@@ -24,6 +24,7 @@
 
 #include "apiwrap/StdApi.h"
 #include "view/colors/CWordMarker.h"
+#include <commdlg.h>
 
 /* 右クリックメニュー */
 void CViewCommander::Command_MENU_RBUTTON( void )
@@ -109,6 +110,44 @@ void CViewCommander::Command_MENU_RBUTTON( void )
 				}
 				markers.SetColor(index, markers.NextColor(palette));
 				m_pCommanderView->Redraw();
+			}
+			break;
+		}
+		if (nId >= IDM_WORDMARKER_PICK_COLOR_BASE && nId < IDM_WORDMARKER_PICK_COLOR_BASE + 32) {
+			auto& markers = CWordMarker::Instance();
+			const size_t index = nId - IDM_WORDMARKER_PICK_COLOR_BASE;
+			if (index < markers.Entries().size()) {
+				const auto& colors = GetDocument()->m_cDocType.GetDocumentAttribute().m_ColorInfoArr;
+				const unsigned oldCode = markers.Entries()[index].color;
+				COLORREF initialColor = RGB(220, 245, 220);
+				if (CWordMarker::IsCustomColor(oldCode)) {
+					initialColor = static_cast<COLORREF>(CWordMarker::DecodeCustomColor(oldCode));
+				} else {
+					const int preferred = oldCode > 0 && oldCode <= static_cast<unsigned>(COLORIDX_SEARCHTAIL - COLORIDX_SEARCH)
+						? COLORIDX_SEARCH + static_cast<int>(oldCode) : -1;
+					if (preferred >= 0 &&
+						colors[preferred].m_sColorAttr.m_cTEXT != colors[preferred].m_sColorAttr.m_cBACK) {
+						initialColor = colors[preferred].m_sColorAttr.m_cBACK;
+					} else {
+						for (int color = COLORIDX_SEARCH + 1; color <= COLORIDX_SEARCHTAIL; ++color) {
+							if (colors[color].m_sColorAttr.m_cTEXT != colors[color].m_sColorAttr.m_cBACK) {
+								initialColor = colors[color].m_sColorAttr.m_cBACK;
+								break;
+							}
+						}
+					}
+				}
+				static COLORREF customColors[16]{};
+				CHOOSECOLORW chooser{};
+				chooser.lStructSize = sizeof(chooser);
+				chooser.hwndOwner = m_pCommanderView->GetHwnd();
+				chooser.rgbResult = initialColor;
+				chooser.lpCustColors = customColors;
+				chooser.Flags = CC_FULLOPEN | CC_RGBINIT;
+				if (::ChooseColorW(&chooser)) {
+					markers.SetColor(index, CWordMarker::EncodeCustomColor(chooser.rgbResult));
+					m_pCommanderView->Redraw();
+				}
 			}
 			break;
 		}

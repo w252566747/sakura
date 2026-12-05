@@ -417,8 +417,8 @@ def main() -> int:
             text_center = ((min(x for x, _ in dark) + max(x for x, _ in dark) + 1) / 2,
                            (min(y for _, y in dark) + max(y for _, y in dark) + 1) / 2)
             button_center = (crop.width / 2, crop.height / 2)
-            centered = (abs(text_center[0] - button_center[0]) <= 2 and
-                        abs(text_center[1] - button_center[1]) <= 2)
+            centered = (abs(text_center[0] - button_center[0]) <= 1.5 and
+                        abs(text_center[1] - button_center[1]) <= 1.5)
             if not centered:
                 raise AssertionError(
                     f"toolbar text is not centered for 0x{command_id:04X}: "
@@ -475,8 +475,8 @@ def main() -> int:
         button_center_x = item_capture.width / 2
         button_center_y = item_capture.height / 2
         toolbar_label_centered = (
-            abs(text_center - button_center_x) <= 2 and
-            abs(text_center_y - button_center_y) <= 2
+            abs(text_center - button_center_x) <= 1.5 and
+            abs(text_center_y - button_center_y) <= 1.5
         )
         evidence["rainbow_button_label_centering"] = {
             "centered_by_pixel_bounds": toolbar_label_centered,
@@ -1349,14 +1349,14 @@ def main() -> int:
             raise AssertionError(f"keyboard selection did not show its occurrence count: {keyboard_selection_status!r}")
         window.capture_as_image().save(output / "07-keyboard-selection-occurrence-count.png")
         marker_crop = selection_image.convert("RGB").crop((32, 90, 210, 108))
-        warm_marker_pixels = sum(
+        pale_green_marker_pixels = sum(
             1 for red, green, blue in marker_crop.getdata()
-            if red >= 180 and red - green >= 35 and green >= 45 and blue <= 110
+            if green >= 220 and green - red >= 12 and green - blue >= 12
         )
-        if warm_marker_pixels < 12:
+        if pale_green_marker_pixels < 12:
             raise AssertionError(
-                "automatic same-word highlighting was not visible in the real editor screenshot: "
-                f"warm marker pixels={warm_marker_pixels}"
+                "automatic same-word highlighting was not pale green in the real editor screenshot: "
+                f"pale green marker pixels={pale_green_marker_pixels}"
             )
 
         # Add the selected word through the actual editor context menu and
@@ -1471,7 +1471,8 @@ def main() -> int:
         per_marker_menu = win32gui.GetSubMenu(marker_menu, marker_submenu_index) if marker_submenu_index >= 0 else 0
         per_marker_items = [menu_item_text(per_marker_menu, index)
                             for index in range(win32gui.GetMenuItemCount(per_marker_menu))] if per_marker_menu else []
-        if "解除" not in per_marker_items or "次の色に変更" not in per_marker_items:
+        if ("解除" not in per_marker_items or "次の色に変更" not in per_marker_items or
+                "色を選択..." not in per_marker_items):
             raise AssertionError(
                 "Marker submenu actions disappeared after adding a word: "
                 f"items={per_marker_items!r}"
