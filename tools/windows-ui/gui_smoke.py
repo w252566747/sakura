@@ -2419,6 +2419,7 @@ def main() -> int:
             return dialogs[0] if dialogs else None
 
         def externally_replace_file(text: bytes, timestamp_offset: int) -> None:
+            nonlocal include_hwnd, run_hwnd, cancel_hwnd
             reload_sample.write_bytes(text)
             future_time = time.time() + timestamp_offset
             os.utime(reload_sample, (future_time, future_time))
@@ -2441,8 +2442,16 @@ def main() -> int:
                 time.sleep(0.1)
             if not win32gui.IsWindowVisible(filter_hwnd):
                 raise AssertionError("external reload unexpectedly closed the filter criteria dialog")
-            if win32gui.GetWindowText(include_hwnd) != "APPEND_HIT":
-                raise AssertionError("external reload did not preserve the active filter keyword")
+            include_hwnd = win32gui.GetDlgItem(filter_hwnd, 0x7CE2)
+            run_hwnd = win32gui.GetDlgItem(filter_hwnd, 0x7CF1)
+            cancel_hwnd = win32gui.GetDlgItem(filter_hwnd, 0x7CF0)
+            current_keyword = win32gui.GetWindowText(include_hwnd) if include_hwnd else "<missing>"
+            if current_keyword != "APPEND_HIT":
+                raise AssertionError(
+                    "external reload did not preserve the active filter keyword: "
+                    f"expected='APPEND_HIT', actual={current_keyword!r}, "
+                    f"dialog={filter_hwnd:#x}, include={include_hwnd!r}"
+                )
 
         externally_replace_file(
             b"BASELINE row\r\nAPPEND_HIT old\r\nNO_MATCH row\r\nAPPEND_HIT appended\r\n", 5
