@@ -2352,6 +2352,111 @@ def main() -> int:
                source_preserved=True)
         window.close()
         app.wait_for_process_exit(timeout=20)
+
+        reload_sample = output / "gui-smoke-filter-reload.log"
+        reload_sample.write_bytes(
+            b"BASELINE row\r\nAPPEND_HIT old\r\nNO_MATCH row\r\n"
+        )
+        app = Application(backend="win32").start(f'"{exe}" "{reload_sample}"', timeout=30)
+        window = app.top_window()
+        window.wait("visible enabled", timeout=45)
+        deadline = time.time() + 10
+        while reload_sample.name.casefold() not in window.window_text().casefold() and time.time() < deadline:
+            time.sleep(0.2)
+            window = app.top_window()
+        if reload_sample.name.casefold() not in window.window_text().casefold():
+            raise AssertionError(f"Sakura did not open the external-reload fixture: {window.window_text()!r}")
+        window.maximize()
+        window.set_focus()
+        filter_control = toolbar_button(window, 0x7CF6)
+        if filter_control is None:
+            raise AssertionError("real-time filter toolbar button is missing in external-reload fixture")
+        filter_toolbar, filter_index = filter_control
+        click_toolbar_button(filter_toolbar, filter_index)
+        filter_hwnd = win32gui.FindWindow("#32770", "フィルター")
+        if not filter_hwnd or not win32gui.IsWindowVisible(filter_hwnd):
+            raise AssertionError("filter criteria dialog did not open for external-reload fixture")
+        filter_dialog = app.window(handle=filter_hwnd)
+        include_hwnd = win32gui.GetDlgItem(filter_hwnd, 0x7CE2)
+        run_hwnd = win32gui.GetDlgItem(filter_hwnd, 0x7CF1)
+        cancel_hwnd = win32gui.GetDlgItem(filter_hwnd, 0x7CF0)
+        if not include_hwnd or not run_hwnd or not cancel_hwnd:
+            raise AssertionError("filter controls are missing in external-reload fixture")
+        win32gui.SendMessage(include_hwnd, win32con.WM_SETTEXT, 0, "APPEND_HIT")
+
+        def run_reload_filter_and_wait(expected_count: int) -> list[str]:
+            win32gui.SendMessage(run_hwnd, win32con.BM_CLICK, 0, 0)
+            deadline = time.time() + 20
+            texts: list[str] = []
+            while time.time() < deadline:
+                texts = visible_child_texts(filter_dialog, "Static")
+                if (any(f"一致 {expected_count} 行" in text and
+                        f"表示 {expected_count} 行" in text for text in texts)
+                        and win32gui.IsWindowVisible(run_hwnd)
+                        and not win32gui.IsWindowVisible(cancel_hwnd)):
+                    return texts
+                time.sleep(0.1)
+            raise AssertionError(
+                f"external-reload filter did not finish with {expected_count} matches: {texts!r}"
+            )
+
+        initial_reload_stats = run_reload_filter_and_wait(1)
+
+        def find_reload_prompt() -> int | None:
+            dialogs: list[int] = []
+
+            def collect(hwnd: int, _context: object) -> bool:
+                if win32gui.IsWindowVisible(hwnd) and win32gui.GetDlgItem(hwnd, 1417):
+                    dialogs.append(hwnd)
+                return True
+
+            win32gui.EnumWindows(collect, None)
+            return dialogs[0] if dialogs else None
+
+        def externally_replace_file(text: bytes, timestamp_offset: int) -> None:
+            reload_sample.write_bytes(text)
+            future_time = time.time() + timestamp_offset
+            os.utime(reload_sample, (future_time, future_time))
+            window.set_focus()
+            deadline = time.time() + 20
+            prompt = find_reload_prompt()
+            while prompt is None and time.time() < deadline:
+                time.sleep(0.2)
+                prompt = find_reload_prompt()
+            if prompt is None:
+                raise AssertionError("external file change did not show the native reload confirmation dialog")
+            win32gui.SendMessage(win32gui.GetDlgItem(prompt, 1417), win32con.BM_CLICK, 0, 0)
+            deadline = time.time() + 20
+            while win32gui.IsWindow(prompt) and time.time() < deadline:
+                time.sleep(0.1)
+            if win32gui.IsWindow(prompt):
+                raise AssertionError("native reload confirmation dialog did not close after 再読込")
+            deadline = time.time() + 20
+            while "文書を読み込み中" in " ".join(visible_child_texts(filter_dialog, "Static")) and time.time() < deadline:
+                time.sleep(0.1)
+            if not win32gui.IsWindowVisible(filter_hwnd):
+                raise AssertionError("external reload unexpectedly closed the filter criteria dialog")
+            if win32gui.GetWindowText(include_hwnd) != "APPEND_HIT":
+                raise AssertionError("external reload did not preserve the active filter keyword")
+
+        externally_replace_file(
+            b"BASELINE row\r\nAPPEND_HIT old\r\nNO_MATCH row\r\nAPPEND_HIT appended\r\n", 5
+        )
+        appended_reload_stats = run_reload_filter_and_wait(2)
+        externally_replace_file(
+            b"NO_MATCH changed\r\nNO_MATCH old changed\r\nNO_MATCH row\r\nAPPEND_HIT appended\r\n", 15
+        )
+        changed_prefix_stats = run_reload_filter_and_wait(1)
+        externally_replace_file(b"NO_MATCH truncated\r\n", 25)
+        truncated_reload_stats = run_reload_filter_and_wait(0)
+        if reload_sample.read_bytes() != b"NO_MATCH truncated\r\n":
+            raise AssertionError("external filter reload changed the file contents")
+        record("realtime_filter_external_append_changed_prefix_and_truncation",
+               initial=initial_reload_stats, after_append=appended_reload_stats,
+               after_old_prefix_change=changed_prefix_stats, after_truncation=truncated_reload_stats,
+               filter_condition_preserved=True, source_bytes_preserved=True)
+        window.close()
+        app.wait_for_process_exit(timeout=20)
         evidence["status"] = "passed"
         return 0
     except Exception as exc:  # retain failure evidence from the real runner
