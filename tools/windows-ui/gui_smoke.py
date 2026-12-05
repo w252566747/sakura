@@ -2401,6 +2401,12 @@ def main() -> int:
             )
 
         initial_reload_stats = run_reload_filter_and_wait(1)
+        initial_reload_keyword = win32gui.GetWindowText(include_hwnd)
+        if initial_reload_keyword != "APPEND_HIT":
+            raise AssertionError(
+                "filter query was lost before external reload began: "
+                f"expected='APPEND_HIT', actual={initial_reload_keyword!r}"
+            )
 
         def find_reload_prompt() -> int | None:
             dialogs: list[int] = []
@@ -2420,6 +2426,12 @@ def main() -> int:
 
         def externally_replace_file(text: bytes, timestamp_offset: int) -> None:
             nonlocal include_hwnd, run_hwnd, cancel_hwnd
+            before_reload_keyword = win32gui.GetWindowText(include_hwnd)
+            if before_reload_keyword != "APPEND_HIT":
+                raise AssertionError(
+                    "filter query changed before external file replacement: "
+                    f"expected='APPEND_HIT', actual={before_reload_keyword!r}"
+                )
             reload_sample.write_bytes(text)
             future_time = time.time() + timestamp_offset
             os.utime(reload_sample, (future_time, future_time))
@@ -2431,6 +2443,12 @@ def main() -> int:
                 prompt = find_reload_prompt()
             if prompt is None:
                 raise AssertionError("external file change did not show the native reload confirmation dialog")
+            pre_reload_keyword = win32gui.GetWindowText(include_hwnd)
+            if pre_reload_keyword != "APPEND_HIT":
+                raise AssertionError(
+                    "filter query was lost before accepting external reload: "
+                    f"expected='APPEND_HIT', actual={pre_reload_keyword!r}"
+                )
             win32gui.SendMessage(win32gui.GetDlgItem(prompt, 1417), win32con.BM_CLICK, 0, 0)
             deadline = time.time() + 20
             while win32gui.IsWindow(prompt) and time.time() < deadline:
