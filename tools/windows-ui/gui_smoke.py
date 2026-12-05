@@ -4,8 +4,10 @@
 from __future__ import annotations
 
 import argparse
+import base64
 import ctypes
 from ctypes import wintypes
+from io import BytesIO
 import json
 import os
 import sys
@@ -464,6 +466,13 @@ def main() -> int:
             centered = (abs(text_center[0] - button_center[0]) <= 1.5 and
                         abs(text_center[1] - button_center[1]) <= 1.5)
             if not centered:
+                crop_png = BytesIO()
+                crop.save(crop_png, format="PNG")
+                print(
+                    "TOOLBAR_LABEL_CROP "
+                    f"command=0x{command_id:04X} box={box!r} crop={crop.size!r} "
+                    f"png_base64={base64.b64encode(crop_png.getvalue()).decode('ascii')}"
+                )
                 raise AssertionError(
                     f"toolbar text is not centered for 0x{command_id:04X}: "
                     f"text_center={text_center!r}, button_center={button_center!r}"
