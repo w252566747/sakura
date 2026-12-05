@@ -41,9 +41,6 @@ _GET_MENU_ITEM_RECT.argtypes = [
     ctypes.POINTER(wintypes.RECT),
 ]
 _GET_MENU_ITEM_RECT.restype = wintypes.BOOL
-_SEND_MESSAGE = USER32.SendMessageW
-_SEND_MESSAGE.argtypes = [wintypes.HWND, wintypes.UINT, ctypes.c_size_t, ctypes.c_ssize_t]
-_SEND_MESSAGE.restype = ctypes.c_ssize_t
 _OPEN_PROCESS = KERNEL32.OpenProcess
 _OPEN_PROCESS.argtypes = [wintypes.DWORD, wintypes.BOOL, wintypes.DWORD]
 _OPEN_PROCESS.restype = wintypes.HANDLE
@@ -181,15 +178,25 @@ def main() -> int:
         return None
 
     def toolbar_button_screen_rect(toolbar, index: int) -> tuple[int, int, int, int]:
-        # Ask the native toolbar for its client rectangle, then convert both
-        # corners to screen coordinates. pywinauto versions disagree about
-        # whether ButtonWrapper.rectangle() is client-local or screen-relative.
-        rect = wintypes.RECT()
-        if not _SEND_MESSAGE(toolbar.handle, 0x41D, index, ctypes.addressof(rect)):
-            raise AssertionError(f"TB_GETITEMRECT failed for toolbar button index {index}")
-        left, top = win32gui.ClientToScreen(toolbar.handle, (rect.left, rect.top))
-        right, bottom = win32gui.ClientToScreen(toolbar.handle, (rect.right, rect.bottom))
-        return left, top, right, bottom
+        # pywinauto versions disagree about whether ButtonWrapper.rectangle()
+        # is screen-relative or client-local. Prefer screen coordinates when
+        # the rectangle is already inside the toolbar window; otherwise map a
+        # client-local rectangle. Checking local coordinates first is
+        # ambiguous when a toolbar sits within the first screen-width pixels.
+        item = toolbar.button(index).rectangle()
+        left, top, right, bottom = win32gui.GetWindowRect(toolbar.handle)
+        item_box = (item.left, item.top, item.right, item.bottom)
+        if (left <= item.left < item.right <= right and
+                top <= item.top < item.bottom <= bottom):
+            return item_box
+        if (0 <= item.left < item.right <= right - left and
+                0 <= item.top < item.bottom <= bottom - top):
+            return (left + item.left, top + item.top,
+                    left + item.right, top + item.bottom)
+        raise AssertionError(
+            f"toolbar button {index} rectangle is outside screen and client coordinates: "
+            f"button={item_box!r}, toolbar={(left, top, right, bottom)!r}"
+        )
 
     def toolbar_state(toolbar, command_id: int) -> int:
         return int(toolbar.send_message(0x412, command_id))  # TB_GETSTATE (WM_USER + 18)
