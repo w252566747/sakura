@@ -190,19 +190,10 @@ void DrawCustomEnhancementButton(HWND toolbar, NMTBCUSTOMDRAW* customDraw)
 	const bool centeredTextOnly = command == CURL_SYNTAX_BUTTON ||
 		command == RAINBOW_BRACKET_BUTTON ||
 		command == CODEFOLD_BUTTON || command == REALTIME_FILTER_BUTTON;
-	RECT buttonRect = rect;
-	if (centeredTextOnly) {
-		// Center labels in the actual outer button bounds. The custom draw HDC
-		// can provide a narrower text rectangle that is intentionally left-aligned.
-		RECT itemRect{};
-		if (::SendMessage(toolbar, TB_GETITEMRECT, index, reinterpret_cast<LPARAM>(&itemRect))) {
-			buttonRect = itemRect;
-		}
-		// With the button rectangle normalized from TB_GETITEMRECT in the GUI
-		// smoke test, visible glyph bounds are consistently about 3.5 px left
-		// of center. Apply a DPI-scaled optical correction for the displayed text.
-		::OffsetRect(&buttonRect, DpiScaleX(3), 0);
-	}
+	// NM_CUSTOMDRAW::rc is expressed in the custom-draw HDC's coordinate space.
+	// TB_GETITEMRECT instead returns toolbar-client coordinates and shifts labels
+	// when used directly with this item-specific HDC.
+	const RECT buttonRect = rect;
 	const HIMAGELIST imageList = reinterpret_cast<HIMAGELIST>(
 		::SendMessage(toolbar, TB_GETIMAGELIST, 0, 0));
 	int imageWidth = 0;
