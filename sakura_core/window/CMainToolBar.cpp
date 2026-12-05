@@ -198,6 +198,10 @@ void DrawCustomEnhancementButton(HWND toolbar, NMTBCUSTOMDRAW* customDraw)
 		if (::SendMessage(toolbar, TB_GETITEMRECT, index, reinterpret_cast<LPARAM>(&itemRect))) {
 			buttonRect = itemRect;
 		}
+		// With the button rectangle normalized from TB_GETITEMRECT in the GUI
+		// smoke test, visible glyph bounds are consistently about 3.5 px left
+		// of center. Apply a DPI-scaled optical correction for the displayed text.
+		::OffsetRect(&buttonRect, DpiScaleX(3), 0);
 	}
 	const HIMAGELIST imageList = reinterpret_cast<HIMAGELIST>(
 		::SendMessage(toolbar, TB_GETIMAGELIST, 0, 0));
