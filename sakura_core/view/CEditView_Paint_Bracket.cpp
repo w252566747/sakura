@@ -432,10 +432,12 @@ void CEditView::DrawBracketPair( bool bDraw )
 										m_bRainbowBracketPairBoxDrawn = drawRainbowPairBox( box );
 									}
 								}
-							}
-						}
+				}
+			}
 					}
 				}
+							}
+						}
 			const bool caretOpens = caretBracket == L'(' || caretBracket == L'[' || caretBracket == L'{';
 			const bool pairOpens = pairBracket == L'(' || pairBracket == L'[' || pairBracket == L'{';
 			if( caretOpens != pairOpens ){
