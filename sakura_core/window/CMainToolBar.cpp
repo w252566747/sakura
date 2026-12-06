@@ -135,21 +135,6 @@ bool IsCustomDrawEnhancementButton(UINT command)
 		(command >= WORDMARKER_BUTTON_BASE && command <= WORDMARKER_OVERFLOW_BUTTON);
 }
 
-void AddEnhancementButtonCenteringPadding(HWND toolbar, UINT command)
-{
-	const int index = static_cast<int>(::SendMessage(toolbar, TB_COMMANDTOINDEX, command, 0));
-	if (index < 0) return;
-	RECT buttonRect{};
-	if (!::SendMessage(toolbar, TB_GETITEMRECT, index, reinterpret_cast<LPARAM>(&buttonRect))) return;
-	TBBUTTON button{};
-	if (!::SendMessage(toolbar, TB_GETBUTTON, index, reinterpret_cast<LPARAM>(&button))) return;
-	TBBUTTONINFO info{};
-	info.cbSize = sizeof(info);
-	info.dwMask = TBIF_STYLE | TBIF_SIZE;
-	info.fsStyle = static_cast<BYTE>(button.fsStyle & ~BTNS_AUTOSIZE);
-	info.cx = static_cast<WORD>((buttonRect.right - buttonRect.left) + DpiScaleX(7));
-	::SendMessage(toolbar, TB_SETBUTTONINFO, command, reinterpret_cast<LPARAM>(&info));
-}
 }
 
 bool CMainToolBar::HandleEnhancementToolbarNotify(NMHDR* header, LRESULT* result)
@@ -181,6 +166,7 @@ bool CMainToolBar::HandleEnhancementToolbarNotify(NMHDR* header, LRESULT* result
 	customDraw->clrTextHighlight = RGB(0, 0, 0);
 	customDraw->nStringBkMode = TRANSPARENT;
 	customDraw->nHLStringBkMode = TRANSPARENT;
+	customDraw->nmcd.uItemState &= ~CDIS_DISABLED;
 	*result = TBCDRF_NOETCHEDEFFECT;
 	return true;
 }
@@ -1198,13 +1184,13 @@ void CMainToolBar::RefreshCurlSyntaxControl()
 		::SetWindowSubclass(m_hwndEnhancementToolBar, &ToolBarWndProc, 3, reinterpret_cast<DWORD_PTR>(this));
 		DarkMode::setDarkWndSafe(m_hwndEnhancementToolBar);
 
-		std::wstring labels = L"構文チェック";
+		std::wstring labels = L"構文チェック\u2002";
 		labels.push_back(L'\0');
-		labels.append(L"括弧色");
+		labels.append(L"括弧色\u2002");
 		labels.push_back(L'\0');
-		labels.append(L"折りたたみ");
+		labels.append(L"折りたたみ\u2002");
 		labels.push_back(L'\0');
-		labels.append(L"フィルター");
+		labels.append(L"フィルター\u2002");
 		labels.push_back(L'\0');
 		labels.append(L"前へ");
 		labels.push_back(L'\0');
@@ -1253,11 +1239,6 @@ void CMainToolBar::RefreshCurlSyntaxControl()
 		buttons[8].fsStyle = BTNS_SEP;
 		::SendMessage(m_hwndEnhancementToolBar, TB_ADDBUTTONS, 9, reinterpret_cast<LPARAM>(buttons));
 		m_nEnhancementMarkerStart = 9;
-		::SendMessage(m_hwndEnhancementToolBar, TB_AUTOSIZE, 0, 0);
-		for (const UINT command : { CURL_SYNTAX_BUTTON, RAINBOW_BRACKET_BUTTON,
-			CODEFOLD_BUTTON, REALTIME_FILTER_BUTTON }) {
-			AddEnhancementButtonCenteringPadding(m_hwndEnhancementToolBar, command);
-		}
 		::SendMessage(m_hwndEnhancementToolBar, TB_AUTOSIZE, 0, 0);
 	}
 	if (!m_hwndEnhancementToolBar) return;
