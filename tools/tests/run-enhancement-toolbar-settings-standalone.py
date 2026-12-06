@@ -25,26 +25,21 @@ def check_toolbar_wiring() -> None:
     assert "HandleEnhancementToolbarNotify(header, &customDrawResult)" in toolbar
     assert "customDraw->nmcd.dwItemSpec < static_cast<UINT_PTR>(buttonCount)" in toolbar
     assert "DrawEnhancementToolbarTextButtons" not in toolbar
-    assert "CDRF_NOTIFYITEMDRAW | TBCDRF_USECDCOLORS" in toolbar
-    assert "WS_CHILD | WS_CLIPSIBLINGS | TBSTYLE_TOOLTIPS" in toolbar
-    assert "WS_CHILD | WS_CLIPSIBLINGS | TBSTYLE_LIST" not in toolbar
+    assert "*result = CDRF_NOTIFYITEMDRAW;" in toolbar
+    assert "WS_CHILD | WS_CLIPSIBLINGS | TBSTYLE_LIST | TBSTYLE_TOOLTIPS" in toolbar
     for label in ("構文チェック", "括弧色", "折りたたみ", "フィルター"):
         assert f'L"{label}"' in toolbar
-    assert "GetToolbarTextColor()" not in toolbar
+    assert "GetToolbarTextColor()" in toolbar
     assert "DrawCenteredTextEnhancementButtons" not in toolbar
     assert "::GetDC(toolbar)" not in toolbar
     assert "DrawCenteredTextEnhancementButtons(hWnd);" not in toolbar
     assert "case WM_PAINT:" not in toolbar
     notify_draw = toolbar.split("bool CMainToolBar::HandleEnhancementToolbarNotify", 1)[1].split(
         "CMainToolBar::CMainToolBar", 1)[0]
-    assert "customDraw->clrText = RGB(0, 0, 0);" in notify_draw
-    assert "customDraw->clrTextHighlight = RGB(0, 0, 0);" in notify_draw
-    assert "customDraw->nStringBkMode = TRANSPARENT;" in notify_draw
-    assert "customDraw->nHLStringBkMode = TRANSPARENT;" in notify_draw
-    assert "customDraw->nmcd.uItemState &= ~CDIS_DISABLED;" in notify_draw
-    assert "*result = TBCDRF_NOETCHEDEFFECT;" in notify_draw
-    assert "CDRF_SKIPDEFAULT" not in notify_draw
-    assert "DrawCustomEnhancementButton" not in toolbar
+    assert "DrawCustomEnhancementButton(m_hwndEnhancementToolBar, &buttonDraw);" in notify_draw
+    assert "*result = CDRF_SKIPDEFAULT;" in notify_draw
+    assert "CDRF_DODEFAULT" not in notify_draw
+    assert "DrawCustomEnhancementButton(HWND toolbar, NMTBCUSTOMDRAW* customDraw)" in toolbar
     assert "AddEnhancementButtonCenteringPadding" not in toolbar
 
     assert "AUTOMATIC_HIGHLIGHT_COLOR" in toolbar
@@ -76,8 +71,8 @@ def check_toolbar_wiring() -> None:
     toolbar_style = enhancement_create.split("const DWORD style =", 1)[1].split(
         "m_hwndEnhancementToolBar = ::CreateWindowExW", 1
     )[0]
-    assert "WS_CHILD | WS_CLIPSIBLINGS | TBSTYLE_TOOLTIPS" in toolbar_style
-    assert "TBSTYLE_LIST" not in toolbar_style
+    assert "WS_CHILD | WS_CLIPSIBLINGS | TBSTYLE_LIST | TBSTYLE_TOOLTIPS" in toolbar_style
+    assert "TBSTYLE_LIST" in toolbar_style
     assert "WS_VISIBLE" not in toolbar_style
     assert "OffsetRect(&textRect, DpiScaleX(1), DpiScaleY(1))" not in toolbar
     assert "OffsetRect(&buttonRect, DpiScaleX(1), DpiScaleY(1))" not in toolbar

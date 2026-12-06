@@ -174,29 +174,8 @@ void CEditView::DrawBracketPair( bool bDraw )
 	};
 	auto invalidateRainbowPairBox = [this]() {
 		if( !m_bRainbowBracketPairBoxDrawn ) return;
-		const RECT oldBox = m_rcRainbowBracketPairBox;
-		if( std::none_of(m_aRainbowBracketPairBoxesPendingErase.begin(),
-			m_aRainbowBracketPairBoxesPendingErase.end(), [&oldBox](const RECT& pending) {
-				return pending.left == oldBox.left && pending.top == oldBox.top &&
-					pending.right == oldBox.right && pending.bottom == oldBox.bottom;
-			}) ){
-			m_aRainbowBracketPairBoxesPendingErase.push_back(oldBox);
-		}
 		::InvalidateRect( GetHwnd(), &m_rcRainbowBracketPairBox, FALSE );
 		m_bRainbowBracketPairBoxDrawn = false;
-	};
-	auto flushPendingRainbowPairBoxes = [this]() {
-		if( m_bBracketPairPaintInProgress || m_aRainbowBracketPairBoxesPendingErase.empty() ) return;
-		RECT dirty = m_aRainbowBracketPairBoxesPendingErase.front();
-		for( const RECT& box : m_aRainbowBracketPairBoxesPendingErase ){
-			dirty.left = (std::min)( dirty.left, box.left );
-			dirty.top = (std::min)( dirty.top, box.top );
-			dirty.right = (std::max)( dirty.right, box.right );
-			dirty.bottom = (std::max)( dirty.bottom, box.bottom );
-		}
-		// Drain stale frames before a newly selected pair is painted. Otherwise
-		// rapid caret moves can leave several old rectangles visible at once.
-		::RedrawWindow( GetHwnd(), &dirty, nullptr, RDW_INVALIDATE | RDW_UPDATENOW | RDW_NOCHILDREN );
 	};
 
 	// Outside a paint pass, ask the normal paint pipeline to erase the old box.
@@ -214,8 +193,6 @@ void CEditView::DrawBracketPair( bool bDraw )
 	if( m_bDoing_UndoRedo || !GetDrawSwitch() ){
 		return;
 	}
-	if( bDraw ) flushPendingRainbowPairBoxes();
-
 	const bool rainbowEnabled = enhancementtoolbar::IsEnabled(enhancementtoolbar::Group::RainbowBracket)
 		&& m_pTypeData->m_ColorInfoArr[COLORIDX_RAINBOW_BRACKET_ENABLE].m_bDisp;
 	const auto& rainbowOptions = m_pTypeData->m_ColorInfoArr[COLORIDX_RAINBOW_BRACKET_ENABLE].m_sFontAttr;
@@ -223,14 +200,6 @@ void CEditView::DrawBracketPair( bool bDraw )
 	const bool rainbowPairEnabled = rainbowEnabled && rainbowOptions.m_bBoldFont;
 	const bool rainbowGuideEnabled = rainbowEnabled && rainbowOptions.m_bUnderLine;
 	const bool highlightPair = nativePairEnabled || rainbowPairEnabled;
-	if( bDraw && m_bBracketPairPaintInProgress ){
-		m_aRainbowBracketPairBoxesPendingErase.erase(
-			std::remove_if(m_aRainbowBracketPairBoxesPendingErase.begin(),
-				m_aRainbowBracketPairBoxesPendingErase.end(), [this, &rectContains](const RECT& box) {
-					return rectContains( m_rcBracketPairPaintArea, box );
-				}),
-			m_aRainbowBracketPairBoxesPendingErase.end());
-	}
 	if( !highlightPair && !rainbowEnabled ){
 		invalidateRainbowPairBox();
 		return;
@@ -450,19 +419,19 @@ void CEditView::DrawBracketPair( bool bDraw )
 									if( m_bRainbowBracketPairBoxDrawn ) invalidateRainbowPairBox();
 									m_rcRainbowBracketPairBox = box;
 									RECT intersection{};
-									if( m_bBracketPairPaintInProgress && m_aRainbowBracketPairBoxesPendingErase.empty() &&
+									if( m_bBracketPairPaintInProgress &&
 										::IntersectRect( &intersection, &m_rcBracketPairPaintArea, &box ) ){
 										m_bRainbowBracketPairBoxDrawn = drawRainbowPairBox( box );
 									}else{
 										::InvalidateRect( GetHwnd(), &box, FALSE );
 										m_bRainbowBracketPairBoxDrawn = false;
 									}
-									}else if( m_bBracketPairPaintInProgress && m_aRainbowBracketPairBoxesPendingErase.empty() ){
+								}else if( m_bBracketPairPaintInProgress ){
 									RECT intersection{};
-									if( ::IntersectRect( &intersection, &m_rcBracketPairPaintArea, &box ) )
-									m_bRainbowBracketPairBoxDrawn = drawRainbowPairBox( box );
+									if( ::IntersectRect( &intersection, &m_rcBracketPairPaintArea, &box ) ){
+										m_bRainbowBracketPairBoxDrawn = drawRainbowPairBox( box );
+									}
 								}
-							}
 							}
 						}
 					}

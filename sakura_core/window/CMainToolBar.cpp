@@ -135,6 +135,98 @@ bool IsCustomDrawEnhancementButton(UINT command)
 		(command >= WORDMARKER_BUTTON_BASE && command <= WORDMARKER_OVERFLOW_BUTTON);
 }
 
+
+COLORREF GetToolbarTextColor()
+{
+	return RGB(0, 0, 0);
+}
+
+void DrawCustomEnhancementButton(HWND toolbar, NMTBCUSTOMDRAW* customDraw)
+{
+	const UINT command = static_cast<UINT>(customDraw->nmcd.dwItemSpec);
+	const int index = static_cast<int>(::SendMessage(toolbar, TB_COMMANDTOINDEX, command, 0));
+	if (index < 0) return;
+
+	TBBUTTON button{};
+	if (!::SendMessage(toolbar, TB_GETBUTTON, index, reinterpret_cast<LPARAM>(&button))) return;
+
+	const RECT rect = customDraw->nmcd.rc;
+	const bool enabled = (::SendMessage(toolbar, TB_ISBUTTONENABLED, command, 0) & 0x01) != 0;
+	const bool checked = (::SendMessage(toolbar, TB_ISBUTTONCHECKED, command, 0) & 0x01) != 0;
+	const bool pressed = (customDraw->nmcd.uItemState & CDIS_SELECTED) != 0;
+	const bool hot = (customDraw->nmcd.uItemState & CDIS_HOT) != 0;
+	// The filter button uses its checked state for the persistent filtering mode,
+	// but is intentionally momentary in the toolbar: it must rise again after
+	// each click. The other check buttons stay sunken while their feature is on.
+	const bool latched = checked && command != REALTIME_FILTER_BUTTON;
+	const bool sunken = latched || pressed;
+	if (latched || pressed || hot) {
+		HBRUSH brush = ::CreateSolidBrush(GetSysColor(COLOR_BTNFACE));
+		if (brush) {
+			RECT backgroundRect{ rect.left + 1, rect.top + 1, rect.right - 1, rect.bottom - 1 };
+			::FillRect(customDraw->nmcd.hdc, &backgroundRect, brush);
+			::DeleteObject(brush);
+		}
+		RECT edgeRect = rect;
+		::DrawEdge(customDraw->nmcd.hdc, &edgeRect,
+			sunken ? EDGE_SUNKEN : EDGE_RAISED, BF_RECT);
+	}
+
+	std::wstring label;
+	const LRESULT labelLength = ::SendMessageW(toolbar, TB_GETBUTTONTEXTW, command, 0);
+	if (labelLength > 0 && labelLength < 256) {
+		label.resize(static_cast<size_t>(labelLength) + 1);
+		const LRESULT copied = ::SendMessageW(toolbar, TB_GETBUTTONTEXTW, command,
+			reinterpret_cast<LPARAM>(label.data()));
+		label.resize(copied > 0 ? static_cast<size_t>(copied) : 0);
+	}
+
+	RECT textRect = rect;
+	const bool centeredTextOnly = command == CURL_SYNTAX_BUTTON ||
+		command == RAINBOW_BRACKET_BUTTON ||
+		command == CODEFOLD_BUTTON || command == REALTIME_FILTER_BUTTON;
+	const HIMAGELIST imageList = reinterpret_cast<HIMAGELIST>(
+		::SendMessage(toolbar, TB_GETIMAGELIST, 0, 0));
+	int imageWidth = 0;
+	int imageHeight = 0;
+	if (!centeredTextOnly && button.iBitmap >= 0 && imageList &&
+		::ImageList_GetIconSize(imageList, &imageWidth, &imageHeight)) {
+		const int offset = sunken ? DpiScaleX(1) : 0;
+		const int imageX = rect.left + DpiScaleX(5) + offset;
+		const int imageY = rect.top + ((rect.bottom - rect.top) - imageHeight) / 2 + offset;
+		const UINT drawStyle = enabled ? ILD_TRANSPARENT : ILD_BLEND50;
+		::ImageList_Draw(imageList, button.iBitmap, customDraw->nmcd.hdc, imageX, imageY, drawStyle);
+		textRect.left = imageX + imageWidth + DpiScaleX(4);
+		textRect.right -= DpiScaleX(4);
+		textRect.left += offset;
+		textRect.right += offset;
+		textRect.top += sunken ? DpiScaleY(1) : 0;
+		textRect.bottom += sunken ? DpiScaleY(1) : 0;
+	} else {
+		const int inset = DpiScaleX(centeredTextOnly ? 2 : 4);
+		textRect.left += inset;
+		textRect.right -= inset;
+	}
+
+	if (!label.empty()) {
+		const HFONT font = reinterpret_cast<HFONT>(::SendMessage(toolbar, WM_GETFONT, 0, 0));
+		const int saved = ::SaveDC(customDraw->nmcd.hdc);
+		if (saved) {
+			if (font) ::SelectObject(customDraw->nmcd.hdc, font);
+			::SetBkMode(customDraw->nmcd.hdc, TRANSPARENT);
+			::SetTextColor(customDraw->nmcd.hdc,
+				GetToolbarTextColor());
+			if (centeredTextOnly) {
+				::DrawTextW(customDraw->nmcd.hdc, label.c_str(), static_cast<int>(label.size()), &rect,
+					DT_CENTER | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX);
+			} else {
+				::DrawTextW(customDraw->nmcd.hdc, label.c_str(), static_cast<int>(label.size()), &textRect,
+					DT_CENTER | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX);
+			}
+			::RestoreDC(customDraw->nmcd.hdc, saved);
+		}
+	}
+}
 }
 
 bool CMainToolBar::HandleEnhancementToolbarNotify(NMHDR* header, LRESULT* result)
@@ -144,7 +236,7 @@ bool CMainToolBar::HandleEnhancementToolbarNotify(NMHDR* header, LRESULT* result
 
 	auto* customDraw = reinterpret_cast<NMTBCUSTOMDRAW*>(header);
 	if (customDraw->nmcd.dwDrawStage == CDDS_PREPAINT) {
-		*result = CDRF_NOTIFYITEMDRAW | TBCDRF_USECDCOLORS;
+		*result = CDRF_NOTIFYITEMDRAW;
 		return true;
 	}
 	if (customDraw->nmcd.dwDrawStage != CDDS_ITEMPREPAINT) return false;
@@ -162,12 +254,13 @@ bool CMainToolBar::HandleEnhancementToolbarNotify(NMHDR* header, LRESULT* result
 	}
 	if (!IsCustomDrawEnhancementButton(command)) return false;
 
-	customDraw->clrText = RGB(0, 0, 0);
-	customDraw->clrTextHighlight = RGB(0, 0, 0);
-	customDraw->nStringBkMode = TRANSPARENT;
-	customDraw->nHLStringBkMode = TRANSPARENT;
-	customDraw->nmcd.uItemState &= ~CDIS_DISABLED;
-	*result = TBCDRF_NOETCHEDEFFECT;
+	NMTBCUSTOMDRAW buttonDraw = *customDraw;
+	buttonDraw.nmcd.dwItemSpec = command;
+	// Draw every enhancement button in this same item-paint pass. Mixing native
+	// painting with a later WM_PAINT/GetDC overlay made hover redraws race the
+	// checked/hot state and caused the centered feature labels to flicker/jump.
+	DrawCustomEnhancementButton(m_hwndEnhancementToolBar, &buttonDraw);
+	*result = CDRF_SKIPDEFAULT;
 	return true;
 }
 
@@ -1168,7 +1261,7 @@ void CMainToolBar::RefreshCurlSyntaxControl()
 	if (!m_hwndToolBar || !::IsWindow(m_hwndToolBar)) return;
 	if (!::IsWindow(m_hwndEnhancementToolBar)) {
 		const LONG_PTR nativeStyle = ::GetWindowLongPtr(m_hwndToolBar, GWL_STYLE);
-		const DWORD style = WS_CHILD | WS_CLIPSIBLINGS | TBSTYLE_TOOLTIPS |
+		const DWORD style = WS_CHILD | WS_CLIPSIBLINGS | TBSTYLE_LIST | TBSTYLE_TOOLTIPS |
 			CCS_NORESIZE | CCS_NOPARENTALIGN | CCS_NODIVIDER | (nativeStyle & TBSTYLE_FLAT);
 		m_hwndEnhancementToolBar = ::CreateWindowExW(0, TOOLBARCLASSNAMEW, nullptr, style,
 			0, 0, 0, 0, m_pOwner->GetHwnd(), reinterpret_cast<HMENU>(static_cast<INT_PTR>(ENHANCEMENT_TOOLBAR_ID)),
