@@ -2008,6 +2008,48 @@ def main() -> int:
         settings.child_window(control_id=2).click_input()
         settings.wait_not("visible", timeout=10)
         time.sleep(0.3)
+
+        # Exercise the reported interaction directly: keep a matching outer
+        # brace active while folding its block. The closing brace remains
+        # visible after collapse, so its frame must move with that line and
+        # the old screen position must be cleared.
+        rainbow_control = toolbar_button(window, 0x7CFD)
+        if rainbow_control is None:
+            raise AssertionError("rainbow bracket toolbar button is missing for the fold interaction test")
+        rainbow_toolbar, rainbow_index = rainbow_control
+        if not (toolbar_state(rainbow_toolbar, 0x7CFD) & 0x01):
+            click_toolbar_button(rainbow_toolbar, rainbow_index)
+        window.click_input(coords=(90, 92))
+        window.type_keys("{HOME}{END}{LEFT}")
+        time.sleep(0.3)
+        rainbow_pair_expanded = window.capture_as_image()
+        outer_close_expanded_box = (28, 184, 46, 206)
+        outer_close_expanded_pixels = black_frame_pixels(
+            rainbow_pair_expanded, outer_close_expanded_box)
+        if outer_close_expanded_pixels < 8:
+            raise AssertionError(
+                "the outer closing brace was not framed before folding: "
+                f"black pixels={outer_close_expanded_pixels}"
+            )
+        window.click_input(coords=(15, 92))
+        time.sleep(0.3)
+        rainbow_pair_folded = window.capture_as_image()
+        outer_close_folded_box = (28, 104, 46, 126)
+        outer_close_folded_pixels = black_frame_pixels(rainbow_pair_folded, outer_close_folded_box)
+        stale_outer_close_pixels = black_frame_pixels(rainbow_pair_folded, outer_close_expanded_box)
+        if outer_close_folded_pixels < 8 or stale_outer_close_pixels >= 8:
+            raise AssertionError(
+                "folding with rainbow brackets left the matching-pair frame at an old or duplicate position: "
+                f"visible_frame_pixels={outer_close_folded_pixels}, stale_frame_pixels={stale_outer_close_pixels}"
+            )
+        record("rainbow_bracket_pair_frame_tracks_closing_brace_during_fold",
+               expanded_frame_pixels=outer_close_expanded_pixels,
+               folded_frame_pixels=outer_close_folded_pixels,
+               stale_frame_pixels=stale_outer_close_pixels)
+        window.click_input(coords=(15, 92))
+        time.sleep(0.3)
+        click_toolbar_button(rainbow_toolbar, rainbow_index)
+        time.sleep(0.3)
         fold_before = window.capture_as_image()
         # The chevron sits in a wider two-column gutter; test the second column too.
         window.click_input(coords=(15, 92))
