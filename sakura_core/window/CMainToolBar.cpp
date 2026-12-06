@@ -188,6 +188,14 @@ void DrawCustomEnhancementButton(HWND toolbar, NMTBCUSTOMDRAW* customDraw)
 	// TB_GETITEMRECT instead returns toolbar-client coordinates and shifts labels
 	// when used directly with this item-specific HDC.
 	RECT buttonRect = rect;
+	if (centeredTextOnly) {
+		// Win32 GUI pixel bounds show Japanese glyph ink is optically left-heavy
+		// in these short labels. Keep the toolbar item rect fixed and center the
+		// visible ink with a small DPI-aware drawing offset.
+		const int opticalCenterOffset = DpiScaleX(4);
+		buttonRect.left += opticalCenterOffset;
+		buttonRect.right += opticalCenterOffset;
+	}
 	const HIMAGELIST imageList = reinterpret_cast<HIMAGELIST>(
 		::SendMessage(toolbar, TB_GETIMAGELIST, 0, 0));
 	int imageWidth = 0;

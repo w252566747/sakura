@@ -59,7 +59,9 @@ def check_toolbar_wiring() -> None:
     assert "*result = CDRF_DODEFAULT;" not in notify_draw
     assert "GetTextExtentPoint32W" not in centered_draw
     assert "TextOutW(customDraw->nmcd.hdc" not in centered_draw
-    assert "opticalCenterOffset" not in toolbar
+    assert "const int opticalCenterOffset = DpiScaleX(4);" in centered_draw
+    assert "buttonRect.left += opticalCenterOffset;" in centered_draw
+    assert "buttonRect.right += opticalCenterOffset;" in centered_draw
 
     assert "AUTOMATIC_HIGHLIGHT_COLOR" in toolbar
     marker_header = (ROOT / "sakura_core/view/colors/CWordMarker.h").read_text(encoding="utf-8-sig")
