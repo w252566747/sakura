@@ -226,7 +226,8 @@ void DrawCustomEnhancementButton(HWND toolbar, NMTBCUSTOMDRAW* customDraw)
 						(centeredRect.left + centeredRect.right)) / 2;
 					const int offsetY = ((itemRect.top + itemRect.bottom) -
 						(centeredRect.top + centeredRect.bottom)) / 2;
-					::OffsetRect(&centeredRect, offsetX, offsetY);
+					// Japanese glyph ink bounds are optically left of the advance-width center.
+					::OffsetRect(&centeredRect, offsetX + DpiScaleX(4), offsetY);
 				}
 				::DrawTextW(customDraw->nmcd.hdc, label.c_str(), static_cast<int>(label.size()), &centeredRect,
 					DT_CENTER | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX);

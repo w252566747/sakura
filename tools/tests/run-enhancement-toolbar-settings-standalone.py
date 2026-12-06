@@ -45,7 +45,7 @@ def check_toolbar_wiring() -> None:
     centered_label_draw = toolbar.split("if (centeredTextOnly) {", 1)[1].split(
         "} else {", 1)[0]
     assert "TB_GETITEMRECT, index" in centered_label_draw
-    assert "::OffsetRect(&centeredRect, offsetX, offsetY)" in centered_label_draw
+    assert "::OffsetRect(&centeredRect, offsetX + DpiScaleX(4), offsetY)" in centered_label_draw
     assert "DrawTextW(customDraw->nmcd.hdc, label.c_str(), static_cast<int>(label.size()), &centeredRect," in centered_label_draw
     for command in ("CURL_SYNTAX_BUTTON", "RAINBOW_BRACKET_BUTTON", "CODEFOLD_BUTTON", "REALTIME_FILTER_BUTTON"):
         assert command in centered_draw
