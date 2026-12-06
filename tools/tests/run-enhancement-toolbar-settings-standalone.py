@@ -24,44 +24,35 @@ def check_toolbar_wiring() -> None:
     assert "header->code != NM_CUSTOMDRAW" in toolbar
     assert "HandleEnhancementToolbarNotify(header, &customDrawResult)" in toolbar
     assert "customDraw->nmcd.dwItemSpec < static_cast<UINT_PTR>(buttonCount)" in toolbar
-    assert "buttonDraw.nmcd.dwItemSpec = command" in toolbar
     assert "DrawEnhancementToolbarTextButtons" not in toolbar
-    assert "TB_GETITEMRECT, index" in toolbar
-    assert "CDRF_NOTIFYITEMDRAW" in toolbar and "CDRF_SKIPDEFAULT" in toolbar
-    assert "::FillRect(customDraw->nmcd.hdc, &backgroundRect, brush)" in toolbar
-    assert "const bool latched = checked && command != REALTIME_FILTER_BUTTON" in toolbar
-    assert "const bool sunken = latched || pressed" in toolbar
-    assert "::DrawEdge(customDraw->nmcd.hdc, &edgeRect" in toolbar
-    assert "sunken ? EDGE_SUNKEN : EDGE_RAISED" in toolbar
-    assert "DT_CENTER | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX" in toolbar
-    centered_labels = toolbar.split("const bool centeredTextOnly =", 1)[1].split(
-        "const HIMAGELIST imageList", 1)[0]
+    assert "CDRF_NOTIFYITEMDRAW | TBCDRF_USECDCOLORS" in toolbar
+    centered_labels = toolbar.split("bool IsCenteredTextEnhancementButton(UINT command)", 1)[1].split(
+        "void CenterEnhancementButtonText", 1)[0]
     for command in ("CURL_SYNTAX_BUTTON", "RAINBOW_BRACKET_BUTTON",
                     "CODEFOLD_BUTTON", "REALTIME_FILTER_BUTTON"):
         assert command in centered_labels
-    centered_draw = toolbar.split("void DrawCustomEnhancementButton(HWND toolbar, NMTBCUSTOMDRAW* customDraw)", 1)[1].split(
+    centered_draw = toolbar.split("void CenterEnhancementButtonText", 1)[1].split(
         "bool CMainToolBar::HandleEnhancementToolbarNotify", 1)[0]
-    assert "RECT buttonRect = rect;" in centered_draw
-    assert "TB_GETITEMRECT, index" not in centered_draw
-    assert "DrawTextW(customDraw->nmcd.hdc, label.c_str()" in centered_draw
-    assert "GetToolbarTextColor()" in centered_draw
-    assert "COLORREF GetToolbarTextColor()" in toolbar
-    assert "return RGB(0, 0, 0);" in toolbar
-    assert "DT_CENTER | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX" in centered_draw
+    assert "GetTextExtentPoint32W" in centered_draw
+    assert "customDraw->nmcd.rc.left + (itemWidth - textSize.cx) / 2" in centered_draw
+    assert "customDraw->rcText.left = textLeft;" in centered_draw
+    assert "customDraw->rcText.right = textLeft + textSize.cx;" in centered_draw
+    assert "DrawTextW" not in centered_draw
+    assert "GetToolbarTextColor()" not in toolbar
     assert "DrawCenteredTextEnhancementButtons" not in toolbar
     assert "::GetDC(toolbar)" not in toolbar
     assert "DrawCenteredTextEnhancementButtons(hWnd);" not in toolbar
     assert "case WM_PAINT:" not in toolbar
     notify_draw = toolbar.split("bool CMainToolBar::HandleEnhancementToolbarNotify", 1)[1].split(
         "CMainToolBar::CMainToolBar", 1)[0]
-    assert "DrawCustomEnhancementButton(m_hwndEnhancementToolBar, &buttonDraw);" in notify_draw
-    assert "*result = CDRF_SKIPDEFAULT;" in notify_draw
-    assert "*result = CDRF_DODEFAULT;" not in notify_draw
-    assert "GetTextExtentPoint32W" not in centered_draw
-    assert "TextOutW(customDraw->nmcd.hdc" not in centered_draw
-    assert "const int opticalCenterOffset = DpiScaleX(8);" in centered_draw
-    assert "buttonRect.left += opticalCenterOffset;" in centered_draw
-    assert "buttonRect.right += opticalCenterOffset;" in centered_draw
+    assert "CenterEnhancementButtonText(m_hwndEnhancementToolBar, customDraw, command);" in notify_draw
+    assert "customDraw->clrText = RGB(0, 0, 0);" in notify_draw
+    assert "customDraw->clrTextHighlight = RGB(0, 0, 0);" in notify_draw
+    assert "customDraw->nStringBkMode = TRANSPARENT;" in notify_draw
+    assert "customDraw->nHLStringBkMode = TRANSPARENT;" in notify_draw
+    assert "*result = CDRF_DODEFAULT;" in notify_draw
+    assert "CDRF_SKIPDEFAULT" not in notify_draw
+    assert "DrawCustomEnhancementButton" not in toolbar
 
     assert "AUTOMATIC_HIGHLIGHT_COLOR" in toolbar
     marker_header = (ROOT / "sakura_core/view/colors/CWordMarker.h").read_text(encoding="utf-8-sig")
@@ -115,7 +106,6 @@ def check_toolbar_wiring() -> None:
     assert "continue;" in marker_menu_validation
     assert 'L"マーカー"' in edit_view
     assert 'L"選択語を固定マーカーに追加"' in edit_view
-    assert "if (!centeredTextOnly && button.iBitmap >= 0" in toolbar
     draw_filter = toolbar.split("bool IsCustomDrawEnhancementButton(UINT command)", 1)[1].split("\n}", 1)[0]
     for command in ("CURL_SYNTAX_BUTTON", "RAINBOW_BRACKET_BUTTON", "CODEFOLD_BUTTON",
                     "REALTIME_FILTER_BUTTON", "WORDMARKER_BUTTON_BASE"):
