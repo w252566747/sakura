@@ -57,6 +57,17 @@ _GET_EXIT_CODE_PROCESS.restype = wintypes.BOOL
 _CLOSE_HANDLE = KERNEL32.CloseHandle
 _CLOSE_HANDLE.argtypes = [wintypes.HANDLE]
 _CLOSE_HANDLE.restype = wintypes.BOOL
+_VIRTUAL_ALLOC_EX = KERNEL32.VirtualAllocEx
+_VIRTUAL_ALLOC_EX.argtypes = [wintypes.HANDLE, ctypes.c_void_p, ctypes.c_size_t,
+                              wintypes.DWORD, wintypes.DWORD]
+_VIRTUAL_ALLOC_EX.restype = ctypes.c_void_p
+_VIRTUAL_FREE_EX = KERNEL32.VirtualFreeEx
+_VIRTUAL_FREE_EX.argtypes = [wintypes.HANDLE, ctypes.c_void_p, ctypes.c_size_t, wintypes.DWORD]
+_VIRTUAL_FREE_EX.restype = wintypes.BOOL
+_READ_PROCESS_MEMORY = KERNEL32.ReadProcessMemory
+_READ_PROCESS_MEMORY.argtypes = [wintypes.HANDLE, ctypes.c_void_p, ctypes.c_void_p,
+                                 ctypes.c_size_t, ctypes.POINTER(ctypes.c_size_t)]
+_READ_PROCESS_MEMORY.restype = wintypes.BOOL
 
 
 def menu_item_rect(hwnd: int, menu: int, index: int) -> tuple[int, int, int, int]:
@@ -201,36 +212,31 @@ def main() -> int:
         return None
 
     def toolbar_item_client_rect(toolbar, index: int) -> tuple[int, int, int, int]:
-        # ButtonWrapper.rectangle() can include a scaled accessibility bounds
-        # rectangle that extends beyond the native toolbar client area. The
-        # toolbar control itself is authoritative for hit targets and pixels.
+        # TB_GETITEMRECT is a common-controls message (WM_USER+29), so Windows
+        # does not marshal its RECT pointer across processes. Allocate the
+        # output buffer in Sakura's process and copy the result back explicitly.
         rect = wintypes.RECT()
-        result = _SEND_MESSAGE_W(
-            toolbar.handle, 0x041D, index,
-            ctypes.cast(ctypes.byref(rect), ctypes.c_void_p).value,
-        )  # TB_GETITEMRECT
-        if not result:
-            # TB_GETITEMRECT can fail for a toolbar whose parent constrains the
-            # row height after TB_AUTOSIZE. Fall back to the accessibility rect,
-            # intersected with the actual client area so tests only target
-            # pixels that Windows can display and receive.
-            item = toolbar.button(index).rectangle()
-            client = win32gui.GetClientRect(toolbar.handle)
-            bounds = win32gui.GetWindowRect(toolbar.handle)
-            if (0 <= item.left < item.right and 0 <= item.top < item.bottom and
-                    item.left < client[2] and item.top < client[3]):
-                left = max(0, item.left)
-                top = max(0, item.top)
-                right = min(client[2], item.right)
-                bottom = min(client[3], item.bottom)
-                if left < right and top < bottom:
-                    return (left, top, right, bottom)
-            raise AssertionError(
-                f"TB_GETITEMRECT and accessibility bounds failed for toolbar button {index}: "
-                f"message result={result}, accessibility="
-                f"{(item.left, item.top, item.right, item.bottom)!r}, "
-                f"client={client!r}, window={bounds!r}"
-            )
+        _, process_id = win32process.GetWindowThreadProcessId(toolbar.handle)
+        process = _OPEN_PROCESS(0x0008 | 0x0010 | 0x0020 | 0x0400, False, process_id)
+        if not process:
+            raise ctypes.WinError(ctypes.get_last_error())
+        remote_rect = None
+        try:
+            remote_rect = _VIRTUAL_ALLOC_EX(process, None, ctypes.sizeof(rect), 0x3000, 0x04)
+            if not remote_rect:
+                raise ctypes.WinError(ctypes.get_last_error())
+            result = _SEND_MESSAGE_W(toolbar.handle, 0x041D, index, int(remote_rect))  # TB_GETITEMRECT
+            copied = ctypes.c_size_t()
+            if not result or not _READ_PROCESS_MEMORY(
+                    process, remote_rect, ctypes.byref(rect), ctypes.sizeof(rect), ctypes.byref(copied)):
+                raise AssertionError(
+                    f"TB_GETITEMRECT failed for toolbar button {index}: "
+                    f"message={result}, bytes_read={copied.value}"
+                )
+        finally:
+            if remote_rect:
+                _VIRTUAL_FREE_EX(process, remote_rect, 0, 0x8000)  # MEM_RELEASE
+            _CLOSE_HANDLE(process)
         return (rect.left, rect.top, rect.right, rect.bottom)
 
     def toolbar_button_screen_rect(toolbar, index: int) -> tuple[int, int, int, int]:
@@ -455,6 +461,8 @@ def main() -> int:
             enhancement_toolbar.handle, None, None,
             win32con.RDW_INVALIDATE | win32con.RDW_UPDATENOW,
         )
+        time.sleep(0.25)
+        window.capture_as_image().save(output / "02-toolbar-after-show.png")
         record("toolbar_controls_revealed_for_smoke", initial_hidden_state=initial_hidden_state)
         rainbow_control = toolbar_button(window, 0x7CFD)  # RAINBOW_BRACKET_BUTTON
         if rainbow_control is None:
