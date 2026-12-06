@@ -59,7 +59,7 @@ def check_toolbar_wiring() -> None:
     assert "*result = CDRF_DODEFAULT;" not in notify_draw
     assert "GetTextExtentPoint32W" not in centered_draw
     assert "TextOutW(customDraw->nmcd.hdc" not in centered_draw
-    assert "const int opticalCenterOffset = DpiScaleX(4);" in centered_draw
+    assert "const int opticalCenterOffset = DpiScaleX(8);" in centered_draw
     assert "buttonRect.left += opticalCenterOffset;" in centered_draw
     assert "buttonRect.right += opticalCenterOffset;" in centered_draw
 

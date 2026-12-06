@@ -192,7 +192,7 @@ void DrawCustomEnhancementButton(HWND toolbar, NMTBCUSTOMDRAW* customDraw)
 		// Win32 GUI pixel bounds show Japanese glyph ink is optically left-heavy
 		// in these short labels. Keep the toolbar item rect fixed and center the
 		// visible ink with a small DPI-aware drawing offset.
-		const int opticalCenterOffset = DpiScaleX(4);
+		const int opticalCenterOffset = DpiScaleX(8);
 		buttonRect.left += opticalCenterOffset;
 		buttonRect.right += opticalCenterOffset;
 	}

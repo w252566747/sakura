@@ -517,6 +517,7 @@ def main() -> int:
                     win32gui.RedrawWindow(toolbar.handle, None, None,
                                           win32con.RDW_INVALIDATE | win32con.RDW_UPDATENOW)
                     time.sleep(0.1)
+                    observed_state = toolbar_state(toolbar, command_id)
                     crop = ImageGrab.grab(bbox=box).convert("RGB")
                     black_text_pixels = sum(
                         max(crop.getpixel((x, y))) <= 32
@@ -524,9 +525,10 @@ def main() -> int:
                         for x in range(3, crop.width - 3)
                     )
                     if black_text_pixels < 3:
+                        crop.save(output / f"toolbar-label-{command_id:04X}-{state_name}.png")
                         toolbar_label_failures.append(
                             f"toolbar label 0x{command_id:04X} is not black while {state_name}: "
-                            f"black pixels={black_text_pixels}"
+                            f"black pixels={black_text_pixels}, TB_GETSTATE=0x{observed_state:02x}"
                         )
                     pixel_counts[state_name] = black_text_pixels
             finally:
