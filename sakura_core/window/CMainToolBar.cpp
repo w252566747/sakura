@@ -302,6 +302,19 @@ void CMainToolBar::DrawEnhancementToolbarText()
 		RECT item{};
 		if (index >= 0 && ::SendMessage(m_hwndEnhancementToolBar, TB_GETITEMRECT,
 			index, reinterpret_cast<LPARAM>(&item))) {
+			const bool latched = (state & TBSTATE_CHECKED) != 0 && command != REALTIME_FILTER_BUTTON;
+			const bool pressed = (state & TBSTATE_PRESSED) != 0;
+			if (latched || pressed) {
+				HBRUSH brush = ::CreateSolidBrush(::GetSysColor(COLOR_BTNFACE));
+				if (brush) {
+					RECT background = item;
+					::InflateRect(&background, -1, -1);
+					::FillRect(dc, &background, brush);
+					::DeleteObject(brush);
+				}
+				RECT edge = item;
+				::DrawEdge(dc, &edge, EDGE_SUNKEN, BF_RECT);
+			}
 			::DrawTextW(dc, label, -1, &item,
 				DT_CENTER | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX);
 		}

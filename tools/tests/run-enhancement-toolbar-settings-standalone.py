@@ -29,6 +29,8 @@ def check_toolbar_wiring() -> None:
         assert f'L"{label}"' in text_draw
     assert "TB_GETITEMRECT" in text_draw
     assert "DT_CENTER | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX" in text_draw
+    assert "TBSTATE_CHECKED" in text_draw and "TBSTATE_PRESSED" in text_draw
+    assert "::DrawEdge(dc, &edge, EDGE_SUNKEN, BF_RECT)" in text_draw
     assert "self->DrawEnhancementToolbarText();" in toolbar
     assert "msg == WM_PAINT" in toolbar
     assert "customDraw->nmcd.dwItemSpec < static_cast<UINT_PTR>(buttonCount)" in toolbar
