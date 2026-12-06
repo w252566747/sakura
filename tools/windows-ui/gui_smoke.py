@@ -197,79 +197,45 @@ def main() -> int:
                 return child, index
         return None
 
+    def toolbar_item_client_rect(toolbar, index: int) -> tuple[int, int, int, int]:
+        # ButtonWrapper.rectangle() can include a scaled accessibility bounds
+        # rectangle that extends beyond the native toolbar client area. The
+        # toolbar control itself is authoritative for hit targets and pixels.
+        rect = wintypes.RECT()
+        result = _SEND_MESSAGE_W(
+            toolbar.handle, 0x041D, index,
+            ctypes.cast(ctypes.byref(rect), ctypes.c_void_p).value,
+        )  # TB_GETITEMRECT
+        if not result:
+            raise AssertionError(f"TB_GETITEMRECT failed for toolbar button {index}")
+        return (rect.left, rect.top, rect.right, rect.bottom)
+
     def toolbar_button_screen_rect(toolbar, index: int) -> tuple[int, int, int, int]:
-        # pywinauto versions disagree about whether ButtonWrapper.rectangle()
-        # is screen-relative or client-local. Prefer screen coordinates when
-        # the rectangle is already inside the toolbar window; otherwise map a
-        # client-local rectangle. Checking local coordinates first is
-        # ambiguous when a toolbar sits within the first screen-width pixels.
-        item = toolbar.button(index).rectangle()
+        item = toolbar_item_client_rect(toolbar, index)
         left, top, right, bottom = win32gui.GetWindowRect(toolbar.handle)
-        item_box = (item.left, item.top, item.right, item.bottom)
-        if (left <= item.left < item.right <= right and
-                top <= item.top < item.bottom <= bottom):
-            return item_box
-        if (0 <= item.left < item.right <= right - left and
-                0 <= item.top < item.bottom <= bottom - top):
-            return (left + item.left, top + item.top,
-                    left + item.right, top + item.bottom)
-        raise AssertionError(
-            f"toolbar button {index} rectangle is outside screen and client coordinates: "
-            f"button={item_box!r}, toolbar={(left, top, right, bottom)!r}"
-        )
+        return (left + item[0], top + item[1], left + item[2], top + item[3])
 
     def toolbar_state(toolbar, command_id: int) -> int:
         return int(toolbar.send_message(0x412, command_id))  # TB_GETSTATE (WM_USER + 18)
 
     def click_toolbar_button(toolbar, index: int) -> None:
-        # The generic ButtonWrapper exposes the toolbar HWND state, not fsState.
-        item = toolbar.button(index).rectangle()
+        item = toolbar_item_client_rect(toolbar, index)
         left, top, right, bottom = win32gui.GetWindowRect(toolbar.handle)
-        if (0 <= item.left < item.right <= right - left and
-                0 <= item.top < item.bottom <= bottom - top):
-            # Some pywinauto versions return toolbar-local coordinates.
-            x = left + (item.left + item.right) // 2
-            y = top + (item.top + item.bottom) // 2
-        elif (left <= item.left < item.right <= right and
-                top <= item.top < item.bottom <= bottom):
-            # Other versions return screen coordinates; do not add the owner
-            # offset a second time or the click lands in the editor instead.
-            x = (item.left + item.right) // 2
-            y = (item.top + item.bottom) // 2
-        else:
-            raise AssertionError(
-                f"toolbar button rectangle is outside both coordinate spaces: "
-                f"button={(item.left, item.top, item.right, item.bottom)!r}, "
-                f"toolbar={(left, top, right, bottom)!r}"
-            )
+        x = left + (item[0] + item[2]) // 2
+        y = top + (item[1] + item[3]) // 2
         mouse.click(button="left", coords=(x, y))
 
     def right_click_toolbar_button(toolbar, index: int) -> tuple[int, int, int, int]:
-        item = toolbar.button(index).rectangle()
+        item = toolbar_item_client_rect(toolbar, index)
         left, top, right, bottom = win32gui.GetWindowRect(toolbar.handle)
-        if (0 <= item.left < item.right <= right - left and
-                0 <= item.top < item.bottom <= bottom - top):
-            rect = (left + item.left, top + item.top, left + item.right, top + item.bottom)
-        elif (left <= item.left < item.right <= right and
-                top <= item.top < item.bottom <= bottom):
-            rect = (item.left, item.top, item.right, item.bottom)
-        else:
-            raise AssertionError(
-                f"toolbar button rectangle is outside both coordinate spaces: "
-                f"button={(item.left, item.top, item.right, item.bottom)!r}, "
-                f"toolbar={(left, top, right, bottom)!r}"
-            )
+        rect = (left + item[0], top + item[1], left + item[2], top + item[3])
         mouse.click(button="right", coords=((rect[0] + rect[2]) // 2, (rect[1] + rect[3]) // 2))
         return rect
 
     def marker_swatch_color(toolbar, index: int) -> tuple[int, int, int]:
-        rect = toolbar.button(index).rectangle()
+        rect = toolbar_item_client_rect(toolbar, index)
         left, top, right, bottom = win32gui.GetWindowRect(toolbar.handle)
-        if (0 <= rect.left < rect.right <= right - left and
-                0 <= rect.top < rect.bottom <= bottom - top):
-            screen_rect = (left + rect.left, top + rect.top, left + rect.right, top + rect.bottom)
-        else:
-            screen_rect = (rect.left, rect.top, rect.right, rect.bottom)
+        screen_rect = (left + rect[0], top + rect[1], left + rect[2], top + rect[3])
         dpi = int(win32gui.GetDpiForWindow(toolbar.handle)) if hasattr(win32gui, "GetDpiForWindow") else 96
         scale = dpi / 96.0
         sample = (screen_rect[0] + round(13 * scale), (screen_rect[1] + screen_rect[3]) // 2)
@@ -279,10 +245,10 @@ def main() -> int:
         # Right-click a stable toolbar separator and click the actual native
         # menu item. Sending keys through the editor wrapper can miss a popup
         # menu and make the visibility check report a false failure.
-        item = toolbar.button(0).rectangle()
+        item = toolbar_item_client_rect(toolbar, 0)
         owner = win32gui.GetWindowRect(toolbar.handle)
-        x = owner[0] + (item.left + item.right) // 2
-        y = owner[1] + (item.top + item.bottom) // 2
+        x = owner[0] + (item[0] + item[2]) // 2
+        y = owner[1] + (item[1] + item[3]) // 2
         mouse.click(button="right", coords=(x, y))
         deadline = time.time() + 3
         popup = 0
@@ -346,8 +312,7 @@ def main() -> int:
             if control is None:
                 continue
             _, index = control
-            rect = toolbar.button(index).rectangle()
-            rectangles[command_id] = (rect.left, rect.top, rect.right, rect.bottom)
+            rectangles[command_id] = toolbar_item_client_rect(toolbar, index)
         return rectangles
 
     def clipboard_text() -> str:
