@@ -29,7 +29,7 @@ def check_toolbar_wiring() -> None:
     center_padding = toolbar.split("void AddEnhancementButtonCenteringPadding", 1)[1].split(
         "bool CMainToolBar::HandleEnhancementToolbarNotify", 1)[0]
     assert "TB_GETITEMRECT" in center_padding
-    assert "info.dwMask = TBIF_SIZE;" in center_padding
+    assert "info.dwMask = TBIF_STYLE | TBIF_SIZE;" in center_padding
     assert "buttonRect.right - buttonRect.left) + DpiScaleX(7)" in center_padding
     assert "for (const UINT command : { CURL_SYNTAX_BUTTON, RAINBOW_BRACKET_BUTTON," in toolbar
     assert "GetToolbarTextColor()" not in toolbar
@@ -43,8 +43,7 @@ def check_toolbar_wiring() -> None:
     assert "customDraw->clrTextHighlight = RGB(0, 0, 0);" in notify_draw
     assert "customDraw->nStringBkMode = TRANSPARENT;" in notify_draw
     assert "customDraw->nHLStringBkMode = TRANSPARENT;" in notify_draw
-    assert "(customDraw->nmcd.uItemState & CDIS_DISABLED)" in notify_draw
-    assert "TBCDRF_NOETCHEDEFFECT : CDRF_DODEFAULT" in notify_draw
+    assert "*result = TBCDRF_NOETCHEDEFFECT;" in notify_draw
     assert "CDRF_SKIPDEFAULT" not in notify_draw
     assert "DrawCustomEnhancementButton" not in toolbar
     assert "AddEnhancementButtonCenteringPadding(m_hwndEnhancementToolBar, command);" in toolbar

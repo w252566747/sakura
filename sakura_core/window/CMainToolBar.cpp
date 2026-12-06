@@ -141,9 +141,12 @@ void AddEnhancementButtonCenteringPadding(HWND toolbar, UINT command)
 	if (index < 0) return;
 	RECT buttonRect{};
 	if (!::SendMessage(toolbar, TB_GETITEMRECT, index, reinterpret_cast<LPARAM>(&buttonRect))) return;
+	TBBUTTON button{};
+	if (!::SendMessage(toolbar, TB_GETBUTTON, index, reinterpret_cast<LPARAM>(&button))) return;
 	TBBUTTONINFO info{};
 	info.cbSize = sizeof(info);
-	info.dwMask = TBIF_SIZE;
+	info.dwMask = TBIF_STYLE | TBIF_SIZE;
+	info.fsStyle = static_cast<BYTE>(button.fsStyle & ~BTNS_AUTOSIZE);
 	info.cx = static_cast<WORD>((buttonRect.right - buttonRect.left) + DpiScaleX(7));
 	::SendMessage(toolbar, TB_SETBUTTONINFO, command, reinterpret_cast<LPARAM>(&info));
 }
@@ -178,8 +181,7 @@ bool CMainToolBar::HandleEnhancementToolbarNotify(NMHDR* header, LRESULT* result
 	customDraw->clrTextHighlight = RGB(0, 0, 0);
 	customDraw->nStringBkMode = TRANSPARENT;
 	customDraw->nHLStringBkMode = TRANSPARENT;
-	*result = (customDraw->nmcd.uItemState & CDIS_DISABLED)
-		? TBCDRF_NOETCHEDEFFECT : CDRF_DODEFAULT;
+	*result = TBCDRF_NOETCHEDEFFECT;
 	return true;
 }
 
@@ -1256,6 +1258,7 @@ void CMainToolBar::RefreshCurlSyntaxControl()
 			CODEFOLD_BUTTON, REALTIME_FILTER_BUTTON }) {
 			AddEnhancementButtonCenteringPadding(m_hwndEnhancementToolBar, command);
 		}
+		::SendMessage(m_hwndEnhancementToolBar, TB_AUTOSIZE, 0, 0);
 	}
 	if (!m_hwndEnhancementToolBar) return;
 	const auto setGroupVisibility = [this](UINT command, enhancementtoolbar::Group group) {
