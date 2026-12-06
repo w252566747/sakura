@@ -524,7 +524,7 @@ def main() -> int:
                         for x in range(3, crop.width - 3)
                     )
                     if black_text_pixels < 3:
-                        raise AssertionError(
+                        toolbar_label_failures.append(
                             f"toolbar label 0x{command_id:04X} is not black while {state_name}: "
                             f"black pixels={black_text_pixels}"
                         )
@@ -602,7 +602,7 @@ def main() -> int:
                label_center=text_center, button_center=button_center_x,
                centered_by_pixel_bounds=toolbar_label_centered, button_width=item_capture.width)
         if not toolbar_label_centered:
-            raise AssertionError(
+            toolbar_label_failures.append(
                 "括弧色 toolbar label is not centered in its button: "
                 f"text_center=({text_center:.1f},{text_center_y:.1f}), "
                 f"button_center=({button_center_x:.1f},{button_center_y:.1f})"
@@ -624,12 +624,12 @@ def main() -> int:
                 time.sleep(0.06)
                 current_image = ImageGrab.grab(bbox=hover_rect).convert("RGB")
                 if ImageChops.difference(baseline_image, current_image).getbbox():
-                    raise AssertionError(
+                    toolbar_label_failures.append(
                         f"toolbar button 0x{command:04x} repainted inconsistently while hovered "
                         f"at sample {sample_index + 1}"
                     )
                 if toolbar_button_rectangles(hover_toolbar, [command]) != baseline_rectangles:
-                    raise AssertionError(f"toolbar button 0x{command:04x} moved while hovered")
+                    toolbar_label_failures.append(f"toolbar button 0x{command:04x} moved while hovered")
         record("centered_toolbar_buttons_stable_while_hovered",
                command_ids=hover_commands, image_samples_per_button=8)
 
