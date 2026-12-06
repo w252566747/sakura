@@ -135,41 +135,17 @@ bool IsCustomDrawEnhancementButton(UINT command)
 		(command >= WORDMARKER_BUTTON_BASE && command <= WORDMARKER_OVERFLOW_BUTTON);
 }
 
-bool IsCenteredTextEnhancementButton(UINT command)
+void AddEnhancementButtonCenteringPadding(HWND toolbar, UINT command)
 {
-	return command == CURL_SYNTAX_BUTTON || command == RAINBOW_BRACKET_BUTTON ||
-		command == CODEFOLD_BUTTON || command == REALTIME_FILTER_BUTTON;
-}
-
-void CenterEnhancementButtonText(HWND toolbar, NMTBCUSTOMDRAW* customDraw, UINT command)
-{
-	std::wstring label;
-	const LRESULT labelLength = ::SendMessageW(toolbar, TB_GETBUTTONTEXTW, command, 0);
-	if (labelLength > 0 && labelLength < 256) {
-		label.resize(static_cast<size_t>(labelLength) + 1);
-		const LRESULT copied = ::SendMessageW(toolbar, TB_GETBUTTONTEXTW, command,
-			reinterpret_cast<LPARAM>(label.data()));
-		label.resize(copied > 0 ? static_cast<size_t>(copied) : 0);
-	}
-
-	if (label.empty()) return;
-
-	const HFONT font = reinterpret_cast<HFONT>(::SendMessage(toolbar, WM_GETFONT, 0, 0));
-	HGDIOBJ previousFont = font ? ::SelectObject(customDraw->nmcd.hdc, font) : nullptr;
-	SIZE textSize{};
-	const BOOL measured = ::GetTextExtentPoint32W(customDraw->nmcd.hdc,
-		label.c_str(), static_cast<int>(label.size()), &textSize);
-	if (previousFont) ::SelectObject(customDraw->nmcd.hdc, previousFont);
-	if (!measured) return;
-
-	// Let the common-control toolbar paint its own image, background, hover and
-	// pressed state. NMTBCUSTOMDRAW::rcText is the text-only rectangle consumed
-	// by that native paint path; centering it from the actual item bounds avoids
-	// the label being shifted by the toolbar's default leading inset.
-	const int itemWidth = customDraw->nmcd.rc.right - customDraw->nmcd.rc.left;
-	const int textLeft = customDraw->nmcd.rc.left + (itemWidth - textSize.cx) / 2 + DpiScaleX(4);
-	customDraw->rcText.left = textLeft;
-	customDraw->rcText.right = textLeft + textSize.cx;
+	const int index = static_cast<int>(::SendMessage(toolbar, TB_COMMANDTOINDEX, command, 0));
+	if (index < 0) return;
+	RECT buttonRect{};
+	if (!::SendMessage(toolbar, TB_GETITEMRECT, index, reinterpret_cast<LPARAM>(&buttonRect))) return;
+	TBBUTTONINFO info{};
+	info.cbSize = sizeof(info);
+	info.dwMask = TBIF_SIZE;
+	info.cx = static_cast<WORD>((buttonRect.right - buttonRect.left) + DpiScaleX(7));
+	::SendMessage(toolbar, TB_SETBUTTONINFO, command, reinterpret_cast<LPARAM>(&info));
 }
 }
 
@@ -202,17 +178,8 @@ bool CMainToolBar::HandleEnhancementToolbarNotify(NMHDR* header, LRESULT* result
 	customDraw->clrTextHighlight = RGB(0, 0, 0);
 	customDraw->nStringBkMode = TRANSPARENT;
 	customDraw->nHLStringBkMode = TRANSPARENT;
-	// The filter command is commonly disabled while its modeless dialog is
-	// active. Comctl32 still applies its disabled-text emboss after accepting
-	// clrText for this check button, so draw only its visual item state as enabled;
-	// TB_ENABLEBUTTON remains untouched and the command stays non-interactive.
-	if (command == REALTIME_FILTER_BUTTON && (customDraw->nmcd.uItemState & CDIS_DISABLED)) {
-		customDraw->nmcd.uItemState &= ~CDIS_DISABLED;
-	}
-	if (IsCenteredTextEnhancementButton(command)) {
-		CenterEnhancementButtonText(m_hwndEnhancementToolBar, customDraw, command);
-	}
-	*result = CDRF_DODEFAULT;
+	*result = (customDraw->nmcd.uItemState & CDIS_DISABLED)
+		? TBCDRF_NOETCHEDEFFECT : CDRF_DODEFAULT;
 	return true;
 }
 
@@ -1285,6 +1252,10 @@ void CMainToolBar::RefreshCurlSyntaxControl()
 		::SendMessage(m_hwndEnhancementToolBar, TB_ADDBUTTONS, 9, reinterpret_cast<LPARAM>(buttons));
 		m_nEnhancementMarkerStart = 9;
 		::SendMessage(m_hwndEnhancementToolBar, TB_AUTOSIZE, 0, 0);
+		for (const UINT command : { CURL_SYNTAX_BUTTON, RAINBOW_BRACKET_BUTTON,
+			CODEFOLD_BUTTON, REALTIME_FILTER_BUTTON }) {
+			AddEnhancementButtonCenteringPadding(m_hwndEnhancementToolBar, command);
+		}
 	}
 	if (!m_hwndEnhancementToolBar) return;
 	const auto setGroupVisibility = [this](UINT command, enhancementtoolbar::Group group) {
