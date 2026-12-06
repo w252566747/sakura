@@ -23,6 +23,12 @@ def check_toolbar_wiring() -> None:
     assert "TB_HIDEBUTTON" in toolbar
     assert "header->code != NM_CUSTOMDRAW" in toolbar
     assert "HandleEnhancementToolbarNotify(header, &customDrawResult)" in toolbar
+    assert "HandleEnhancementToolbarDrawItem(lpdis)" in (ROOT / "sakura_core/window/CEditWnd.cpp").read_text(encoding="utf-8-sig")
+    owner_draw = toolbar.split("bool CMainToolBar::HandleEnhancementToolbarDrawItem", 1)[1].split(
+        "CMainToolBar::CMainToolBar", 1)[0]
+    for label in ("構文チェック", "括弧色", "折りたたみ", "フィルター"):
+        assert f'L"{label}"' in owner_draw
+    assert "DT_CENTER | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX" in owner_draw
     assert "customDraw->nmcd.dwItemSpec < static_cast<UINT_PTR>(buttonCount)" in toolbar
     assert "DrawEnhancementToolbarTextButtons" not in toolbar
     assert "*result = CDRF_NOTIFYITEMDRAW;" in toolbar
@@ -45,7 +51,7 @@ def check_toolbar_wiring() -> None:
     centered_label_draw = toolbar.split("if (centeredTextOnly) {", 1)[1].split(
         "} else {", 1)[0]
     assert "TB_GETITEMRECT, index" in centered_label_draw
-    assert "::OffsetRect(&centeredRect, offsetX + DpiScaleX(4), offsetY)" in centered_label_draw
+    assert "::OffsetRect(&centeredRect, offsetX, offsetY)" in centered_label_draw
     assert "DrawTextW(customDraw->nmcd.hdc, label.c_str(), static_cast<int>(label.size()), &centeredRect," in centered_label_draw
     for command in ("CURL_SYNTAX_BUTTON", "RAINBOW_BRACKET_BUTTON", "CODEFOLD_BUTTON", "REALTIME_FILTER_BUTTON"):
         assert command in centered_draw
@@ -83,6 +89,9 @@ def check_toolbar_wiring() -> None:
     assert "WS_CHILD | WS_CLIPSIBLINGS | TBSTYLE_LIST | TBSTYLE_TOOLTIPS" in toolbar_style
     assert "TBSTYLE_LIST" in toolbar_style
     assert "WS_VISIBLE" not in toolbar_style
+    owner_draw_styles = enhancement_create.split("buttons[1].fsStyle =", 1)[1].split("buttons[5].iBitmap", 1)[0]
+    assert owner_draw_styles.count("BTNS_OWNERDRAW") == 4
+    assert "setOwnerDrawButtonWidth(CURL_SYNTAX_BUTTON, L\"構文チェック\")" in enhancement_create
     assert "OffsetRect(&textRect, DpiScaleX(1), DpiScaleY(1))" not in toolbar
     assert "OffsetRect(&buttonRect, DpiScaleX(1), DpiScaleY(1))" not in toolbar
     marker_menu = (ROOT / "sakura_core/view/CEditView.cpp").read_text(encoding="utf-8-sig")
