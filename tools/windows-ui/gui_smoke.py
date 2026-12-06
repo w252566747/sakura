@@ -2019,10 +2019,10 @@ def main() -> int:
         rainbow_toolbar, rainbow_index = rainbow_control
         if not (toolbar_state(rainbow_toolbar, 0x7CFD) & 0x01):
             click_toolbar_button(rainbow_toolbar, rainbow_index)
-        window.click_input(coords=(90, 92))
-        window.type_keys("{HOME}{END}{LEFT}")
+        window.click_input(coords=(120, 92))  # The outer opening brace in "int main() {".
         time.sleep(0.3)
         rainbow_pair_expanded = window.capture_as_image()
+        rainbow_pair_expanded.save(output / "15-rainbow-pair-before-fold.png")
         outer_close_expanded_box = (28, 184, 46, 206)
         outer_close_expanded_pixels = black_frame_pixels(
             rainbow_pair_expanded, outer_close_expanded_box)
