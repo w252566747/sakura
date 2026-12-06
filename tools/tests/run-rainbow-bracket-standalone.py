@@ -55,6 +55,8 @@ def check_ui_and_persistence_wiring() -> None:
     assert "if( m_bBracketPairPaintInProgress )" in bracket_view
     assert "drawRainbowPairBox( box )" in bracket_view
     assert "m_bBracketPairPaintInProgress = true;" in paint
+    redraw_all = paint.split("void CEditView::RedrawAll()", 1)[1].split("\n}", 1)[0]
+    assert redraw_all.index("DrawBracketPair( false )") < redraw_all.index("OnPaint(")
     compatible_paint = paint.split("if( bDrawFromComptibleBmp", 1)[1].split("// To Here 2007.09.09 Moca", 1)[0]
     assert compatible_paint.index("DrawBracketPair( false )") < compatible_paint.index("::BitBlt(")
     assert compatible_paint.index("::BitBlt(") < compatible_paint.index("DrawBracketPair( true )")

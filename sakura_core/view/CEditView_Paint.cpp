@@ -117,6 +117,11 @@ void CEditView::RedrawAll()
 	}
 
 	if( GetDrawSwitch() ){
+		// Bracket-pair boxes are drawn directly to the window DC and are not part
+		// of the backing bitmap. Remove the previous box before a full repaint so
+		// layout changes (for example folding/unfolding lines) cannot leave stale
+		// rectangles at their old screen coordinates.
+		DrawBracketPair( false );
 		// ウィンドウ全体を再描画
 		PAINTSTRUCT	ps;
 		HDC hdc = ::GetDC( GetHwnd() );
