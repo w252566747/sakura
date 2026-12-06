@@ -26,8 +26,10 @@ def check_toolbar_wiring() -> None:
     assert "customDraw->nmcd.dwItemSpec < static_cast<UINT_PTR>(buttonCount)" in toolbar
     assert "DrawEnhancementToolbarTextButtons" not in toolbar
     assert "CDRF_NOTIFYITEMDRAW | TBCDRF_USECDCOLORS" in toolbar
+    assert "WS_CHILD | WS_CLIPSIBLINGS | TBSTYLE_TOOLTIPS" in toolbar
+    assert "WS_CHILD | WS_CLIPSIBLINGS | TBSTYLE_LIST" not in toolbar
     for label in ("構文チェック", "括弧色", "折りたたみ", "フィルター"):
-        assert f'L"{label}\\u2002"' in toolbar
+        assert f'L"{label}"' in toolbar
     assert "GetToolbarTextColor()" not in toolbar
     assert "DrawCenteredTextEnhancementButtons" not in toolbar
     assert "::GetDC(toolbar)" not in toolbar
@@ -74,7 +76,8 @@ def check_toolbar_wiring() -> None:
     toolbar_style = enhancement_create.split("const DWORD style =", 1)[1].split(
         "m_hwndEnhancementToolBar = ::CreateWindowExW", 1
     )[0]
-    assert "WS_CHILD | WS_CLIPSIBLINGS | TBSTYLE_LIST" in toolbar_style
+    assert "WS_CHILD | WS_CLIPSIBLINGS | TBSTYLE_TOOLTIPS" in toolbar_style
+    assert "TBSTYLE_LIST" not in toolbar_style
     assert "WS_VISIBLE" not in toolbar_style
     assert "OffsetRect(&textRect, DpiScaleX(1), DpiScaleY(1))" not in toolbar
     assert "OffsetRect(&buttonRect, DpiScaleX(1), DpiScaleY(1))" not in toolbar
@@ -111,8 +114,8 @@ def check_toolbar_wiring() -> None:
     assert "buttons[3].fsStyle = BTNS_CHECK | BTNS_AUTOSIZE | BTNS_SHOWTEXT" in toolbar
     assert "buttons[4].idCommand = REALTIME_FILTER_BUTTON" in toolbar
     assert "buttons[6].idCommand = WORDMARKER_PREVIOUS_BUTTON" in toolbar
-    assert toolbar.index('labels.append(L"折りたたみ\\u2002")') < toolbar.index('labels.append(L"フィルター\\u2002")')
-    assert toolbar.index('labels.append(L"フィルター\\u2002")') < toolbar.index('labels.append(L"前へ")')
+    assert toolbar.index('labels.append(L"折りたたみ")') < toolbar.index('labels.append(L"フィルター")')
+    assert toolbar.index('labels.append(L"フィルター")') < toolbar.index('labels.append(L"前へ")')
     assert "MULTICURSOR_BUTTON" not in toolbar
     assert "ShowMultiCursorMenu" not in toolbar
     commander = (ROOT / "sakura_core/cmd/CViewCommander.cpp").read_text(encoding="utf-8-sig")

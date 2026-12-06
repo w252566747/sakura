@@ -1168,7 +1168,7 @@ void CMainToolBar::RefreshCurlSyntaxControl()
 	if (!m_hwndToolBar || !::IsWindow(m_hwndToolBar)) return;
 	if (!::IsWindow(m_hwndEnhancementToolBar)) {
 		const LONG_PTR nativeStyle = ::GetWindowLongPtr(m_hwndToolBar, GWL_STYLE);
-		const DWORD style = WS_CHILD | WS_CLIPSIBLINGS | TBSTYLE_LIST | TBSTYLE_TOOLTIPS |
+		const DWORD style = WS_CHILD | WS_CLIPSIBLINGS | TBSTYLE_TOOLTIPS |
 			CCS_NORESIZE | CCS_NOPARENTALIGN | CCS_NODIVIDER | (nativeStyle & TBSTYLE_FLAT);
 		m_hwndEnhancementToolBar = ::CreateWindowExW(0, TOOLBARCLASSNAMEW, nullptr, style,
 			0, 0, 0, 0, m_pOwner->GetHwnd(), reinterpret_cast<HMENU>(static_cast<INT_PTR>(ENHANCEMENT_TOOLBAR_ID)),
@@ -1184,13 +1184,13 @@ void CMainToolBar::RefreshCurlSyntaxControl()
 		::SetWindowSubclass(m_hwndEnhancementToolBar, &ToolBarWndProc, 3, reinterpret_cast<DWORD_PTR>(this));
 		DarkMode::setDarkWndSafe(m_hwndEnhancementToolBar);
 
-		std::wstring labels = L"構文チェック\u2002";
+		std::wstring labels = L"構文チェック";
 		labels.push_back(L'\0');
-		labels.append(L"括弧色\u2002");
+		labels.append(L"括弧色");
 		labels.push_back(L'\0');
-		labels.append(L"折りたたみ\u2002");
+		labels.append(L"折りたたみ");
 		labels.push_back(L'\0');
-		labels.append(L"フィルター\u2002");
+		labels.append(L"フィルター");
 		labels.push_back(L'\0');
 		labels.append(L"前へ");
 		labels.push_back(L'\0');
