@@ -167,7 +167,7 @@ void CenterEnhancementButtonText(HWND toolbar, NMTBCUSTOMDRAW* customDraw, UINT 
 	// by that native paint path; centering it from the actual item bounds avoids
 	// the label being shifted by the toolbar's default leading inset.
 	const int itemWidth = customDraw->nmcd.rc.right - customDraw->nmcd.rc.left;
-	const int textLeft = customDraw->nmcd.rc.left + (itemWidth - textSize.cx) / 2;
+	const int textLeft = customDraw->nmcd.rc.left + (itemWidth - textSize.cx) / 2 + DpiScaleX(4);
 	customDraw->rcText.left = textLeft;
 	customDraw->rcText.right = textLeft + textSize.cx;
 }
@@ -202,6 +202,13 @@ bool CMainToolBar::HandleEnhancementToolbarNotify(NMHDR* header, LRESULT* result
 	customDraw->clrTextHighlight = RGB(0, 0, 0);
 	customDraw->nStringBkMode = TRANSPARENT;
 	customDraw->nHLStringBkMode = TRANSPARENT;
+	// The filter command is commonly disabled while its modeless dialog is
+	// active. Comctl32 still applies its disabled-text emboss after accepting
+	// clrText for this check button, so draw only its visual item state as enabled;
+	// TB_ENABLEBUTTON remains untouched and the command stays non-interactive.
+	if (command == REALTIME_FILTER_BUTTON && (customDraw->nmcd.uItemState & CDIS_DISABLED)) {
+		customDraw->nmcd.uItemState &= ~CDIS_DISABLED;
+	}
 	if (IsCenteredTextEnhancementButton(command)) {
 		CenterEnhancementButtonText(m_hwndEnhancementToolBar, customDraw, command);
 	}

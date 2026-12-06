@@ -34,7 +34,7 @@ def check_toolbar_wiring() -> None:
     centered_draw = toolbar.split("void CenterEnhancementButtonText", 1)[1].split(
         "bool CMainToolBar::HandleEnhancementToolbarNotify", 1)[0]
     assert "GetTextExtentPoint32W" in centered_draw
-    assert "customDraw->nmcd.rc.left + (itemWidth - textSize.cx) / 2" in centered_draw
+    assert "customDraw->nmcd.rc.left + (itemWidth - textSize.cx) / 2 + DpiScaleX(4)" in centered_draw
     assert "customDraw->rcText.left = textLeft;" in centered_draw
     assert "customDraw->rcText.right = textLeft + textSize.cx;" in centered_draw
     assert "DrawTextW" not in centered_draw
@@ -50,6 +50,8 @@ def check_toolbar_wiring() -> None:
     assert "customDraw->clrTextHighlight = RGB(0, 0, 0);" in notify_draw
     assert "customDraw->nStringBkMode = TRANSPARENT;" in notify_draw
     assert "customDraw->nHLStringBkMode = TRANSPARENT;" in notify_draw
+    assert "command == REALTIME_FILTER_BUTTON && (customDraw->nmcd.uItemState & CDIS_DISABLED)" in notify_draw
+    assert "customDraw->nmcd.uItemState &= ~CDIS_DISABLED;" in notify_draw
     assert "*result = CDRF_DODEFAULT;" in notify_draw
     assert "CDRF_SKIPDEFAULT" not in notify_draw
     assert "DrawCustomEnhancementButton" not in toolbar

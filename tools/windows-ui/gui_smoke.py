@@ -502,6 +502,7 @@ def main() -> int:
             "codefold": assert_centered_toolbar_label(0x7CF5, "01-codefold-button.png"),
             "filter": assert_centered_toolbar_label(0x7CF6, "01-filter-button.png"),
         }
+        record("toolbar_label_centering_pixels", labels=other_centered_labels)
 
         def assert_label_stays_black_when_disabled(command_id: int) -> dict[str, int]:
             control = toolbar_button(window, command_id)
@@ -597,6 +598,10 @@ def main() -> int:
             "text_center": [text_center, text_center_y],
             "button_center": [button_center_x, button_center_y],
         }
+        record("rainbow_button_label_centering_pixels",
+               text_center=[text_center, text_center_y],
+               button_center=[button_center_x, button_center_y],
+               centered_by_pixel_bounds=toolbar_label_centered)
         if not rainbow_was_checked:
             click_toolbar_button(rainbow_toolbar, rainbow_index)
         record("rainbow_button_selected_custom_draw", image="01-rainbow-selected-button.png",
