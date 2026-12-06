@@ -316,10 +316,12 @@ int main() {
   assert(enhancementtoolbar::NeedsCodeFoldingDefaultMigration(3));
   assert(!enhancementtoolbar::NeedsCodeFoldingDefaultMigration(4));
   assert(enhancementtoolbar::NeedsRainbowBracketDefaultMigration(2));
-  assert(!enhancementtoolbar::NeedsRainbowBracketDefaultMigration(3));
+  assert(enhancementtoolbar::NeedsRainbowBracketDefaultMigration(3));
+  assert(enhancementtoolbar::NeedsRainbowBracketDefaultMigration(4));
+  assert(!enhancementtoolbar::NeedsRainbowBracketDefaultMigration(5));
   assert(enhancementtoolbar::NeedsMarkerNavigationVisibilityMigration(0));
   assert(!enhancementtoolbar::NeedsMarkerNavigationVisibilityMigration(1));
-  assert(enhancementtoolbar::DEFAULTS_VERSION == 4);
+  assert(enhancementtoolbar::DEFAULTS_VERSION == 5);
   enhancementtoolbar::SetEnabledMask(0u);
   assert(!enhancementtoolbar::IsEnabled(Group::CSVTable));
   enhancementtoolbar::SetEnabledMask(0xffffffffu);

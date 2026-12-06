@@ -20,8 +20,8 @@ namespace enhancementtoolbar {
 	inline constexpr std::uint32_t KNOWN_VISIBILITY_MASK = DEFAULT_VISIBILITY_MASK;
 	inline constexpr std::uint32_t KNOWN_ENABLED_MASK = (1u << 7) - 1u;
 	inline constexpr unsigned CODE_FOLDING_DEFAULTS_VERSION = 4;
-	inline constexpr unsigned RAINBOW_BRACKET_DEFAULTS_VERSION = 3;
-	inline constexpr unsigned DEFAULTS_VERSION = CODE_FOLDING_DEFAULTS_VERSION;
+	inline constexpr unsigned RAINBOW_BRACKET_DEFAULTS_VERSION = 5;
+	inline constexpr unsigned DEFAULTS_VERSION = RAINBOW_BRACKET_DEFAULTS_VERSION;
 	inline constexpr unsigned MARKER_NAVIGATION_VISIBILITY_VERSION = 1;
 
 	inline constexpr bool NeedsMarkerNavigationVisibilityMigration(unsigned version) noexcept
