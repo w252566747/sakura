@@ -2023,7 +2023,9 @@ def main() -> int:
         time.sleep(0.3)
         rainbow_pair_expanded = window.capture_as_image()
         rainbow_pair_expanded.save(output / "15-rainbow-pair-before-fold.png")
-        outer_close_expanded_box = (28, 184, 46, 206)
+        # Scan the full text-column span for the matching character because
+        # the document margin can vary with the active line-number settings.
+        outer_close_expanded_box = (20, 176, 220, 216)
         outer_close_expanded_pixels = black_frame_pixels(
             rainbow_pair_expanded, outer_close_expanded_box)
         if outer_close_expanded_pixels < 8:
@@ -2034,7 +2036,7 @@ def main() -> int:
         window.click_input(coords=(15, 92))
         time.sleep(0.3)
         rainbow_pair_folded = window.capture_as_image()
-        outer_close_folded_box = (28, 104, 46, 126)
+        outer_close_folded_box = (20, 100, 220, 130)
         outer_close_folded_pixels = black_frame_pixels(rainbow_pair_folded, outer_close_folded_box)
         stale_outer_close_pixels = black_frame_pixels(rainbow_pair_folded, outer_close_expanded_box)
         if outer_close_folded_pixels < 8 or stale_outer_close_pixels >= 8:
