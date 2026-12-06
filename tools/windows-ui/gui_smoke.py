@@ -415,13 +415,22 @@ def main() -> int:
                 break
         if enhancement_toolbar is None:
             raise AssertionError("enhancement toolbar control was not created")
+        initial_hidden_state: dict[str, int] = {}
         for command_id in (0x7CFF, 0x7CFD, 0x7CF5, 0x7CF6, 0x7D21):
-            if toolbar_state(enhancement_toolbar, command_id) & 0x08:
-                enhancement_toolbar.send_message(0x0404, command_id, 0)  # TB_HIDEBUTTON(FALSE)
+            before_state = int(_SEND_MESSAGE_W(enhancement_toolbar.handle, 0x0412, command_id, 0))
+            initial_hidden_state[f"0x{command_id:04x}"] = before_state
+            _SEND_MESSAGE_W(enhancement_toolbar.handle, 0x0404, command_id, 0)  # TB_HIDEBUTTON(FALSE)
+            after_state = int(_SEND_MESSAGE_W(enhancement_toolbar.handle, 0x0412, command_id, 0))
+            if after_state & 0x08:
+                raise AssertionError(
+                    f"could not reveal enhancement toolbar command 0x{command_id:04x}: "
+                    f"state before=0x{before_state:02x}, after=0x{after_state:02x}"
+                )
         win32gui.RedrawWindow(
             enhancement_toolbar.handle, None, None,
             win32con.RDW_INVALIDATE | win32con.RDW_UPDATENOW,
         )
+        record("toolbar_controls_revealed_for_smoke", initial_hidden_state=initial_hidden_state)
         rainbow_control = toolbar_button(window, 0x7CFD)  # RAINBOW_BRACKET_BUTTON
         if rainbow_control is None:
             raise AssertionError("rainbow-bracket toolbar button was not found by command ID")
