@@ -403,6 +403,25 @@ def main() -> int:
         record("launch_and_window_capture", width=launch_image.width, height=launch_image.height)
 
         # Exercise the selected-state custom drawing before any other UI interaction.
+        # A fresh profile may start with enhancement commands hidden. Reveal the
+        # controls for this smoke test, then later verify the visibility menu
+        # toggles and restores them without persisting these test-only changes.
+        enhancement_toolbar = None
+        for child in window.descendants():
+            if child.class_name() != "ToolbarWindow32" or not child.is_visible():
+                continue
+            if int(child.send_message(0x419, 0x7CFD)) >= 0:  # TB_COMMANDTOINDEX
+                enhancement_toolbar = child
+                break
+        if enhancement_toolbar is None:
+            raise AssertionError("enhancement toolbar control was not created")
+        for command_id in (0x7CFF, 0x7CFD, 0x7CF5, 0x7CF6, 0x7D21):
+            if toolbar_state(enhancement_toolbar, command_id) & 0x08:
+                enhancement_toolbar.send_message(0x0404, command_id, 0)  # TB_HIDEBUTTON(FALSE)
+        win32gui.RedrawWindow(
+            enhancement_toolbar.handle, None, None,
+            win32con.RDW_INVALIDATE | win32con.RDW_UPDATENOW,
+        )
         rainbow_control = toolbar_button(window, 0x7CFD)  # RAINBOW_BRACKET_BUTTON
         if rainbow_control is None:
             raise AssertionError("rainbow-bracket toolbar button was not found by command ID")
