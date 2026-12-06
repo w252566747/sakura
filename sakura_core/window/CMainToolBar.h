@@ -43,7 +43,6 @@ public:
 	HWND GetSearchHwnd() const{ return m_hwndSearchBox; }
 	bool GetEnhancementTooltipText(HWND hwndTooltip, UINT_PTR idFrom, WCHAR* buffer, size_t bufferSize) const;
 	bool HandleEnhancementToolbarNotify(NMHDR* header, LRESULT* result);
-	bool HandleEnhancementToolbarDrawItem(DRAWITEMSTRUCT* drawItem);
 	size_t GetSearchKey(std::wstring& buffer); //!< 検索キーを取得。戻り値は検索キーの文字数。
 
 	//操作
@@ -57,6 +56,7 @@ private:
 	void ApplyEnhancementToolbarVisibility(enhancementtoolbar::Group group, bool visible);
 	void UpdateMarkerVisibility();
 	void LayoutMarkerControls();
+	void DrawEnhancementToolbarText();
 	void ShowEnhancementToolbarMenu(POINT clientPoint);
 	void HandleMarkerControl(UINT controlId);
 	void HandleMarkerColorChange(UINT controlId);

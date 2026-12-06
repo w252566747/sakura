@@ -3820,7 +3820,6 @@ LRESULT CEditWnd::DispatchEvent(
 	case WM_DRAWITEM:
 		idCtl = (UINT) wParam;				/* コントロールのID */
 		lpdis = (DRAWITEMSTRUCT*) lParam;	/* 項目描画情報 */
-		if (lpdis && m_cToolbar.HandleEnhancementToolbarDrawItem(lpdis)) return TRUE;
 		if( IDW_STATUSBAR == idCtl ){
 			if( 5 == lpdis->itemID ){ // 2003.08.26 Moca idがずれて作画されなかった
 				int	nColor;

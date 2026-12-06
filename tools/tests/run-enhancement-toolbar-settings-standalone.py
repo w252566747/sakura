@@ -23,12 +23,14 @@ def check_toolbar_wiring() -> None:
     assert "TB_HIDEBUTTON" in toolbar
     assert "header->code != NM_CUSTOMDRAW" in toolbar
     assert "HandleEnhancementToolbarNotify(header, &customDrawResult)" in toolbar
-    assert "HandleEnhancementToolbarDrawItem(lpdis)" in (ROOT / "sakura_core/window/CEditWnd.cpp").read_text(encoding="utf-8-sig")
-    owner_draw = toolbar.split("bool CMainToolBar::HandleEnhancementToolbarDrawItem", 1)[1].split(
+    text_draw = toolbar.split("void CMainToolBar::DrawEnhancementToolbarText()", 1)[1].split(
         "CMainToolBar::CMainToolBar", 1)[0]
     for label in ("構文チェック", "括弧色", "折りたたみ", "フィルター"):
-        assert f'L"{label}"' in owner_draw
-    assert "DT_CENTER | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX" in owner_draw
+        assert f'L"{label}"' in text_draw
+    assert "TB_GETITEMRECT" in text_draw
+    assert "DT_CENTER | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX" in text_draw
+    assert "self->DrawEnhancementToolbarText();" in toolbar
+    assert "msg == WM_PAINT" in toolbar
     assert "customDraw->nmcd.dwItemSpec < static_cast<UINT_PTR>(buttonCount)" in toolbar
     assert "DrawEnhancementToolbarTextButtons" not in toolbar
     assert "*result = CDRF_NOTIFYITEMDRAW;" in toolbar
@@ -89,9 +91,10 @@ def check_toolbar_wiring() -> None:
     assert "WS_CHILD | WS_CLIPSIBLINGS | TBSTYLE_LIST | TBSTYLE_TOOLTIPS" in toolbar_style
     assert "TBSTYLE_LIST" in toolbar_style
     assert "WS_VISIBLE" not in toolbar_style
-    owner_draw_styles = enhancement_create.split("buttons[1].fsStyle =", 1)[1].split("buttons[5].iBitmap", 1)[0]
-    assert owner_draw_styles.count("BTNS_OWNERDRAW") == 4
-    assert "setOwnerDrawButtonWidth(CURL_SYNTAX_BUTTON, L\"構文チェック\")" in enhancement_create
+    text_button_styles = enhancement_create.split("buttons[1].fsStyle =", 1)[1].split("buttons[5].iBitmap", 1)[0]
+    assert "BTNS_OWNERDRAW" not in text_button_styles
+    assert "BTNS_SHOWTEXT" not in text_button_styles
+    assert "setTextButtonWidth(CURL_SYNTAX_BUTTON, L\"構文チェック\")" in enhancement_create
     assert "OffsetRect(&textRect, DpiScaleX(1), DpiScaleY(1))" not in toolbar
     assert "OffsetRect(&buttonRect, DpiScaleX(1), DpiScaleY(1))" not in toolbar
     marker_menu = (ROOT / "sakura_core/view/CEditView.cpp").read_text(encoding="utf-8-sig")
@@ -114,9 +117,11 @@ def check_toolbar_wiring() -> None:
     assert 'L"マーカー"' in edit_view
     assert 'L"選択語を固定マーカーに追加"' in edit_view
     draw_filter = toolbar.split("bool IsCustomDrawEnhancementButton(UINT command)", 1)[1].split("\n}", 1)[0]
-    for command in ("CURL_SYNTAX_BUTTON", "RAINBOW_BRACKET_BUTTON", "CODEFOLD_BUTTON",
-                    "REALTIME_FILTER_BUTTON", "WORDMARKER_BUTTON_BASE"):
+    for command in ("WORDMARKER_BUTTON_BASE",):
         assert command in draw_filter
+    for command in ("CURL_SYNTAX_BUTTON", "RAINBOW_BRACKET_BUTTON", "CODEFOLD_BUTTON",
+                    "REALTIME_FILTER_BUTTON"):
+        assert command not in draw_filter
     assert "WORDMARKER_PREVIOUS_BUTTON" not in draw_filter
     assert "WORDMARKER_NEXT_BUTTON" not in draw_filter
     assert "WORDMARKER_OVERFLOW_BUTTON" in draw_filter
@@ -124,7 +129,7 @@ def check_toolbar_wiring() -> None:
                   "RealtimeFilter", "CodeFolding"):
         assert f"enhancementtoolbar::Group::{group}" in toolbar
     assert "buttons[3].idCommand = CODEFOLD_BUTTON" in toolbar
-    assert "buttons[3].fsStyle = BTNS_CHECK | BTNS_AUTOSIZE | BTNS_SHOWTEXT" in toolbar
+    assert "buttons[3].fsStyle = BTNS_CHECK | BTNS_AUTOSIZE;" in toolbar
     assert "buttons[4].idCommand = REALTIME_FILTER_BUTTON" in toolbar
     assert "buttons[6].idCommand = WORDMARKER_PREVIOUS_BUTTON" in toolbar
     assert toolbar.index('labels.append(L"折りたたみ")') < toolbar.index('labels.append(L"フィルター")')

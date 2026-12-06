@@ -32,6 +32,7 @@
 
 #include <algorithm>
 #include <cwchar>
+#include <utility>
 
 namespace {
 constexpr UINT WORDMARKER_BUTTON_BASE = 0x7D00;
@@ -131,9 +132,7 @@ HBITMAP CreateMarkerSwatchBitmap(COLORREF color, int width, int height)
 
 bool IsCustomDrawEnhancementButton(UINT command)
 {
-	return command == CURL_SYNTAX_BUTTON || command == RAINBOW_BRACKET_BUTTON ||
-		command == CODEFOLD_BUTTON || command == REALTIME_FILTER_BUTTON ||
-		(command >= WORDMARKER_BUTTON_BASE && command <= WORDMARKER_OVERFLOW_BUTTON);
+	return (command >= WORDMARKER_BUTTON_BASE && command <= WORDMARKER_OVERFLOW_BUTTON);
 }
 
 
@@ -268,58 +267,47 @@ bool CMainToolBar::HandleEnhancementToolbarNotify(NMHDR* header, LRESULT* result
 
 	NMTBCUSTOMDRAW buttonDraw = *customDraw;
 	buttonDraw.nmcd.dwItemSpec = command;
-	// Draw every enhancement button in this same item-paint pass. Mixing native
-	// painting with a later WM_PAINT/GetDC overlay made hover redraws race the
-	// checked/hot state and caused the centered feature labels to flicker/jump.
+	// Custom marker controls are drawn in the toolbar's item-paint pass so their
+	// checked/hot state stays synchronized with the native control repaint.
 	DrawCustomEnhancementButton(m_hwndEnhancementToolBar, &buttonDraw);
 	*result = CDRF_SKIPDEFAULT;
 	return true;
 }
 
-bool CMainToolBar::HandleEnhancementToolbarDrawItem(DRAWITEMSTRUCT* drawItem)
+void CMainToolBar::DrawEnhancementToolbarText()
 {
-	if (!drawItem || drawItem->hwndItem != m_hwndEnhancementToolBar ||
-		!::IsWindow(m_hwndEnhancementToolBar)) return false;
-
-	const UINT command = static_cast<UINT>(drawItem->itemID);
-	const WCHAR* label = nullptr;
-	switch (command) {
-	case CURL_SYNTAX_BUTTON: label = L"構文チェック"; break;
-	case RAINBOW_BRACKET_BUTTON: label = L"括弧色"; break;
-	case CODEFOLD_BUTTON: label = L"折りたたみ"; break;
-	case REALTIME_FILTER_BUTTON: label = L"フィルター"; break;
-	default: return false;
+	if (!::IsWindow(m_hwndEnhancementToolBar)) return;
+	HDC dc = ::GetDC(m_hwndEnhancementToolBar);
+	if (!dc) return;
+	const int saved = ::SaveDC(dc);
+	if (!saved) {
+		::ReleaseDC(m_hwndEnhancementToolBar, dc);
+		return;
 	}
-
-	const bool checked = (drawItem->itemState & ODS_CHECKED) != 0;
-	const bool pressed = (drawItem->itemState & ODS_SELECTED) != 0;
-	const bool hot = (drawItem->itemState & ODS_HOTLIGHT) != 0;
-	const bool latched = checked && command != REALTIME_FILTER_BUTTON;
-	const bool sunken = latched || pressed;
-	if (latched || pressed || hot) {
-		HBRUSH brush = ::CreateSolidBrush(::GetSysColor(COLOR_BTNFACE));
-		if (brush) {
-			RECT backgroundRect = drawItem->rcItem;
-			::InflateRect(&backgroundRect, -1, -1);
-			::FillRect(drawItem->hDC, &backgroundRect, brush);
-			::DeleteObject(brush);
+	const HFONT font = reinterpret_cast<HFONT>(::SendMessage(m_hwndEnhancementToolBar, WM_GETFONT, 0, 0));
+	if (font) ::SelectObject(dc, font);
+	::SetBkMode(dc, TRANSPARENT);
+	::SetTextColor(dc, RGB(0, 0, 0));
+	const std::pair<UINT, const WCHAR*> labels[] = {
+		{ CURL_SYNTAX_BUTTON, L"構文チェック" },
+		{ RAINBOW_BRACKET_BUTTON, L"括弧色" },
+		{ CODEFOLD_BUTTON, L"折りたたみ" },
+		{ REALTIME_FILTER_BUTTON, L"フィルター" },
+	};
+	for (const auto& [command, label] : labels) {
+		const LRESULT state = ::SendMessage(m_hwndEnhancementToolBar, TB_GETSTATE, command, 0);
+		if (state == -1 || (state & TBSTATE_HIDDEN) != 0) continue;
+		const int index = static_cast<int>(::SendMessage(m_hwndEnhancementToolBar,
+			TB_COMMANDTOINDEX, command, 0));
+		RECT item{};
+		if (index >= 0 && ::SendMessage(m_hwndEnhancementToolBar, TB_GETITEMRECT,
+			index, reinterpret_cast<LPARAM>(&item))) {
+			::DrawTextW(dc, label, -1, &item,
+				DT_CENTER | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX);
 		}
-		RECT edgeRect = drawItem->rcItem;
-		::DrawEdge(drawItem->hDC, &edgeRect, sunken ? EDGE_SUNKEN : EDGE_RAISED, BF_RECT);
 	}
-
-	const int saved = ::SaveDC(drawItem->hDC);
-	if (saved) {
-		const HFONT font = reinterpret_cast<HFONT>(::SendMessage(m_hwndEnhancementToolBar, WM_GETFONT, 0, 0));
-		if (font) ::SelectObject(drawItem->hDC, font);
-		::SetBkMode(drawItem->hDC, TRANSPARENT);
-		::SetTextColor(drawItem->hDC, RGB(0, 0, 0));
-		RECT textRect = drawItem->rcItem;
-		::DrawTextW(drawItem->hDC, label, -1, &textRect,
-			DT_CENTER | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX);
-		::RestoreDC(drawItem->hDC, saved);
-	}
-	return true;
+	::RestoreDC(dc, saved);
+	::ReleaseDC(m_hwndEnhancementToolBar, dc);
 }
 
 CMainToolBar::CMainToolBar(CEditWnd* pOwner)
@@ -560,6 +548,9 @@ LRESULT CALLBACK CMainToolBar::ToolBarWndProc(HWND hWnd, UINT msg, WPARAM wParam
 		break;
 	}
 	const LRESULT result = ::DefSubclassProc(hWnd, msg, wParam, lParam);
+	if (self && hWnd == self->m_hwndEnhancementToolBar && msg == WM_PAINT) {
+		self->DrawEnhancementToolbarText();
+	}
 	if (self && hWnd != self->m_hwndEnhancementToolBar &&
 		(msg == WM_SIZE || msg == WM_WINDOWPOSCHANGED || msg == WM_SHOWWINDOW)) {
 		self->LayoutMarkerControls();
@@ -1356,22 +1347,22 @@ void CMainToolBar::RefreshCurlSyntaxControl()
 		buttons[1].iBitmap = I_IMAGENONE;
 		buttons[1].idCommand = CURL_SYNTAX_BUTTON;
 		buttons[1].fsState = TBSTATE_ENABLED;
-		buttons[1].fsStyle = BTNS_CHECK | BTNS_AUTOSIZE | BTNS_SHOWTEXT | BTNS_OWNERDRAW;
+		buttons[1].fsStyle = BTNS_CHECK | BTNS_AUTOSIZE;
 		buttons[1].iString = stringBase;
 		buttons[2].iBitmap = I_IMAGENONE;
 		buttons[2].idCommand = RAINBOW_BRACKET_BUTTON;
 		buttons[2].fsState = TBSTATE_ENABLED;
-		buttons[2].fsStyle = BTNS_CHECK | BTNS_AUTOSIZE | BTNS_SHOWTEXT | BTNS_OWNERDRAW;
+		buttons[2].fsStyle = BTNS_CHECK | BTNS_AUTOSIZE;
 		buttons[2].iString = stringBase + 1;
 		buttons[3].iBitmap = I_IMAGENONE;
 		buttons[3].idCommand = CODEFOLD_BUTTON;
 		buttons[3].fsState = TBSTATE_ENABLED;
-		buttons[3].fsStyle = BTNS_CHECK | BTNS_AUTOSIZE | BTNS_SHOWTEXT | BTNS_OWNERDRAW;
+		buttons[3].fsStyle = BTNS_CHECK | BTNS_AUTOSIZE;
 		buttons[3].iString = stringBase + 2;
 		buttons[4].iBitmap = I_IMAGENONE;
 		buttons[4].idCommand = REALTIME_FILTER_BUTTON;
 		buttons[4].fsState = TBSTATE_ENABLED;
-		buttons[4].fsStyle = BTNS_CHECK | BTNS_AUTOSIZE | BTNS_SHOWTEXT | BTNS_OWNERDRAW;
+		buttons[4].fsStyle = BTNS_CHECK | BTNS_AUTOSIZE;
 		buttons[4].iString = stringBase + 3;
 		buttons[5].iBitmap = DpiScaleX(3);
 		buttons[5].fsStyle = BTNS_SEP;
@@ -1393,7 +1384,7 @@ void CMainToolBar::RefreshCurlSyntaxControl()
 		if (measureDc) {
 			const HFONT font = reinterpret_cast<HFONT>(::SendMessage(m_hwndEnhancementToolBar, WM_GETFONT, 0, 0));
 			const HGDIOBJ oldFont = font ? ::SelectObject(measureDc, font) : nullptr;
-			const auto setOwnerDrawButtonWidth = [this, measureDc](UINT command, const WCHAR* text) {
+			const auto setTextButtonWidth = [this, measureDc](UINT command, const WCHAR* text) {
 				SIZE extent{};
 				if (!::GetTextExtentPoint32W(measureDc, text, static_cast<int>(std::wcslen(text)), &extent)) return;
 				TBBUTTONINFO info{};
@@ -1403,10 +1394,10 @@ void CMainToolBar::RefreshCurlSyntaxControl()
 				::SendMessage(m_hwndEnhancementToolBar, TB_SETBUTTONINFO, command,
 					reinterpret_cast<LPARAM>(&info));
 			};
-			setOwnerDrawButtonWidth(CURL_SYNTAX_BUTTON, L"構文チェック");
-			setOwnerDrawButtonWidth(RAINBOW_BRACKET_BUTTON, L"括弧色");
-			setOwnerDrawButtonWidth(CODEFOLD_BUTTON, L"折りたたみ");
-			setOwnerDrawButtonWidth(REALTIME_FILTER_BUTTON, L"フィルター");
+			setTextButtonWidth(CURL_SYNTAX_BUTTON, L"構文チェック");
+			setTextButtonWidth(RAINBOW_BRACKET_BUTTON, L"括弧色");
+			setTextButtonWidth(CODEFOLD_BUTTON, L"折りたたみ");
+			setTextButtonWidth(REALTIME_FILTER_BUTTON, L"フィルター");
 			if (oldFont) ::SelectObject(measureDc, oldFont);
 			::ReleaseDC(m_hwndEnhancementToolBar, measureDc);
 		}
