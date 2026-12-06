@@ -428,16 +428,14 @@ void CEditView::DrawBracketPair( bool bDraw )
 									}
 								}else if( m_bBracketPairPaintInProgress ){
 									RECT intersection{};
-									if( ::IntersectRect( &intersection, &m_rcBracketPairPaintArea, &box ) ){
-										m_bRainbowBracketPairBoxDrawn = drawRainbowPairBox( box );
-									}
+									if( ::IntersectRect( &intersection, &m_rcBracketPairPaintArea, &box ) )
+									m_bRainbowBracketPairBoxDrawn = drawRainbowPairBox( box );
 								}
-				}
-			}
-					}
-				}
+							}
 							}
 						}
+					}
+				}
 			const bool caretOpens = caretBracket == L'(' || caretBracket == L'[' || caretBracket == L'{';
 			const bool pairOpens = pairBracket == L'(' || pairBracket == L'[' || pairBracket == L'{';
 			if( caretOpens != pairOpens ){
