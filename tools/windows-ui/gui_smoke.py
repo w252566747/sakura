@@ -207,7 +207,27 @@ def main() -> int:
             ctypes.cast(ctypes.byref(rect), ctypes.c_void_p).value,
         )  # TB_GETITEMRECT
         if not result:
-            raise AssertionError(f"TB_GETITEMRECT failed for toolbar button {index}")
+            # TB_GETITEMRECT can fail for a toolbar whose parent constrains the
+            # row height after TB_AUTOSIZE. Fall back to the accessibility rect,
+            # intersected with the actual client area so tests only target
+            # pixels that Windows can display and receive.
+            item = toolbar.button(index).rectangle()
+            client = win32gui.GetClientRect(toolbar.handle)
+            bounds = win32gui.GetWindowRect(toolbar.handle)
+            if (0 <= item.left < item.right and 0 <= item.top < item.bottom and
+                    item.left < client[2] and item.top < client[3]):
+                left = max(0, item.left)
+                top = max(0, item.top)
+                right = min(client[2], item.right)
+                bottom = min(client[3], item.bottom)
+                if left < right and top < bottom:
+                    return (left, top, right, bottom)
+            raise AssertionError(
+                f"TB_GETITEMRECT and accessibility bounds failed for toolbar button {index}: "
+                f"message result={result}, accessibility="
+                f"{(item.left, item.top, item.right, item.bottom)!r}, "
+                f"client={client!r}, window={bounds!r}"
+            )
         return (rect.left, rect.top, rect.right, rect.bottom)
 
     def toolbar_button_screen_rect(toolbar, index: int) -> tuple[int, int, int, int]:
