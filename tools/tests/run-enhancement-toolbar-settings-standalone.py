@@ -40,6 +40,15 @@ def check_toolbar_wiring() -> None:
     assert "*result = CDRF_SKIPDEFAULT;" in notify_draw
     assert "CDRF_DODEFAULT" not in notify_draw
     assert "DrawCustomEnhancementButton(HWND toolbar, NMTBCUSTOMDRAW* customDraw)" in toolbar
+    centered_draw = toolbar.split("const bool centeredTextOnly =", 1)[1].split(
+        "const HIMAGELIST imageList", 1)[0]
+    centered_label_draw = toolbar.split("if (centeredTextOnly) {", 1)[1].split(
+        "} else {", 1)[0]
+    assert "TB_GETITEMRECT, index" in centered_label_draw
+    assert "::OffsetRect(&centeredRect, offsetX, offsetY)" in centered_label_draw
+    assert "DrawTextW(customDraw->nmcd.hdc, label.c_str(), static_cast<int>(label.size()), &centeredRect," in centered_label_draw
+    for command in ("CURL_SYNTAX_BUTTON", "RAINBOW_BRACKET_BUTTON", "CODEFOLD_BUTTON", "REALTIME_FILTER_BUTTON"):
+        assert command in centered_draw
     assert "AddEnhancementButtonCenteringPadding" not in toolbar
 
     assert "AUTOMATIC_HIGHLIGHT_COLOR" in toolbar

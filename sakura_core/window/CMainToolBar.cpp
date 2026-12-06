@@ -217,7 +217,18 @@ void DrawCustomEnhancementButton(HWND toolbar, NMTBCUSTOMDRAW* customDraw)
 			::SetTextColor(customDraw->nmcd.hdc,
 				GetToolbarTextColor());
 			if (centeredTextOnly) {
-				::DrawTextW(customDraw->nmcd.hdc, label.c_str(), static_cast<int>(label.size()), &rect,
+				RECT centeredRect = rect;
+				RECT itemRect{};
+				if (::SendMessage(toolbar, TB_GETITEMRECT, index, reinterpret_cast<LPARAM>(&itemRect))) {
+					// NM_CUSTOMDRAW::rc is inset by the common control on Win32.
+					// Center against the actual toolbar item bounds, not that inset rect.
+					const int offsetX = ((itemRect.left + itemRect.right) -
+						(centeredRect.left + centeredRect.right)) / 2;
+					const int offsetY = ((itemRect.top + itemRect.bottom) -
+						(centeredRect.top + centeredRect.bottom)) / 2;
+					::OffsetRect(&centeredRect, offsetX, offsetY);
+				}
+				::DrawTextW(customDraw->nmcd.hdc, label.c_str(), static_cast<int>(label.size()), &centeredRect,
 					DT_CENTER | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX);
 			} else {
 				::DrawTextW(customDraw->nmcd.hdc, label.c_str(), static_cast<int>(label.size()), &textRect,
