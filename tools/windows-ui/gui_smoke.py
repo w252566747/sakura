@@ -135,6 +135,7 @@ def main() -> int:
     screen_height = win32api.GetSystemMetrics(1)
     evidence["screen_resolution"] = [screen_width, screen_height]
     steps: list[dict[str, object]] = evidence["steps"]  # type: ignore[assignment]
+    toolbar_label_failures: list[str] = []
 
     def record(name: str, **values: object) -> None:
         steps.append({"step": name, "result": "passed", **values})
@@ -490,11 +491,11 @@ def main() -> int:
                     f"command=0x{command_id:04X} box={box!r} crop={crop.size!r} "
                     f"png_base64={base64.b64encode(crop_png.getvalue()).decode('ascii')}"
                 )
-                raise AssertionError(
-                    f"toolbar text is not centered for 0x{command_id:04X}: "
-                    f"text_center={text_center!r}, button_center={button_center!r}"
+                toolbar_label_failures.append(
+                    f"0x{command_id:04X}: text_center={text_center!r}, "
+                    f"button_center={button_center!r}"
                 )
-            return {"text_center": text_center, "button_center": button_center}
+            return {"text_center": text_center, "button_center": button_center, "centered": centered}
 
         other_centered_labels = {
             "curl_syntax": assert_centered_toolbar_label(0x7CFF, "01-curl-syntax-button.png"),
@@ -2504,6 +2505,10 @@ def main() -> int:
                filter_condition_preserved=True, source_bytes_preserved=True)
         window.close()
         app.wait_for_process_exit(timeout=20)
+        if toolbar_label_failures:
+            steps.append({"step": "toolbar_labels_centered", "result": "failed",
+                          "failures": toolbar_label_failures})
+            raise AssertionError("toolbar labels are off-center: " + "; ".join(toolbar_label_failures))
         evidence["status"] = "passed"
         return 0
     except Exception as exc:  # retain failure evidence from the real runner
