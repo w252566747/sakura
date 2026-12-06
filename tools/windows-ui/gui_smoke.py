@@ -192,8 +192,11 @@ def main() -> int:
         for child in window.descendants():
             if child.class_name() != "ToolbarWindow32" or not child.is_visible():
                 continue
+            count = int(child.send_message(0x418))  # TB_BUTTONCOUNT
+            if count <= 0:
+                continue
             index = int(child.send_message(0x419, command_id))  # TB_COMMANDTOINDEX
-            if index >= 0:
+            if 0 <= index < count:
                 return child, index
         return None
 
@@ -430,7 +433,9 @@ def main() -> int:
         for child in window.descendants():
             if child.class_name() != "ToolbarWindow32" or not child.is_visible():
                 continue
-            if int(child.send_message(0x419, 0x7CFD)) >= 0:  # TB_COMMANDTOINDEX
+            count = int(child.send_message(0x418))  # TB_BUTTONCOUNT
+            index = int(child.send_message(0x419, 0x7CFD))  # TB_COMMANDTOINDEX
+            if count > 0 and 0 <= index < count:
                 enhancement_toolbar = child
                 break
         if enhancement_toolbar is None:
