@@ -135,58 +135,9 @@ bool IsCustomDrawEnhancementButton(UINT command)
 		(command >= WORDMARKER_BUTTON_BASE && command <= WORDMARKER_OVERFLOW_BUTTON);
 }
 
-bool IsCenteredTextEnhancementButton(UINT command)
-{
-	return command == CURL_SYNTAX_BUTTON || command == RAINBOW_BRACKET_BUTTON ||
-		command == CODEFOLD_BUTTON || command == REALTIME_FILTER_BUTTON;
-}
-
 COLORREF GetToolbarTextColor()
 {
 	return RGB(0, 0, 0);
-}
-
-void DrawCenteredTextEnhancementButtons(HWND toolbar)
-{
-	if (!::IsWindow(toolbar)) return;
-	HDC dc = ::GetDC(toolbar);
-	if (!dc) return;
-	const HFONT font = reinterpret_cast<HFONT>(::SendMessage(toolbar, WM_GETFONT, 0, 0));
-	const int saved = ::SaveDC(dc);
-	if (saved) {
-		if (font) ::SelectObject(dc, font);
-		::SetBkMode(dc, TRANSPARENT);
-		for (const UINT command : { CURL_SYNTAX_BUTTON, RAINBOW_BRACKET_BUTTON,
-			CODEFOLD_BUTTON, REALTIME_FILTER_BUTTON }) {
-			const int index = static_cast<int>(::SendMessage(toolbar, TB_COMMANDTOINDEX, command, 0));
-			if (index < 0) continue;
-			RECT rect{};
-			if (!::SendMessage(toolbar, TB_GETITEMRECT, index, reinterpret_cast<LPARAM>(&rect))) continue;
-
-			const bool checked = (::SendMessage(toolbar, TB_ISBUTTONCHECKED, command, 0) & 0x01) != 0;
-			const bool pressed = (::SendMessage(toolbar, TB_ISBUTTONPRESSED, command, 0) & 0x01) != 0;
-			const bool hot = static_cast<int>(::SendMessage(toolbar, TB_GETHOTITEM, 0, 0)) == index;
-			const bool sunken = pressed || (checked && command != REALTIME_FILTER_BUTTON);
-			RECT interior = rect;
-			::InflateRect(&interior, -1, -1);
-			::FillRect(dc, &interior, ::GetSysColorBrush(COLOR_BTNFACE));
-			if (sunken || hot) {
-				RECT edge = rect;
-				::DrawEdge(dc, &edge, sunken ? EDGE_SUNKEN : EDGE_RAISED, BF_RECT);
-			}
-
-			wchar_t label[256]{};
-			const LRESULT length = ::SendMessageW(toolbar, TB_GETBUTTONTEXTW, command,
-				reinterpret_cast<LPARAM>(label));
-			if (length <= 0) continue;
-			::SetTextColor(dc, GetToolbarTextColor());
-			RECT textRect = rect;
-			::DrawTextW(dc, label, static_cast<int>(length), &textRect,
-				DT_CENTER | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX);
-		}
-		::RestoreDC(dc, saved);
-	}
-	::ReleaseDC(toolbar, dc);
 }
 
 void DrawCustomEnhancementButton(HWND toolbar, NMTBCUSTOMDRAW* customDraw)
@@ -308,12 +259,9 @@ bool CMainToolBar::HandleEnhancementToolbarNotify(NMHDR* header, LRESULT* result
 
 	NMTBCUSTOMDRAW buttonDraw = *customDraw;
 	buttonDraw.nmcd.dwItemSpec = command;
-	if (IsCenteredTextEnhancementButton(command)) {
-		// Keep native layout and hit targets. The toolbar subclass redraws these
-		// four labels after native painting using TB_GETITEMRECT client bounds.
-		*result = CDRF_DODEFAULT;
-		return true;
-	}
+	// Draw every enhancement button in this same item-paint pass. Mixing native
+	// painting with a later WM_PAINT/GetDC overlay made hover redraws race the
+	// checked/hot state and caused the centered feature labels to flicker/jump.
 	DrawCustomEnhancementButton(m_hwndEnhancementToolBar, &buttonDraw);
 	*result = CDRF_SKIPDEFAULT;
 	return true;
@@ -380,13 +328,6 @@ LRESULT CALLBACK CMainToolBar::ToolBarWndProc(HWND hWnd, UINT msg, WPARAM wParam
 {
 	auto* self = reinterpret_cast<CMainToolBar*>(dwRefData);
 	switch (msg) {
-	case WM_PAINT:
-		if (self && hWnd == self->m_hwndEnhancementToolBar) {
-			const LRESULT result = ::DefSubclassProc(hWnd, msg, wParam, lParam);
-			DrawCenteredTextEnhancementButtons(hWnd);
-			return result;
-		}
-		break;
 	case WM_NOTIFY:
 		if (self && hWnd == self->m_pOwner->GetHwnd() && lParam != 0) {
 			auto* header = reinterpret_cast<NMHDR*>(lParam);

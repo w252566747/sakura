@@ -48,22 +48,15 @@ def check_toolbar_wiring() -> None:
     assert "COLORREF GetToolbarTextColor()" in toolbar
     assert "return RGB(0, 0, 0);" in toolbar
     assert "DT_CENTER | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX" in centered_draw
-    centered_paint = toolbar.split("void DrawCenteredTextEnhancementButtons(HWND toolbar)", 1)[1].split(
-        "void DrawCustomEnhancementButton", 1
-    )[0]
-    assert "::GetDC(toolbar)" in centered_paint
-    assert "TB_GETITEMRECT, index" in centered_paint
-    assert "GetToolbarTextColor()" in centered_paint
-    assert "DrawTextW(dc, label" in centered_paint
-    assert "OffsetRect" not in centered_paint
-    assert "DrawCenteredTextEnhancementButtons(hWnd);" in toolbar
-    assert "case WM_PAINT:" in toolbar
-    assert "*result = CDRF_DODEFAULT;" in toolbar
+    assert "DrawCenteredTextEnhancementButtons" not in toolbar
+    assert "::GetDC(toolbar)" not in toolbar
+    assert "DrawCenteredTextEnhancementButtons(hWnd);" not in toolbar
+    assert "case WM_PAINT:" not in toolbar
     notify_draw = toolbar.split("bool CMainToolBar::HandleEnhancementToolbarNotify", 1)[1].split(
         "CMainToolBar::CMainToolBar", 1)[0]
-    assert "IsCenteredTextEnhancementButton(command)" in notify_draw
     assert "DrawCustomEnhancementButton(m_hwndEnhancementToolBar, &buttonDraw);" in notify_draw
     assert "*result = CDRF_SKIPDEFAULT;" in notify_draw
+    assert "*result = CDRF_DODEFAULT;" not in notify_draw
     assert "GetTextExtentPoint32W" not in centered_draw
     assert "TextOutW(customDraw->nmcd.hdc" not in centered_draw
     assert "opticalCenterOffset" not in toolbar
