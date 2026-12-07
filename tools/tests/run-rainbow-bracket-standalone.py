@@ -53,7 +53,7 @@ def check_ui_and_persistence_wiring() -> None:
     assert "m_bRainbowBracketPairBoxEraseInProgress" not in bracket_view
     assert "m_aRainbowBracketPairBoxesPendingErase" not in bracket_view
     assert "m_aRainbowBracketPairBoxesPendingErase" not in (ROOT / "sakura_core/view/CEditView.h").read_text(encoding="utf-8-sig")
-    assert "RDW_INVALIDATE | RDW_UPDATENOW | RDW_NOCHILDREN" not in bracket_view
+    assert "RDW_INVALIDATE | RDW_UPDATENOW | RDW_NOCHILDREN" in bracket_view
     box_draw = bracket_view.split("if( m_bBracketPairPaintInProgress )", 1)[1].split(
         "const bool caretOpens", 1
     )[0]

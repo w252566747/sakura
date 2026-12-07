@@ -447,6 +447,8 @@ void CEditView::DrawBracketPair( bool bDraw )
 										GetTextArea().GetAreaLeft(), GetTextArea().GetAreaRight() );
 										::InvalidateRect( GetHwnd(), &dirtyRect, FALSE );
 									m_bRainbowBracketPairBoxDrawn = false;
+									::RedrawWindow( GetHwnd(), &dirtyRect, nullptr,
+										RDW_INVALIDATE | RDW_UPDATENOW | RDW_NOCHILDREN );
 								}
 							}
 							}
