@@ -384,6 +384,12 @@ def main() -> int:
             win32clipboard.CloseClipboard()
         win32gui.SendMessage(owner_hwnd, win32con.WM_COMMAND, 30602, 0)  # F_COPY
 
+    def black_frame_pixels(image, box):
+        return sum(
+            1 for red, green, blue in image.convert("RGB").crop(box).getdata()
+            if max(red, green, blue) < 40
+        )
+
     def run_bracket_pair_smoke() -> None:
         nonlocal app
         bracket_sample = output / "gui-smoke-bracket-box.cpp"
@@ -418,12 +424,6 @@ def main() -> int:
         # Include either bracket glyph in each line so the test stays valid if
         # the paired half is the left or right character.
         pair_boxes = ((28, 82, 64, 104), (28, 114, 64, 136), (28, 146, 64, 168))
-
-        def black_frame_pixels(image, box):
-            return sum(
-                1 for red, green, blue in image.convert("RGB").crop(box).getdata()
-                if max(red, green, blue) < 40
-            )
 
         def changed_black_rows(image):
             baseline_rgb = bracket_box_baseline.convert("RGB")
