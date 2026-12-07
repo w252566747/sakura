@@ -1926,12 +1926,18 @@ def main() -> int:
         if not (toolbar_state(bracket_toolbar, 0x7CFD) & 0x01):
             click_toolbar_button(bracket_toolbar, bracket_index)
         time.sleep(0.3)
-        window.click_input(coords=(44, 140))  # Move to a line with no brackets for the baseline.
-        window.type_keys("{HOME}")
+        window.click_input(coords=(44, 174))  # The final fixture line contains no brackets.
+        window.type_keys("{END}")
+        win32gui.RedrawWindow(
+            window.handle, None, None,
+            win32con.RDW_INVALIDATE | win32con.RDW_UPDATENOW | win32con.RDW_ALLCHILDREN,
+        )
         time.sleep(0.2)
         bracket_box_baseline = window.capture_as_image()
         pair_clicks = ((44, 92), (44, 124), (44, 156))
-        pair_boxes = ((28, 88, 46, 110), (28, 120, 46, 142), (28, 152, 46, 174))
+        # Include either bracket glyph in each line so the test stays valid if
+        # the paired half is the left or right character.
+        pair_boxes = ((28, 88, 64, 110), (28, 120, 64, 142), (28, 152, 64, 174))
 
         def black_frame_pixels(image, box):
             return sum(
@@ -1945,6 +1951,7 @@ def main() -> int:
             window.click_input(coords=pair_clicks[selected_pair])
             time.sleep(0.25)
             pair_image = window.capture_as_image()
+            pair_image.save(output / f"bracket-pair-{len(pair_switch_results) + 1}.png")
             active_pixels = [
                 black_frame_pixels(pair_image, box) - baseline
                 for box, baseline in zip(pair_boxes, baseline_frame_pixels)
