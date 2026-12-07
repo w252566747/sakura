@@ -2325,6 +2325,7 @@ def main() -> int:
                 "CSV table did not display three source rows and the row-number plus two data columns: "
                 f"rows={csv_row_count}, columns={csv_column_count}"
             )
+        csv_table_hwnd = csv_tables[0].handle
         csv_dialog.capture_as_image().save(output / "20-csv-table.png")
         if csv_sample.read_bytes() != csv_original:
             raise AssertionError("opening the CSV table rewrote the source document")
@@ -2386,14 +2387,9 @@ def main() -> int:
         csv_tabs.select(0)
         toggle_button.click_input()
         deadline = time.time() + 5
-        list_views_after_toggle = csv_tables
-        while time.time() < deadline:
-            list_views_after_toggle = [child for child in window.descendants()
-                                       if child.class_name() == "SysListView32" and child.is_visible()]
-            if len(list_views_after_toggle) < len(csv_tables):
-                break
+        while time.time() < deadline and win32gui.IsWindow(csv_table_hwnd) and win32gui.IsWindowVisible(csv_table_hwnd):
             time.sleep(0.1)
-        if len(list_views_after_toggle) >= len(csv_tables):
+        if win32gui.IsWindow(csv_table_hwnd) and win32gui.IsWindowVisible(csv_table_hwnd):
             raise AssertionError("CSV table toggle did not restore the text editor")
         if csv_sample.read_bytes() != csv_original:
             raise AssertionError("leaving CSV table mode rewrote the source document")
