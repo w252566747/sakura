@@ -112,9 +112,9 @@ TextEditPatch CSVTableModel::PrepareCellEdit(std::size_t dataRow, std::size_t co
 	return { range.begin, range.length, *serialized, true, DocumentVersion() };
 }
 
-TextEditPatch CSVTableModel::PrepareAppendRow(const std::vector<std::wstring>& values) const
+TextEditPatch CSVTableModel::PrepareInsertRow(std::size_t dataRow, const std::vector<std::wstring>& values) const
 {
-	if (!m_snapshot) return {};
+	if (!m_snapshot || dataRow > RowCount()) return {};
 	if (std::any_of(m_snapshot->Parsed().errors.begin(), m_snapshot->Parsed().errors.end(), [](const ParseError& error) {
 		return error.code == ErrorCode::UnclosedQuote;
 	})) return {};
@@ -140,9 +140,20 @@ TextEditPatch CSVTableModel::PrepareAppendRow(const std::vector<std::wstring>& v
 			break;
 		}
 	}
+	if (dataRow < RowCount()) {
+		const Record* target = RecordAtDataRow(dataRow);
+		if (!target || target->malformed || target->rawBegin > text.size()) return {};
+		row.append(lineEnding);
+		return { target->rawBegin, 0, std::move(row), true, DocumentVersion() };
+	}
 	if (!text.empty() && text.back() != L'\r' && text.back() != L'\n') row.insert(0, lineEnding);
 	if (row.empty()) row = lineEnding;
 	return { text.size(), 0, std::move(row), true, DocumentVersion() };
+}
+
+TextEditPatch CSVTableModel::PrepareAppendRow(const std::vector<std::wstring>& values) const
+{
+	return PrepareInsertRow(RowCount(), values);
 }
 
 TextEditPatch CSVTableModel::PrepareDeleteRow(std::size_t dataRow) const noexcept
@@ -151,24 +162,40 @@ TextEditPatch CSVTableModel::PrepareDeleteRow(std::size_t dataRow) const noexcep
 	return record ? TextEditPatch{ record->rawBegin, record->rawLength, {}, true, DocumentVersion() } : TextEditPatch{};
 }
 
-TextEditBatch CSVTableModel::PrepareAppendColumn() const
+TextEditBatch CSVTableModel::PrepareInsertColumn(std::size_t column) const
 {
 	TextEditBatch patches;
-	if (!m_snapshot) return patches;
+	if (!m_snapshot || column > ColumnCount()) return patches;
 	const auto& records = m_snapshot->Parsed().records;
 	patches.reserve(records.size());
 	const std::wstring_view text = m_snapshot->Text();
 	for (const Record& record : records) {
 		if (record.malformed || record.rawBegin > text.size() || record.rawLength > text.size() - record.rawBegin) return {};
-		std::size_t end = record.rawBegin + record.rawLength;
-		if (end > record.rawBegin && text[end - 1] == L'\n') --end;
-		if (end > record.rawBegin && text[end - 1] == L'\r') --end;
-		patches.push_back({ end, 0, std::wstring(1, m_snapshot->Options().delimiter), true, DocumentVersion() });
+		std::size_t contentEnd = record.rawBegin + record.rawLength;
+		if (contentEnd > record.rawBegin && text[contentEnd - 1] == L'\n') --contentEnd;
+		if (contentEnd > record.rawBegin && text[contentEnd - 1] == L'\r') --contentEnd;
+		if (contentEnd < record.rawBegin || contentEnd > text.size()) return {};
+		std::size_t insertAt = contentEnd;
+		std::size_t delimiterCount = 1;
+		if (column < record.fieldCount) {
+			const Field* field = m_snapshot->Parsed().FieldAt(record, column);
+			if (!field) return {};
+			insertAt = field->rawBegin;
+		} else if (column > record.fieldCount) {
+			delimiterCount = column - record.fieldCount + 1;
+		}
+		patches.push_back({ insertAt, 0,
+			std::wstring(delimiterCount, m_snapshot->Options().delimiter), true, DocumentVersion() });
 	}
 	std::sort(patches.begin(), patches.end(), [](const TextEditPatch& lhs, const TextEditPatch& rhs) {
 		return lhs.begin > rhs.begin;
 	});
 	return patches;
+}
+
+TextEditBatch CSVTableModel::PrepareAppendColumn() const
+{
+	return PrepareInsertColumn(ColumnCount());
 }
 
 TextEditBatch CSVTableModel::PrepareDeleteColumn(std::size_t column) const

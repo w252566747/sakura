@@ -317,6 +317,9 @@ public:
 	void SetCSVDelimiter(wchar_t delimiter, bool autoDetect);
 	void ToggleCSVHeader();
 	void AutoSizeCSVTableColumns();
+	void ShowCSVOperationsDialog();
+	void RefreshCSVOperationsDialog();
+	void HandleCSVOperationsCommand(WORD command);
 	void ShowCSVColumnMenuForCurrentColumn();
 	void ShowCSVTableEditMenu();
 	void UpdateCSVSelectionStatistics();
@@ -540,6 +543,7 @@ private:
 	bool m_bCSVTableViewOrderIdentity = true;
 	std::uint64_t m_uCSVQueryGeneration = 0;
 	HWND m_hwndCSVTable = nullptr;
+	HWND m_hwndCSVOperationsDialog = nullptr;
 	HWND m_hwndCSVCellEdit = nullptr;
 	std::wstring m_csvTableDisplayText;
 	int m_nCSVEditingRow = -1;

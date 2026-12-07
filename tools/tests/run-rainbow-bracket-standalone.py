@@ -46,6 +46,9 @@ def check_ui_and_persistence_wiring() -> None:
     assert "R2_COPYPEN" in bracket_view
     assert "R2_NOTXORPEN" in bracket_view  # The separate guide line still uses XOR.
     assert "m_bRainbowBracketPairBoxDrawn" in bracket_view
+    assert "m_bRainbowBracketPairBoxEraseInProgress" in bracket_view
+    assert "RDW_INVALIDATE | RDW_UPDATENOW | RDW_NOCHILDREN" in bracket_view
+    assert "!m_bRainbowBracketPairBoxEraseInProgress" in bracket_view
     assert "m_aRainbowBracketPairBoxesPendingErase" not in bracket_view
     assert "m_aRainbowBracketPairBoxesPendingErase" not in (ROOT / "sakura_core/view/CEditView.h").read_text(encoding="utf-8-sig")
     assert "flushPendingRainbowPairBoxes" not in bracket_view

@@ -76,10 +76,16 @@ unsigned CWordMarker::NextColor(const std::vector<unsigned>& palette,
 	};
 	for (const unsigned color : customColors) {
 		const unsigned encoded = EncodeCustomColor(color);
-		if (std::none_of(m_entries.begin(), m_entries.end(), [encoded](const Entry& entry) { return entry.color == encoded; }) &&
-			std::find(unavailableColors.begin(), unavailableColors.end(), color) == unavailableColors.end()) return encoded;
+		const bool alreadyAssigned = std::any_of(m_entries.begin(), m_entries.end(), [color, encoded](const Entry& entry) {
+			return entry.color == encoded || (IsCustomColor(entry.color) && DecodeCustomColor(entry.color) == color);
+		});
+		const bool alreadyUnavailable = std::find(unavailableColors.begin(), unavailableColors.end(), color) != unavailableColors.end() ||
+			std::find(unavailableColors.begin(), unavailableColors.end(), encoded) != unavailableColors.end();
+		if (!alreadyAssigned && !alreadyUnavailable) return encoded;
 	}
-	return EncodeCustomColor(0x00d7f2ff);
+	// A full marker set can consume the complete palette. In that case keep the
+	// current assignment rather than silently duplicating another label's color.
+	return 0;
 }
 
 void CWordMarker::ClearFixed() noexcept

@@ -23,16 +23,8 @@ def check_toolbar_wiring() -> None:
     assert "TB_HIDEBUTTON" in toolbar
     assert "header->code != NM_CUSTOMDRAW" in toolbar
     assert "HandleEnhancementToolbarNotify(header, &customDrawResult)" in toolbar
-    text_draw = toolbar.split("void CMainToolBar::DrawEnhancementToolbarText()", 1)[1].split(
-        "CMainToolBar::CMainToolBar", 1)[0]
-    for label in ("構文チェック", "括弧色", "折りたたみ", "フィルター"):
-        assert f'L"{label}"' in text_draw
-    assert "TB_GETITEMRECT" in text_draw
-    assert "DT_CENTER | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX" in text_draw
-    assert "TBSTATE_CHECKED" in text_draw and "TBSTATE_PRESSED" in text_draw
-    assert "::DrawEdge(dc, &edge, EDGE_SUNKEN, BF_RECT)" in text_draw
-    assert "self->DrawEnhancementToolbarText();" in toolbar
-    assert "msg == WM_PAINT" in toolbar
+    assert "DrawEnhancementToolbarText" not in toolbar
+    assert "self->DrawEnhancementToolbarText();" not in toolbar
     assert "customDraw->nmcd.dwItemSpec < static_cast<UINT_PTR>(buttonCount)" in toolbar
     assert "DrawEnhancementToolbarTextButtons" not in toolbar
     assert "*result = CDRF_NOTIFYITEMDRAW;" in toolbar
@@ -67,8 +59,14 @@ def check_toolbar_wiring() -> None:
     marker_color_handler = toolbar.split("void CMainToolBar::HandleMarkerColorChange(UINT controlId)", 1)[1].split(
         "void CMainToolBar::HandleMarkerControl(UINT controlId)", 1
     )[0]
-    assert "markers.NextColor(palette)" in marker_color_handler
+    assert "markers.NextColor({}, unavailable)" in marker_color_handler
     assert "ChooseColorW" not in marker_color_handler
+    marker_colors = (ROOT / "sakura_core/view/colors/CWordMarker.cpp").read_text(encoding="utf-8-sig")
+    next_color = marker_colors.split("unsigned CWordMarker::NextColor", 1)[1].split("void CWordMarker::ClearFixed", 1)[0]
+    assert "alreadyUnavailable" in next_color
+    assert "return 0;" in next_color
+    assert "COLORREF color = 0;" in marker_color_handler
+    assert "if (nextColor != 0) markers.SetColor(markerIndex, nextColor);" in marker_color_handler
     right_click_handler = toolbar.split("case WM_RBUTTONDOWN:", 1)[1].split(
         "case WM_RBUTTONUP:", 1
     )[0]
@@ -95,8 +93,8 @@ def check_toolbar_wiring() -> None:
     assert "WS_VISIBLE" not in toolbar_style
     text_button_styles = enhancement_create.split("buttons[1].fsStyle =", 1)[1].split("buttons[5].iBitmap", 1)[0]
     assert "BTNS_OWNERDRAW" not in text_button_styles
-    assert "BTNS_SHOWTEXT" not in text_button_styles
-    assert "setTextButtonWidth(CURL_SYNTAX_BUTTON, L\"構文チェック\")" in enhancement_create
+    assert "BTNS_SHOWTEXT" in text_button_styles
+    assert "setTextButtonWidth" not in enhancement_create
     assert "OffsetRect(&textRect, DpiScaleX(1), DpiScaleY(1))" not in toolbar
     assert "OffsetRect(&buttonRect, DpiScaleX(1), DpiScaleY(1))" not in toolbar
     marker_menu = (ROOT / "sakura_core/view/CEditView.cpp").read_text(encoding="utf-8-sig")
@@ -123,7 +121,7 @@ def check_toolbar_wiring() -> None:
         assert command in draw_filter
     for command in ("CURL_SYNTAX_BUTTON", "RAINBOW_BRACKET_BUTTON", "CODEFOLD_BUTTON",
                     "REALTIME_FILTER_BUTTON"):
-        assert command not in draw_filter
+        assert command in draw_filter
     assert "WORDMARKER_PREVIOUS_BUTTON" not in draw_filter
     assert "WORDMARKER_NEXT_BUTTON" not in draw_filter
     assert "WORDMARKER_OVERFLOW_BUTTON" in draw_filter
@@ -131,7 +129,7 @@ def check_toolbar_wiring() -> None:
                   "RealtimeFilter", "CodeFolding"):
         assert f"enhancementtoolbar::Group::{group}" in toolbar
     assert "buttons[3].idCommand = CODEFOLD_BUTTON" in toolbar
-    assert "buttons[3].fsStyle = BTNS_CHECK | BTNS_AUTOSIZE;" in toolbar
+    assert "buttons[3].fsStyle = BTNS_CHECK | BTNS_AUTOSIZE | BTNS_SHOWTEXT;" in toolbar
     assert "buttons[4].idCommand = REALTIME_FILTER_BUTTON" in toolbar
     assert "buttons[6].idCommand = WORDMARKER_PREVIOUS_BUTTON" in toolbar
     assert toolbar.index('labels.append(L"折りたたみ")') < toolbar.index('labels.append(L"フィルター")')
@@ -148,6 +146,37 @@ def check_toolbar_wiring() -> None:
     assert "enhancementtoolbar::Group::MultiCursor" in (ROOT / "sakura_core/prop/CPropCommon.cpp").read_text(encoding="utf-8-sig")
     assert "CODEFOLD_BUTTON = 0x7CF5" in toolbar
     assert "command == CODEFOLD_BUTTON && fromEnhancementToolbar" in toolbar
+
+    edit_window = (ROOT / "sakura_core/window/CEditWnd.cpp").read_text(encoding="utf-8-sig")
+    csv_check = edit_window.split("void CEditWnd::RunCSVCheck()", 1)[1].split(
+        "void CEditWnd::AcceptCSVValidationResult()", 1
+    )[0]
+    assert "if (m_bCSVValidationListActive && m_bCurlSyntaxErrorListVisible)" in csv_check
+    assert "m_bCSVValidationListActive && m_bCurlSyntaxErrorListVisible && !m_bCSVValidationStale" not in csv_check
+    csv_edit_menu = edit_window.split("void CEditWnd::ShowCSVTableContextMenu", 1)[1].split(
+        "void CEditWnd::ShowCSVTableEditMenu()", 1
+    )[0]
+    for label in ("選択行の上に行を挿入", "選択行の下に行を挿入", "末尾に行を追加",
+                  "選択列の左に列を挿入", "選択列の右に列を挿入", "末尾に列を追加"):
+        assert label in csv_edit_menu
+    for label in ("テーブル", "表示設定", "形式チェック", "フィルター", "並べ替え", "行・列編集"):
+        assert f'L"{label}"' in edit_window
+    for operation in ("CSV_OP_FILTER_APPLY", "CSV_OP_FILTER_CLEAR_COLUMN", "CSV_OP_FILTER_CLEAR_ALL",
+                      "CSV_OP_SORT_APPLY", "CSV_OP_SORT_REMOVE", "CSV_OP_SORT_CLEAR_ALL",
+                      "CSV_OP_INSERT_ROW_ABOVE", "CSV_OP_INSERT_COLUMN_LEFT"):
+        assert operation in edit_window
+    assert "WS_OVERLAPPEDWINDOW | WS_CLIPCHILDREN" in edit_window
+    assert "WM_CLOSE" in edit_window and "SW_HIDE" in edit_window
+    assert "ShowCSVOperationsDialog()" in edit_window
+    assert "if (fromCSVMenu) self->m_pOwner->ShowCSVOperationsDialog()" in toolbar
+    csv_menu_migration = settings_io.split("Migrate the CSV submenu inserted by older enhancement builds", 1)[1].split(
+        "if (hasCSVMenu) nVersion", 1
+    )[0]
+    assert "isGeneratedOldCSVMenu" in csv_menu_migration
+    assert "removeCount = childCount - 1" in csv_menu_migration
+    assert "const int csvCommands[] = { F_CSV_EDIT };" in settings_io
+    rc_text = (ROOT / "sakura_core/sakura_rc.rc").read_text(encoding="utf-16")
+    assert 'F_CSV_EDIT               "CSV 操作..."' in rc_text
     fold_click = toolbar.split("if (command == CODEFOLD_BUTTON && fromEnhancementToolbar)", 1)[1].split(
         "if (command == CURL_SYNTAX_BUTTON)", 1)[0]
     assert "m_pOwner->OnCommand(HIWORD(wParam), command" not in fold_click

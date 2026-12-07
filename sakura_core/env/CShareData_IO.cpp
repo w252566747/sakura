@@ -2353,7 +2353,7 @@ void CShareData_IO::ShareData_IO_MainMenu( CDataProfile& cProfile )
 		if (!hasCSVMenu) {
 			int topCount = 0;
 			while (topCount < MAX_MAINMENU_TOP && mainmenu.m_nMenuTopIdx[topCount] >= 0) ++topCount;
-			constexpr int csvMenuItemCount = 7;
+			constexpr int csvMenuItemCount = 2;
 			if (topCount < MAX_MAINMENU_TOP &&
 				mainmenu.m_nMainMenuNum + csvMenuItemCount <= static_cast<int>(std::size(mainmenu.m_cMainMenuTbl))) {
 				int insertionTop = topCount;
@@ -2383,15 +2383,59 @@ void CShareData_IO::ShareData_IO_MainMenu( CDataProfile& cProfile )
 					item.m_sKey[1] = L'\0';
 				};
 				initializeCSVMenuItem(mainmenu.m_cMainMenuTbl[insertIndex], T_NODE, 0, F_CSV_TOPMENU);
-				const int csvCommands[] = {
-					F_CSV_TABLE_VIEW, F_CSV_OPTIONS, F_CSV_CHECK,
-					F_CSV_FILTER, F_CSV_SORT, F_CSV_EDIT,
-				};
+				const int csvCommands[] = { F_CSV_EDIT };
 				for (int i = 0; i < static_cast<int>(std::size(csvCommands)); ++i) {
 					initializeCSVMenuItem(mainmenu.m_cMainMenuTbl[insertIndex + 1 + i], T_LEAF, 1, csvCommands[i]);
 				}
 				mainmenu.m_nMainMenuNum += csvMenuItemCount;
 				hasCSVMenu = true;
+			}
+		}
+		// Migrate the CSV submenu inserted by older enhancement builds to one
+		// entry that opens the tabbed operations window. Only rewrite the exact
+		// six-command generated submenu; user-customized menu contents stay intact.
+		if (hasCSVMenu) {
+			int csvTopIndex = -1;
+			for (int top = 0; top < MAX_MAINMENU_TOP && mainmenu.m_nMenuTopIdx[top] >= 0; ++top) {
+				const int index = mainmenu.m_nMenuTopIdx[top];
+				if (index >= 0 && index < mainmenu.m_nMainMenuNum &&
+					mainmenu.m_cMainMenuTbl[index].m_nFunc == F_CSV_TOPMENU) {
+					csvTopIndex = index;
+					break;
+				}
+			}
+			if (csvTopIndex >= 0) {
+				int childEnd = csvTopIndex + 1;
+				while (childEnd < mainmenu.m_nMainMenuNum && mainmenu.m_cMainMenuTbl[childEnd].m_nLevel > 0) ++childEnd;
+				const int childCount = childEnd - csvTopIndex - 1;
+				bool isGeneratedOldCSVMenu = childCount == 6;
+				if (isGeneratedOldCSVMenu) {
+					const EFunctionCode expected[] = { F_CSV_TABLE_VIEW, F_CSV_OPTIONS, F_CSV_CHECK, F_CSV_FILTER, F_CSV_SORT, F_CSV_EDIT };
+					for (int child = 0; child < childCount; ++child) {
+						const CMainMenu& item = mainmenu.m_cMainMenuTbl[csvTopIndex + 1 + child];
+						if (item.m_nType != T_LEAF || item.m_nLevel != 1 || item.m_nFunc != expected[child]) {
+							isGeneratedOldCSVMenu = false;
+							break;
+						}
+					}
+				}
+				if (isGeneratedOldCSVMenu) {
+					const int removeCount = childCount - 1;
+					const int firstRemoved = csvTopIndex + 2;
+					for (int index = firstRemoved; index + removeCount < mainmenu.m_nMainMenuNum; ++index)
+						mainmenu.m_cMainMenuTbl[index] = mainmenu.m_cMainMenuTbl[index + removeCount];
+					mainmenu.m_nMainMenuNum -= removeCount;
+					for (int top = 0; top < MAX_MAINMENU_TOP && mainmenu.m_nMenuTopIdx[top] >= 0; ++top) {
+						if (mainmenu.m_nMenuTopIdx[top] >= childEnd)
+							mainmenu.m_nMenuTopIdx[top] -= removeCount;
+					}
+					auto& entry = mainmenu.m_cMainMenuTbl[csvTopIndex + 1];
+					entry.m_nType = T_LEAF;
+					entry.m_nFunc = F_CSV_EDIT;
+					entry.m_nLevel = 1;
+					entry.m_sName[0] = L'\0';
+					entry.m_sKey[0] = entry.m_sKey[1] = L'\0';
+				}
 			}
 		}
 		if (hasCSVMenu) nVersion = nCurrentVer;

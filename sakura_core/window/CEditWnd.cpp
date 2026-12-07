@@ -139,6 +139,246 @@ static std::size_t GetRealtimeFilterContextRows(HWND combo)
 	if (!end || end == text || *end != L'\0') return 0;
 	return static_cast<std::size_t>(std::min<unsigned long long>(value, 1000000ull));
 }
+
+namespace {
+constexpr wchar_t CSV_OPERATIONS_WINDOW_CLASS[] = L"SakuraCsvOperationsWindow";
+enum CSVOperationsControl : int {
+	CSV_OP_TABS = 0x7D20,
+	CSV_OP_TABLE_TOGGLE, CSV_OP_TABLE_STATUS,
+	CSV_OP_DELIMITER_LABEL, CSV_OP_DELIMITER, CSV_OP_DELIMITER_CUSTOM, CSV_OP_DELIMITER_APPLY,
+	CSV_OP_HEADER, CSV_OP_AUTOSIZE,
+	CSV_OP_CHECK_RUN, CSV_OP_CHECK_STATUS,
+	CSV_OP_FILTER_COLUMN_LABEL, CSV_OP_FILTER_COLUMN, CSV_OP_FILTER_OPERATOR_LABEL,
+	CSV_OP_FILTER_OPERATOR, CSV_OP_FILTER_VALUE_LABEL, CSV_OP_FILTER_VALUE,
+	CSV_OP_FILTER_LOGIC_LABEL, CSV_OP_FILTER_LOGIC, CSV_OP_FILTER_APPLY,
+	CSV_OP_FILTER_CLEAR_COLUMN, CSV_OP_FILTER_CLEAR_ALL, CSV_OP_FILTER_STATUS,
+	CSV_OP_SORT_COLUMN_LABEL, CSV_OP_SORT_COLUMN, CSV_OP_SORT_KIND_LABEL,
+	CSV_OP_SORT_KIND, CSV_OP_SORT_DIRECTION_LABEL, CSV_OP_SORT_DIRECTION,
+	CSV_OP_SORT_APPLY, CSV_OP_SORT_REMOVE, CSV_OP_SORT_CLEAR_ALL, CSV_OP_SORT_STATUS,
+	CSV_OP_EDIT_ROW_LABEL, CSV_OP_EDIT_ROW, CSV_OP_EDIT_COLUMN_LABEL, CSV_OP_EDIT_COLUMN,
+	CSV_OP_INSERT_ROW_ABOVE, CSV_OP_INSERT_ROW_BELOW, CSV_OP_APPEND_ROW, CSV_OP_DELETE_ROW,
+	CSV_OP_INSERT_COLUMN_LEFT, CSV_OP_INSERT_COLUMN_RIGHT, CSV_OP_APPEND_COLUMN,
+	CSV_OP_DELETE_COLUMN, CSV_OP_EDIT_STATUS,
+};
+
+struct CSVOperationsControlDefinition {
+	int id;
+	int page;
+	const wchar_t* type;
+	const wchar_t* text;
+	DWORD style;
+};
+
+constexpr CSVOperationsControlDefinition CSV_OPERATIONS_CONTROLS[] = {
+	{ CSV_OP_TABLE_TOGGLE, 0, L"BUTTON", L"CSV テーブル表示を切り替える", BS_PUSHBUTTON },
+	{ CSV_OP_TABLE_STATUS, 0, L"STATIC", L"", SS_LEFT },
+	{ CSV_OP_DELIMITER_LABEL, 1, L"STATIC", L"区切り文字", SS_LEFT },
+	{ CSV_OP_DELIMITER, 1, WC_COMBOBOXW, L"", CBS_DROPDOWNLIST | WS_VSCROLL },
+	{ CSV_OP_DELIMITER_CUSTOM, 1, L"EDIT", L"", ES_AUTOHSCROLL | WS_BORDER },
+	{ CSV_OP_DELIMITER_APPLY, 1, L"BUTTON", L"適用", BS_PUSHBUTTON },
+	{ CSV_OP_HEADER, 1, L"BUTTON", L"先頭行を見出しとして扱う", BS_AUTOCHECKBOX },
+	{ CSV_OP_AUTOSIZE, 1, L"BUTTON", L"列幅を自動調整", BS_PUSHBUTTON },
+	{ CSV_OP_CHECK_RUN, 2, L"BUTTON", L"CSV 形式チェックを実行／結果を閉じる", BS_PUSHBUTTON },
+	{ CSV_OP_CHECK_STATUS, 2, L"STATIC", L"", SS_LEFT },
+	{ CSV_OP_FILTER_COLUMN_LABEL, 3, L"STATIC", L"対象列", SS_LEFT },
+	{ CSV_OP_FILTER_COLUMN, 3, WC_COMBOBOXW, L"", CBS_DROPDOWNLIST | WS_VSCROLL },
+	{ CSV_OP_FILTER_OPERATOR_LABEL, 3, L"STATIC", L"条件", SS_LEFT },
+	{ CSV_OP_FILTER_OPERATOR, 3, WC_COMBOBOXW, L"", CBS_DROPDOWNLIST | WS_VSCROLL },
+	{ CSV_OP_FILTER_VALUE_LABEL, 3, L"STATIC", L"値", SS_LEFT },
+	{ CSV_OP_FILTER_VALUE, 3, L"EDIT", L"", ES_AUTOHSCROLL | WS_BORDER },
+	{ CSV_OP_FILTER_LOGIC_LABEL, 3, L"STATIC", L"複数条件", SS_LEFT },
+	{ CSV_OP_FILTER_LOGIC, 3, WC_COMBOBOXW, L"", CBS_DROPDOWNLIST | WS_VSCROLL },
+	{ CSV_OP_FILTER_APPLY, 3, L"BUTTON", L"条件を適用", BS_PUSHBUTTON },
+	{ CSV_OP_FILTER_CLEAR_COLUMN, 3, L"BUTTON", L"この列を解除", BS_PUSHBUTTON },
+	{ CSV_OP_FILTER_CLEAR_ALL, 3, L"BUTTON", L"すべて解除", BS_PUSHBUTTON },
+	{ CSV_OP_FILTER_STATUS, 3, L"STATIC", L"", SS_LEFT },
+	{ CSV_OP_SORT_COLUMN_LABEL, 4, L"STATIC", L"対象列", SS_LEFT },
+	{ CSV_OP_SORT_COLUMN, 4, WC_COMBOBOXW, L"", CBS_DROPDOWNLIST | WS_VSCROLL },
+	{ CSV_OP_SORT_KIND_LABEL, 4, L"STATIC", L"並べ替え方法", SS_LEFT },
+	{ CSV_OP_SORT_KIND, 4, WC_COMBOBOXW, L"", CBS_DROPDOWNLIST | WS_VSCROLL },
+	{ CSV_OP_SORT_DIRECTION_LABEL, 4, L"STATIC", L"順序", SS_LEFT },
+	{ CSV_OP_SORT_DIRECTION, 4, WC_COMBOBOXW, L"", CBS_DROPDOWNLIST | WS_VSCROLL },
+	{ CSV_OP_SORT_APPLY, 4, L"BUTTON", L"並べ替えを適用", BS_PUSHBUTTON },
+	{ CSV_OP_SORT_REMOVE, 4, L"BUTTON", L"この列を解除", BS_PUSHBUTTON },
+	{ CSV_OP_SORT_CLEAR_ALL, 4, L"BUTTON", L"すべて解除", BS_PUSHBUTTON },
+	{ CSV_OP_SORT_STATUS, 4, L"STATIC", L"", SS_LEFT },
+	{ CSV_OP_EDIT_ROW_LABEL, 5, L"STATIC", L"行番号（1 始まり）", SS_LEFT },
+	{ CSV_OP_EDIT_ROW, 5, L"EDIT", L"1", ES_NUMBER | ES_RIGHT | WS_BORDER },
+	{ CSV_OP_EDIT_COLUMN_LABEL, 5, L"STATIC", L"列番号（1 始まり）", SS_LEFT },
+	{ CSV_OP_EDIT_COLUMN, 5, L"EDIT", L"1", ES_NUMBER | ES_RIGHT | WS_BORDER },
+	{ CSV_OP_INSERT_ROW_ABOVE, 5, L"BUTTON", L"指定行の前に挿入", BS_PUSHBUTTON },
+	{ CSV_OP_INSERT_ROW_BELOW, 5, L"BUTTON", L"指定行の後に挿入", BS_PUSHBUTTON },
+	{ CSV_OP_APPEND_ROW, 5, L"BUTTON", L"末尾に行を追加", BS_PUSHBUTTON },
+	{ CSV_OP_DELETE_ROW, 5, L"BUTTON", L"指定行を削除", BS_PUSHBUTTON },
+	{ CSV_OP_INSERT_COLUMN_LEFT, 5, L"BUTTON", L"指定列の左に挿入", BS_PUSHBUTTON },
+	{ CSV_OP_INSERT_COLUMN_RIGHT, 5, L"BUTTON", L"指定列の右に挿入", BS_PUSHBUTTON },
+	{ CSV_OP_APPEND_COLUMN, 5, L"BUTTON", L"末尾に列を追加", BS_PUSHBUTTON },
+	{ CSV_OP_DELETE_COLUMN, 5, L"BUTTON", L"指定列を削除", BS_PUSHBUTTON },
+	{ CSV_OP_EDIT_STATUS, 5, L"STATIC", L"", SS_LEFT },
+};
+
+void LayoutCSVOperationsWindow(HWND window)
+{
+	HWND tabs = ::GetDlgItem(window, CSV_OP_TABS);
+	if (!tabs) return;
+	RECT client{};
+	::GetClientRect(window, &client);
+	const int margin = 8;
+	RECT tabRect{ margin, margin, client.right - margin, client.bottom - margin };
+	::MoveWindow(tabs, tabRect.left, tabRect.top, tabRect.right - tabRect.left,
+		tabRect.bottom - tabRect.top, TRUE);
+	RECT pageRect{};
+	::GetClientRect(tabs, &pageRect);
+	::TabCtrl_AdjustRect(tabs, FALSE, &pageRect);
+	pageRect.left += tabRect.left;
+	pageRect.right += tabRect.left;
+	pageRect.top += tabRect.top;
+	pageRect.bottom += tabRect.top;
+	const int page = static_cast<int>(::SendMessageW(tabs, TCM_GETCURSEL, 0, 0));
+	for (const auto& control : CSV_OPERATIONS_CONTROLS) {
+		HWND child = ::GetDlgItem(window, control.id);
+		if (!child) continue;
+		::ShowWindow(child, control.page == page ? SW_SHOW : SW_HIDE);
+	}
+	const int x = pageRect.left + 14;
+	const int y = pageRect.top + 16;
+	const int width = std::max(160, pageRect.right - pageRect.left - 28);
+	auto move = [window, x, y, width](int id, int left, int top, int w, int h) {
+		if (HWND child = ::GetDlgItem(window, id))
+			::MoveWindow(child, x + left, y + top, std::max(24, std::min(w, width - left)), h, TRUE);
+	};
+	move(CSV_OP_TABLE_TOGGLE, 0, 0, width, 26);
+	move(CSV_OP_TABLE_STATUS, 0, 42, width, 32);
+	move(CSV_OP_DELIMITER_LABEL, 0, 0, 100, 20);
+	move(CSV_OP_DELIMITER, 110, -3, 220, 160);
+	move(CSV_OP_DELIMITER_CUSTOM, 340, -3, 45, 22);
+	move(CSV_OP_DELIMITER_APPLY, 392, -3, 64, 24);
+	move(CSV_OP_HEADER, 0, 36, width, 22);
+	move(CSV_OP_AUTOSIZE, 0, 72, 220, 26);
+	move(CSV_OP_CHECK_RUN, 0, 0, 260, 26);
+	move(CSV_OP_CHECK_STATUS, 0, 42, width, 36);
+	move(CSV_OP_FILTER_COLUMN_LABEL, 0, 0, 72, 20);
+	move(CSV_OP_FILTER_COLUMN, 78, -3, 220, 140);
+	move(CSV_OP_FILTER_OPERATOR_LABEL, 0, 34, 72, 20);
+	move(CSV_OP_FILTER_OPERATOR, 78, 31, 220, 180);
+	move(CSV_OP_FILTER_VALUE_LABEL, 0, 68, 72, 20);
+	move(CSV_OP_FILTER_VALUE, 78, 65, width - 78, 22);
+	move(CSV_OP_FILTER_LOGIC_LABEL, 0, 101, 72, 20);
+	move(CSV_OP_FILTER_LOGIC, 78, 98, 150, 100);
+	move(CSV_OP_FILTER_APPLY, 0, 140, 120, 26);
+	move(CSV_OP_FILTER_CLEAR_COLUMN, 130, 140, 120, 26);
+	move(CSV_OP_FILTER_CLEAR_ALL, 260, 140, 120, 26);
+	move(CSV_OP_FILTER_STATUS, 0, 178, width, 34);
+	move(CSV_OP_SORT_COLUMN_LABEL, 0, 0, 72, 20);
+	move(CSV_OP_SORT_COLUMN, 78, -3, 220, 140);
+	move(CSV_OP_SORT_KIND_LABEL, 0, 34, 72, 20);
+	move(CSV_OP_SORT_KIND, 78, 31, 220, 140);
+	move(CSV_OP_SORT_DIRECTION_LABEL, 0, 68, 72, 20);
+	move(CSV_OP_SORT_DIRECTION, 78, 65, 180, 100);
+	move(CSV_OP_SORT_APPLY, 0, 110, 140, 26);
+	move(CSV_OP_SORT_REMOVE, 150, 110, 120, 26);
+	move(CSV_OP_SORT_CLEAR_ALL, 280, 110, 120, 26);
+	move(CSV_OP_SORT_STATUS, 0, 148, width, 34);
+	move(CSV_OP_EDIT_ROW_LABEL, 0, 0, 140, 20);
+	move(CSV_OP_EDIT_ROW, 145, -3, 80, 22);
+	move(CSV_OP_EDIT_COLUMN_LABEL, 250, 0, 150, 20);
+	move(CSV_OP_EDIT_COLUMN, 400, -3, 80, 22);
+	move(CSV_OP_INSERT_ROW_ABOVE, 0, 38, 180, 26);
+	move(CSV_OP_INSERT_ROW_BELOW, 190, 38, 180, 26);
+	move(CSV_OP_APPEND_ROW, 0, 74, 180, 26);
+	move(CSV_OP_DELETE_ROW, 190, 74, 180, 26);
+	move(CSV_OP_INSERT_COLUMN_LEFT, 0, 116, 180, 26);
+	move(CSV_OP_INSERT_COLUMN_RIGHT, 190, 116, 180, 26);
+	move(CSV_OP_APPEND_COLUMN, 0, 152, 180, 26);
+	move(CSV_OP_DELETE_COLUMN, 190, 152, 180, 26);
+	move(CSV_OP_EDIT_STATUS, 0, 190, width, 32);
+}
+
+LRESULT CALLBACK CSVOperationsWindowProc(HWND window, UINT message, WPARAM wParam, LPARAM lParam)
+{
+	auto* owner = reinterpret_cast<CEditWnd*>(::GetWindowLongPtrW(window, GWLP_USERDATA));
+	if (message == WM_NCCREATE) {
+		const auto* create = reinterpret_cast<const CREATESTRUCTW*>(lParam);
+		owner = static_cast<CEditWnd*>(create->lpCreateParams);
+		::SetWindowLongPtrW(window, GWLP_USERDATA, reinterpret_cast<LONG_PTR>(owner));
+	}
+	if (message == WM_CREATE) {
+		INITCOMMONCONTROLSEX controls{ sizeof(controls), ICC_TAB_CLASSES };
+		::InitCommonControlsEx(&controls);
+		const HINSTANCE instance = reinterpret_cast<HINSTANCE>(::GetWindowLongPtrW(window, GWLP_HINSTANCE));
+		HWND tabs = ::CreateWindowExW(0, WC_TABCONTROLW, L"",
+			WS_CHILD | WS_VISIBLE | WS_CLIPSIBLINGS | WS_TABSTOP,
+			0, 0, 0, 0, window, reinterpret_cast<HMENU>(CSV_OP_TABS), instance, nullptr);
+		if (!tabs) return -1;
+		const wchar_t* tabLabels[] = { L"テーブル", L"表示設定", L"形式チェック", L"フィルター", L"並べ替え", L"行・列編集" };
+		for (int index = 0; index < static_cast<int>(std::size(tabLabels)); ++index) {
+			TCITEMW item{};
+			item.mask = TCIF_TEXT;
+			item.pszText = const_cast<wchar_t*>(tabLabels[index]);
+			::SendMessageW(tabs, TCM_INSERTITEMW, index, reinterpret_cast<LPARAM>(&item));
+		}
+		::SendMessageW(tabs, TCM_SETCURSEL, 0, 0);
+		for (const auto& control : CSV_OPERATIONS_CONTROLS) {
+			const DWORD style = WS_CHILD | WS_TABSTOP | control.style;
+			HWND child = ::CreateWindowExW(0, control.type, control.text, style,
+				0, 0, 10, 10, window, reinterpret_cast<HMENU>(control.id), instance, nullptr);
+			if (child) ::SendMessageW(child, WM_SETFONT,
+				reinterpret_cast<WPARAM>(::GetStockObject(DEFAULT_GUI_FONT)), FALSE);
+		}
+		const wchar_t* delimiterLabels[] = { L"自動判定", L"カンマ (,)", L"タブ", L"セミコロン (;)", L"縦棒 (|)", L"その他" };
+		for (const auto* label : delimiterLabels)
+			::SendDlgItemMessageW(window, CSV_OP_DELIMITER, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(label));
+		const wchar_t* operators[] = { L"次を含む", L"次を含まない", L"完全一致", L"次で始まる", L"次で終わる",
+			L"正規表現", L"数値がより大きい", L"数値がより小さい", L"数値が等しい", L"空欄", L"空欄以外" };
+		for (const auto* label : operators)
+			::SendDlgItemMessageW(window, CSV_OP_FILTER_OPERATOR, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(label));
+		::SendDlgItemMessageW(window, CSV_OP_FILTER_LOGIC, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(L"AND（すべて一致）"));
+		::SendDlgItemMessageW(window, CSV_OP_FILTER_LOGIC, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(L"OR（いずれか一致）"));
+		const wchar_t* sortKinds[] = { L"文字列順", L"数値順", L"日付順", L"自然順" };
+		for (const auto* label : sortKinds)
+			::SendDlgItemMessageW(window, CSV_OP_SORT_KIND, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(label));
+		::SendDlgItemMessageW(window, CSV_OP_SORT_DIRECTION, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(L"昇順"));
+		::SendDlgItemMessageW(window, CSV_OP_SORT_DIRECTION, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(L"降順"));
+		::SendDlgItemMessageW(window, CSV_OP_FILTER_OPERATOR, CB_SETCURSEL, 0, 0);
+		::SendDlgItemMessageW(window, CSV_OP_FILTER_LOGIC, CB_SETCURSEL, 0, 0);
+		::SendDlgItemMessageW(window, CSV_OP_SORT_KIND, CB_SETCURSEL, 0, 0);
+		::SendDlgItemMessageW(window, CSV_OP_SORT_DIRECTION, CB_SETCURSEL, 0, 0);
+		LayoutCSVOperationsWindow(window);
+		if (owner) owner->RefreshCSVOperationsDialog();
+		return 0;
+	}
+	if (message == WM_SIZE) {
+		LayoutCSVOperationsWindow(window);
+		return 0;
+	}
+	if (message == WM_GETMINMAXINFO && lParam != 0) {
+		auto* limits = reinterpret_cast<MINMAXINFO*>(lParam);
+		limits->ptMinTrackSize.x = 520;
+		limits->ptMinTrackSize.y = 390;
+		return 0;
+	}
+	if (message == WM_NOTIFY && lParam != 0) {
+		const auto* header = reinterpret_cast<const NMHDR*>(lParam);
+		if (header->idFrom == CSV_OP_TABS && header->code == TCN_SELCHANGE) {
+			LayoutCSVOperationsWindow(window);
+			if (owner) owner->RefreshCSVOperationsDialog();
+			return 0;
+		}
+	}
+	if (message == WM_COMMAND && owner) {
+		owner->HandleCSVOperationsCommand(LOWORD(wParam));
+		return 0;
+	}
+	if (message == WM_CLOSE) {
+		::ShowWindow(window, SW_HIDE);
+		return 0;
+	}
+	if (message == WM_NCDESTROY) {
+		::SetWindowLongPtrW(window, GWLP_USERDATA, 0);
+	}
+	return ::DefWindowProcW(window, message, wParam, lParam);
+}
+}
 //@@@ 2002.01.14 YAZAKI 印刷プレビューをCPrintPreviewに独立させたので
 //	定義を削除
 
@@ -1095,6 +1335,7 @@ void CEditWnd::ToggleCSVTableMode()
 		m_bCSVTableViewOrderIdentity = true;
 		GetActiveView().SetFocus();
 		m_cToolbar.UpdateToolbar();
+		RefreshCSVOperationsDialog();
 		return;
 	}
 	if (!enhancementtoolbar::IsEnabled(enhancementtoolbar::Group::CSVTable)) return;
@@ -1121,6 +1362,7 @@ void CEditWnd::ToggleCSVTableMode()
 	::SetFocus(m_hwndCSVTable);
 	ScheduleCSVTableParse();
 	m_cToolbar.UpdateToolbar();
+	RefreshCSVOperationsDialog();
 }
 
 void CEditWnd::RunCSVCheck()
@@ -1130,9 +1372,12 @@ void CEditWnd::RunCSVCheck()
 		SendStatusMessage(L"CSVテーブル表示に切り替えてから CSV チェックを実行してください。");
 		return;
 	}
-	if (m_bCSVValidationListActive && m_bCurlSyntaxErrorListVisible && !m_bCSVValidationStale) {
+	if (m_bCSVValidationListActive && m_bCurlSyntaxErrorListVisible) {
 		m_bCSVValidationListActive = false;
 		m_bCurlSyntaxErrorListVisible = false;
+		// A pending validation result is no longer needed once the panel is
+		// closed. Cancel it so a fast second click starts a fresh, visible run.
+		if (m_bCSVValidationStale && m_pCSVValidationService) m_pCSVValidationService->Cancel();
 		if (m_hwndCurlSyntaxErrorSummary) ::ShowWindow(m_hwndCurlSyntaxErrorSummary, SW_HIDE);
 		if (m_hwndCurlSyntaxErrorList) ::ShowWindow(m_hwndCurlSyntaxErrorList, SW_HIDE);
 		RECT client{};
@@ -1225,6 +1470,7 @@ void CEditWnd::AcceptCSVValidationResult()
 		m_vCSVValidationDiagnostics = std::move(result->diagnostics);
 	}
 	RefreshCurlSyntaxErrorList();
+	RefreshCSVOperationsDialog();
 }
 
 void CEditWnd::SetCSVDelimiter(wchar_t delimiter, bool autoDetect)
@@ -1285,12 +1531,14 @@ void CEditWnd::ScheduleCSVTableParse()
 	m_strCSVTableSnapshotText.clear();
 	if (!m_pCSVTableSnapshotScanLine) {
 		SubmitCSVTableParseSnapshot();
+		RefreshCSVOperationsDialog();
 		return;
 	}
 	if (!::SetTimer(GetHwnd(), IDT_CSV_TABLE_SNAPSHOT, 1, nullptr)) {
 		m_pCSVTableSnapshotScanLine = nullptr;
 		SendStatusMessage(L"CSV データの読み込みを開始できませんでした。");
 	}
+	RefreshCSVOperationsDialog();
 }
 
 void CEditWnd::ContinueCSVTableSnapshot()
@@ -1417,6 +1665,7 @@ void CEditWnd::AcceptCSVTableParseResult()
 		m_csvTableSnapshot.reset();
 		if (m_hwndCSVTable) ListView_SetItemCountEx(m_hwndCSVTable, 0, LVSICF_NOINVALIDATEALL | LVSICF_NOSCROLL);
 		SendStatusMessage(L"CSV テーブルの解析に失敗しました。テキスト表示へ戻してください。");
+		RefreshCSVOperationsDialog();
 		return;
 	}
 	try {
@@ -1438,6 +1687,7 @@ void CEditWnd::AcceptCSVTableParseResult()
 		m_csvTableSnapshot.reset();
 		if (m_hwndCSVTable) ListView_SetItemCountEx(m_hwndCSVTable, 0, LVSICF_NOINVALIDATEALL | LVSICF_NOSCROLL);
 		SendStatusMessage(L"CSV テーブルの表示用メモリを確保できませんでした。テキスト表示へ戻してください。");
+		RefreshCSVOperationsDialog();
 		return;
 	}
 	const auto errorCount = m_csvTableSnapshot->Parsed().errors.size();
@@ -1453,6 +1703,7 @@ void CEditWnd::AcceptCSVTableParseResult()
 		m_nCSVPendingEditRow = m_nCSVPendingEditColumn = -1;
 		BeginCSVCellEdit(row, column);
 	}
+	RefreshCSVOperationsDialog();
 }
 
 void CEditWnd::ScheduleCSVTableQuery()
@@ -1566,6 +1817,7 @@ void CEditWnd::AcceptCSVTableQueryResult()
 	::InvalidateRect(m_hwndCSVTable, nullptr, TRUE);
 	SendStatusMessage((L"表示件数 " + std::to_wstring(displayCount) + L" 件 / 全件数 " +
 		std::to_wstring(m_csvTableModel->RowCount()) + L" 件").c_str());
+	RefreshCSVOperationsDialog();
 	if (m_nCSVSortPendingSourceRow >= 0) {
 		const std::size_t sourceRow = static_cast<std::size_t>(m_nCSVSortPendingSourceRow);
 		m_nCSVSortPendingSourceRow = -1;
@@ -1882,7 +2134,10 @@ bool CEditWnd::ApplyCSVEditBatch(csvtable::TextEditBatch patches, int pendingEdi
 void CEditWnd::ShowCSVTableContextMenu(POINT screenPoint, int displayRow, int subItem)
 {
 	if (!m_bCSVTableMode || !m_csvTableModel) return;
-	enum : UINT { AddRow = 1, DeleteRow, AddColumn, DeleteColumn };
+	enum : UINT {
+		InsertRowAbove = 1, InsertRowBelow, AppendRow, DeleteRow,
+		InsertColumnLeft, InsertColumnRight, AppendColumn, DeleteColumn
+	};
 	HMENU menu = ::CreatePopupMenu();
 	if (!menu) return;
 	const auto& parsed = m_csvTableSnapshot->Parsed();
@@ -1891,35 +2146,53 @@ void CEditWnd::ShowCSVTableContextMenu(POINT screenPoint, int displayRow, int su
 		std::none_of(parsed.records.begin(), parsed.records.end(), [](const csvtable::Record& record) {
 			return record.malformed;
 		});
-	::AppendMenuW(menu, MF_STRING, AddRow, L"行を追加");
-	::AppendMenuW(menu, MF_STRING, DeleteRow, L"この行を削除");
-	::AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
-	::AppendMenuW(menu, MF_STRING | (canEditColumns ? 0 : MF_GRAYED), AddColumn,
-		canEditColumns ? L"列を追加" : L"列を追加（大きい CSV／不正行では無効）");
-	::AppendMenuW(menu, MF_STRING | (canEditColumns ? 0 : MF_GRAYED), DeleteColumn,
-		canEditColumns ? L"選択列を削除" : L"選択列を削除（大きい CSV／不正行では無効）");
 	const std::size_t sourceRow = displayRow >= 0 ? CSVSourceRow(static_cast<std::size_t>(displayRow))
 		: static_cast<std::size_t>(-1);
-	::EnableMenuItem(menu, DeleteRow, MF_BYCOMMAND |
-		(sourceRow < m_csvTableModel->RowCount() ? MF_ENABLED : MF_GRAYED));
+	const bool hasSelectedRow = sourceRow < m_csvTableModel->RowCount();
 	const int column = subItem > 0 ? subItem - 1 : m_nCSVCurrentColumn - 1;
+	const bool hasSelectedColumn = column >= 0 && static_cast<std::size_t>(column) < m_csvTableModel->ColumnCount();
+	::AppendMenuW(menu, MF_STRING | (hasSelectedRow ? 0 : MF_GRAYED), InsertRowAbove, L"選択行の上に行を挿入");
+	::AppendMenuW(menu, MF_STRING | (hasSelectedRow ? 0 : MF_GRAYED), InsertRowBelow, L"選択行の下に行を挿入");
+	::AppendMenuW(menu, MF_STRING, AppendRow, L"末尾に行を追加");
+	::AppendMenuW(menu, MF_STRING | (hasSelectedRow ? 0 : MF_GRAYED), DeleteRow, L"この行を削除");
+	::AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
+	::AppendMenuW(menu, MF_STRING | (canEditColumns && hasSelectedColumn ? 0 : MF_GRAYED),
+		InsertColumnLeft, L"選択列の左に列を挿入");
+	::AppendMenuW(menu, MF_STRING | (canEditColumns && hasSelectedColumn ? 0 : MF_GRAYED),
+		InsertColumnRight, L"選択列の右に列を挿入");
+	::AppendMenuW(menu, MF_STRING | (canEditColumns ? 0 : MF_GRAYED), AppendColumn,
+		canEditColumns ? L"末尾に列を追加" : L"末尾に列を追加（大きい CSV／不正行では無効）");
+	::AppendMenuW(menu, MF_STRING | (canEditColumns ? 0 : MF_GRAYED), DeleteColumn,
+		canEditColumns ? L"選択列を削除" : L"選択列を削除（大きい CSV／不正行では無効）");
+	::EnableMenuItem(menu, DeleteRow, MF_BYCOMMAND |
+		(hasSelectedRow ? MF_ENABLED : MF_GRAYED));
 	::EnableMenuItem(menu, DeleteColumn, MF_BYCOMMAND |
-		(column >= 0 && static_cast<std::size_t>(column) < m_csvTableModel->ColumnCount() ? MF_ENABLED : MF_GRAYED));
+		(canEditColumns && hasSelectedColumn ? MF_ENABLED : MF_GRAYED));
 	const UINT command = ::TrackPopupMenu(menu, TPM_RETURNCMD | TPM_NONOTIFY | TPM_RIGHTBUTTON,
 		screenPoint.x, screenPoint.y, 0, GetHwnd(), nullptr);
 	::DestroyMenu(menu);
 	if (command == 0) return;
 	if (subItem > 0) m_nCSVCurrentColumn = subItem;
-	if (command == AddRow) {
-		const int newRow = static_cast<int>(m_csvTableModel->RowCount());
-		ApplyCSVEditBatch({ m_csvTableModel->PrepareAppendRow({}) }, newRow, 1);
+	if (command == InsertRowAbove || command == InsertRowBelow || command == AppendRow) {
+		const std::size_t newRow = command == AppendRow ? m_csvTableModel->RowCount()
+			: sourceRow + (command == InsertRowBelow ? 1u : 0u);
+		ApplyCSVEditBatch({ m_csvTableModel->PrepareInsertRow(newRow) }, static_cast<int>(newRow), 1);
 	} else if (command == DeleteRow && sourceRow < m_csvTableModel->RowCount()) {
 		ApplyCSVEditBatch({ m_csvTableModel->PrepareDeleteRow(sourceRow) });
-	} else if (command == AddColumn && canEditColumns) {
-		ApplyCSVEditBatch(m_csvTableModel->PrepareAppendColumn());
+	} else if ((command == InsertColumnLeft || command == InsertColumnRight || command == AppendColumn) &&
+		canEditColumns) {
+		const std::size_t insertColumn = command == AppendColumn
+			? m_csvTableModel->ColumnCount()
+			: static_cast<std::size_t>(column + (command == InsertColumnRight ? 1 : 0));
+		m_nCSVCurrentColumn = static_cast<int>(insertColumn + 1);
+		ApplyCSVEditBatch(m_csvTableModel->PrepareInsertColumn(insertColumn));
 	} else if (command == DeleteColumn && canEditColumns && column >= 0 &&
 		static_cast<std::size_t>(column) < m_csvTableModel->ColumnCount()) {
-		ApplyCSVEditBatch(m_csvTableModel->PrepareDeleteColumn(static_cast<std::size_t>(column)));
+		if (ApplyCSVEditBatch(m_csvTableModel->PrepareDeleteColumn(static_cast<std::size_t>(column)))) {
+			const int currentColumn = m_nCSVCurrentColumn - 1;
+			m_nCSVCurrentColumn = (currentColumn > column ? currentColumn - 1
+				: currentColumn == column ? std::max(0, column - 1) : currentColumn) + 1;
+		}
 	}
 }
 
@@ -2067,6 +2340,359 @@ void CEditWnd::AutoSizeCSVTableColumns()
 	if (previousFont && previousFont != HGDI_ERROR) ::SelectObject(dc, previousFont);
 	::ReleaseDC(m_hwndCSVTable, dc);
 	SendStatusMessage((L"先頭 " + std::to_wstring(sampleRows) + L" 件から列幅を自動調整しました。").c_str());
+}
+
+void CEditWnd::ShowCSVOperationsDialog()
+{
+	if (m_hwndCSVOperationsDialog && ::IsWindow(m_hwndCSVOperationsDialog)) {
+		RefreshCSVOperationsDialog();
+		::ShowWindow(m_hwndCSVOperationsDialog, SW_SHOWNORMAL);
+		::SetForegroundWindow(m_hwndCSVOperationsDialog);
+		return;
+	}
+	const HINSTANCE instance = CEditApp::getInstance()->GetAppInstance();
+	WNDCLASSEXW windowClass{ sizeof(windowClass) };
+	windowClass.lpfnWndProc = CSVOperationsWindowProc;
+	windowClass.hInstance = instance;
+	windowClass.hCursor = ::LoadCursorW(nullptr, IDC_ARROW);
+	windowClass.hbrBackground = ::GetSysColorBrush(COLOR_BTNFACE);
+	windowClass.lpszClassName = CSV_OPERATIONS_WINDOW_CLASS;
+	if (!::RegisterClassExW(&windowClass) && ::GetLastError() != ERROR_CLASS_ALREADY_EXISTS) {
+		SendStatusMessage(L"CSV 操作ダイアログを作成できませんでした。");
+		return;
+	}
+	RECT ownerRect{};
+	::GetWindowRect(GetHwnd(), &ownerRect);
+	const int width = std::max(520, DpiScaleX(540));
+	const int height = std::max(390, DpiScaleY(410));
+	const int x = std::clamp(ownerRect.left + DpiScaleX(80), 0,
+		std::max(0, ::GetSystemMetrics(SM_CXSCREEN) - width));
+	const int y = std::clamp(ownerRect.top + DpiScaleY(80), 0,
+		std::max(0, ::GetSystemMetrics(SM_CYSCREEN) - height));
+	m_hwndCSVOperationsDialog = ::CreateWindowExW(WS_EX_TOOLWINDOW | WS_EX_WINDOWEDGE,
+		CSV_OPERATIONS_WINDOW_CLASS, L"CSV 操作", WS_OVERLAPPEDWINDOW | WS_CLIPCHILDREN,
+		x, y, width, height, GetHwnd(), nullptr, instance, this);
+	if (!m_hwndCSVOperationsDialog) {
+		SendStatusMessage(L"CSV 操作ダイアログを作成できませんでした。");
+		return;
+	}
+	RefreshCSVOperationsDialog();
+	::ShowWindow(m_hwndCSVOperationsDialog, SW_SHOWNORMAL);
+	::SetForegroundWindow(m_hwndCSVOperationsDialog);
+}
+
+void CEditWnd::RefreshCSVOperationsDialog()
+{
+	HWND window = m_hwndCSVOperationsDialog;
+	if (!window || !::IsWindow(window)) return;
+	auto setText = [window](int id, const std::wstring& text) {
+		if (HWND control = ::GetDlgItem(window, id)) ::SetWindowTextW(control, text.c_str());
+	};
+	const std::wstring tableStatus = !m_bCSVTableMode
+		? L"テーブル表示はオフです。切り替え後、解析が完了すると表を操作できます。"
+		: !m_csvTableModel ? L"CSV を解析しています。完了後に列と行の操作が使えます。"
+		: L"行数: " + std::to_wstring(m_csvTableModel->RowCount()) + L"　列数: " +
+			std::to_wstring(m_csvTableModel->ColumnCount());
+	setText(CSV_OP_TABLE_TOGGLE, m_bCSVTableMode ? L"CSV テーブル表示を終了する" : L"CSV テーブル表示に切り替える");
+	setText(CSV_OP_TABLE_STATUS, tableStatus);
+	setText(CSV_OP_CHECK_STATUS, !m_bCSVTableMode ? L"先にテーブル表示へ切り替えてください。"
+		: m_bCSVValidationStale ? L"チェックを実行しています。"
+		: m_bCSVValidationHasResult ? L"検出項目: " + std::to_wstring(m_vCSVValidationDiagnostics.size()) + L" 件"
+		: L"CSV の行ごとの列数などを検査します。");
+	setText(CSV_OP_FILTER_STATUS, L"設定中の列条件: " + std::to_wstring(m_vCSVFilters.size()) + L"　結合: " +
+		(m_csvFilterLogic == csvtable::FilterLogic::And ? L"AND" : L"OR"));
+	setText(CSV_OP_SORT_STATUS, L"設定中の並べ替え列: " + std::to_wstring(m_vCSVSortKeys.size()));
+	setText(CSV_OP_EDIT_STATUS, m_bCSVTableMode && m_csvTableModel
+		? L"行・列番号は 1 から指定します。フィルター中でも元データ行を基準に編集します。"
+		: L"編集には CSV テーブルの解析完了が必要です。");
+	if (HWND delimiter = ::GetDlgItem(window, CSV_OP_DELIMITER)) {
+		int selection = 0;
+		if (!m_bCSVAutoDetectDelimiter) {
+			selection = m_chCSVDelimiter == L',' ? 1 : m_chCSVDelimiter == L'\t' ? 2 :
+				m_chCSVDelimiter == L';' ? 3 : m_chCSVDelimiter == L'|' ? 4 : 5;
+		}
+		::SendMessageW(delimiter, CB_SETCURSEL, selection, 0);
+	}
+	if (HWND custom = ::GetDlgItem(window, CSV_OP_DELIMITER_CUSTOM)) {
+		wchar_t value[8]{};
+		if (m_chCSVDelimiter == L'\t') wcscpy_s(value, L"\\t");
+		else if (m_chCSVDelimiter != L',' && m_chCSVDelimiter != L';' && m_chCSVDelimiter != L'|') {
+			value[0] = m_chCSVDelimiter;
+		}
+		::SetWindowTextW(custom, value);
+		const LRESULT selected = ::SendDlgItemMessageW(window, CSV_OP_DELIMITER, CB_GETCURSEL, 0, 0);
+		::EnableWindow(custom, selected == 5);
+		::EnableWindow(::GetDlgItem(window, CSV_OP_DELIMITER_APPLY), selected == 5);
+	}
+	::SendDlgItemMessageW(window, CSV_OP_HEADER, BM_SETCHECK,
+		m_bCSVHasHeader ? BST_CHECKED : BST_UNCHECKED, 0);
+	auto fillColumns = [this, window](int controlId) {
+		HWND combo = ::GetDlgItem(window, controlId);
+		if (!combo) return;
+		::SendMessageW(combo, CB_RESETCONTENT, 0, 0);
+		if (!m_csvTableModel) {
+			::SendMessageW(combo, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(L"（テーブル解析待ち）"));
+			::SendMessageW(combo, CB_SETCURSEL, 0, 0);
+			return;
+		}
+		if (m_csvTableModel->ColumnCount() == 0) {
+			::SendMessageW(combo, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(L"（列がありません）"));
+			::SendMessageW(combo, CB_SETCURSEL, 0, 0);
+			return;
+		}
+		for (std::size_t index = 0; index < m_csvTableModel->ColumnCount(); ++index) {
+			std::wstring label = std::to_wstring(index + 1) + L": " + m_csvTableModel->ColumnTitle(index);
+			const LRESULT item = ::SendMessageW(combo, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(label.c_str()));
+			if (item != CB_ERR && item != CB_ERRSPACE)
+				::SendMessageW(combo, CB_SETITEMDATA, item, static_cast<LPARAM>(index));
+		}
+		const std::size_t wanted = static_cast<std::size_t>(std::max(0, m_nCSVCurrentColumn - 1));
+		const std::size_t current = std::min(wanted, m_csvTableModel->ColumnCount() - 1);
+		::SendMessageW(combo, CB_SETCURSEL, static_cast<WPARAM>(current), 0);
+	};
+	fillColumns(CSV_OP_FILTER_COLUMN);
+	fillColumns(CSV_OP_SORT_COLUMN);
+	if (m_csvTableModel && m_csvTableModel->ColumnCount() != 0) {
+		const std::size_t filterColumn = static_cast<std::size_t>(std::max(0, m_nCSVCurrentColumn - 1));
+		const auto filter = std::find_if(m_vCSVFilters.begin(), m_vCSVFilters.end(),
+			[filterColumn](const csvtable::Filter& item) { return item.column == filterColumn; });
+		if (filter != m_vCSVFilters.end()) {
+			::SendDlgItemMessageW(window, CSV_OP_FILTER_OPERATOR, CB_SETCURSEL, static_cast<WPARAM>(filter->op), 0);
+			::SetDlgItemTextW(window, CSV_OP_FILTER_VALUE, filter->value.c_str());
+		} else {
+			::SendDlgItemMessageW(window, CSV_OP_FILTER_OPERATOR, CB_SETCURSEL, 0, 0);
+			::SetDlgItemTextW(window, CSV_OP_FILTER_VALUE, L"");
+		}
+		const auto sort = std::find_if(m_vCSVSortKeys.begin(), m_vCSVSortKeys.end(),
+			[filterColumn](const csvtable::SortKey& item) { return item.column == filterColumn; });
+		if (sort != m_vCSVSortKeys.end()) {
+			::SendDlgItemMessageW(window, CSV_OP_SORT_KIND, CB_SETCURSEL, static_cast<WPARAM>(sort->kind), 0);
+			::SendDlgItemMessageW(window, CSV_OP_SORT_DIRECTION, CB_SETCURSEL, sort->descending ? 1 : 0, 0);
+		}
+	}
+	if (HWND logic = ::GetDlgItem(window, CSV_OP_FILTER_LOGIC))
+		::SendMessageW(logic, CB_SETCURSEL, m_csvFilterLogic == csvtable::FilterLogic::And ? 0 : 1, 0);
+	const LRESULT filterOperator = ::SendDlgItemMessageW(window, CSV_OP_FILTER_OPERATOR, CB_GETCURSEL, 0, 0);
+	::EnableWindow(::GetDlgItem(window, CSV_OP_FILTER_VALUE),
+		filterOperator != static_cast<LRESULT>(csvtable::FilterOperator::Empty) &&
+		filterOperator != static_cast<LRESULT>(csvtable::FilterOperator::NonEmpty));
+	const bool hasColumns = m_bCSVTableMode && m_csvTableModel && m_csvTableModel->ColumnCount() != 0;
+	::EnableWindow(::GetDlgItem(window, CSV_OP_FILTER_APPLY), hasColumns);
+	::EnableWindow(::GetDlgItem(window, CSV_OP_SORT_APPLY), hasColumns);
+	::EnableWindow(::GetDlgItem(window, CSV_OP_CHECK_RUN), m_bCSVTableMode);
+	::EnableWindow(::GetDlgItem(window, CSV_OP_AUTOSIZE), m_bCSVTableMode && m_csvTableModel != nullptr);
+}
+
+void CEditWnd::HandleCSVOperationsCommand(WORD command)
+{
+	if (!m_hwndCSVOperationsDialog || !::IsWindow(m_hwndCSVOperationsDialog)) return;
+	HWND window = m_hwndCSVOperationsDialog;
+	auto setStatus = [window](int id, const std::wstring& text) {
+		::SetWindowTextW(::GetDlgItem(window, id), text.c_str());
+	};
+	auto selectedColumn = [window](int id, std::size_t* column) {
+		const LRESULT selected = ::SendDlgItemMessageW(window, id, CB_GETCURSEL, 0, 0);
+		if (selected == CB_ERR) return false;
+		const LRESULT data = ::SendDlgItemMessageW(window, id, CB_GETITEMDATA, selected, 0);
+		if (data == CB_ERR || data < 0) return false;
+		*column = static_cast<std::size_t>(data);
+		return true;
+	};
+	auto readIndex = [window](int id, std::size_t* index) {
+		wchar_t text[32]{};
+		const int length = ::GetDlgItemTextW(window, id, text, static_cast<int>(std::size(text)));
+		if (length <= 0) return false;
+		wchar_t* end = nullptr;
+		const unsigned long long value = std::wcstoull(text, &end, 10);
+		if (end == text || *end != L'\0' || value == 0 || value > std::numeric_limits<std::size_t>::max()) return false;
+		*index = static_cast<std::size_t>(value - 1);
+		return true;
+	};
+	if (command == CSV_OP_TABLE_TOGGLE) {
+		ToggleCSVTableMode();
+		RefreshCSVOperationsDialog();
+		return;
+	}
+	if (command == CSV_OP_DELIMITER) {
+		const LRESULT selection = ::SendDlgItemMessageW(window, CSV_OP_DELIMITER, CB_GETCURSEL, 0, 0);
+		const wchar_t delimiter = selection == 1 ? L',' : selection == 2 ? L'\t' : selection == 3 ? L';' : selection == 4 ? L'|' : m_chCSVDelimiter;
+		if (selection == 0) SetCSVDelimiter(delimiter, true);
+		else if (selection >= 1 && selection <= 4) SetCSVDelimiter(delimiter, false);
+		else if (selection == 5) {
+			::EnableWindow(::GetDlgItem(window, CSV_OP_DELIMITER_CUSTOM), TRUE);
+			::EnableWindow(::GetDlgItem(window, CSV_OP_DELIMITER_APPLY), TRUE);
+			::SetFocus(::GetDlgItem(window, CSV_OP_DELIMITER_CUSTOM));
+			return;
+		}
+		RefreshCSVOperationsDialog();
+		return;
+	}
+	if (command == CSV_OP_FILTER_COLUMN || command == CSV_OP_SORT_COLUMN) {
+		std::size_t column = 0;
+		if (selectedColumn(command, &column)) {
+			m_nCSVCurrentColumn = static_cast<int>(column + 1);
+			RefreshCSVOperationsDialog();
+		}
+		return;
+	}
+	if (command == CSV_OP_FILTER_OPERATOR) {
+		const LRESULT operation = ::SendDlgItemMessageW(window, CSV_OP_FILTER_OPERATOR, CB_GETCURSEL, 0, 0);
+		::EnableWindow(::GetDlgItem(window, CSV_OP_FILTER_VALUE),
+			operation != static_cast<LRESULT>(csvtable::FilterOperator::Empty) &&
+			operation != static_cast<LRESULT>(csvtable::FilterOperator::NonEmpty));
+		return;
+	}
+	if (command == CSV_OP_FILTER_LOGIC) {
+		m_csvFilterLogic = ::SendDlgItemMessageW(window, CSV_OP_FILTER_LOGIC, CB_GETCURSEL, 0, 0) == 1
+			? csvtable::FilterLogic::Or : csvtable::FilterLogic::And;
+		ScheduleCSVTableQuery();
+		RefreshCSVOperationsDialog();
+		return;
+	}
+	if (command == CSV_OP_HEADER) {
+		ToggleCSVHeader();
+		RefreshCSVOperationsDialog();
+		return;
+	}
+	if (command == CSV_OP_AUTOSIZE) {
+		AutoSizeCSVTableColumns();
+		return;
+	}
+	if (command == CSV_OP_CHECK_RUN) {
+		RunCSVCheck();
+		RefreshCSVOperationsDialog();
+		return;
+	}
+	if (command == CSV_OP_DELIMITER_APPLY) {
+		wchar_t value[16]{};
+		::GetDlgItemTextW(window, CSV_OP_DELIMITER_CUSTOM, value, static_cast<int>(std::size(value)));
+		const wchar_t delimiter = wcscmp(value, L"\\t") == 0 ? L'\t' : value[0] != L'\0' && value[1] == L'\0' ? value[0] : L'\0';
+		if (delimiter == L'\0' || delimiter == L'"' || delimiter == L'\r' || delimiter == L'\n')
+			SendStatusMessage(L"区切り文字は引用符以外の1文字にしてください。");
+		else SetCSVDelimiter(delimiter, false);
+		RefreshCSVOperationsDialog();
+		return;
+	}
+	if (command == CSV_OP_FILTER_APPLY || command == CSV_OP_FILTER_CLEAR_COLUMN || command == CSV_OP_FILTER_CLEAR_ALL) {
+		if (!m_bCSVTableMode || !m_csvTableModel || m_csvTableModel->ColumnCount() == 0) {
+			setStatus(CSV_OP_FILTER_STATUS, L"先にテーブル表示へ切り替え、解析完了を待ってください。");
+			return;
+		}
+		std::size_t column = 0;
+		if (!selectedColumn(CSV_OP_FILTER_COLUMN, &column)) return;
+		m_nCSVCurrentColumn = static_cast<int>(column + 1);
+		if (command == CSV_OP_FILTER_CLEAR_ALL) m_vCSVFilters.clear();
+		else if (command == CSV_OP_FILTER_CLEAR_COLUMN)
+			m_vCSVFilters.erase(std::remove_if(m_vCSVFilters.begin(), m_vCSVFilters.end(),
+				[column](const csvtable::Filter& filter) { return filter.column == column; }), m_vCSVFilters.end());
+		if (command == CSV_OP_FILTER_APPLY) {
+			const LRESULT operation = ::SendDlgItemMessageW(window, CSV_OP_FILTER_OPERATOR, CB_GETCURSEL, 0, 0);
+			if (operation == CB_ERR || operation > static_cast<LRESULT>(csvtable::FilterOperator::NonEmpty)) return;
+			csvtable::Filter filter;
+			filter.column = column;
+			filter.op = static_cast<csvtable::FilterOperator>(operation);
+			wchar_t value[2048]{};
+			::GetDlgItemTextW(window, CSV_OP_FILTER_VALUE, value, static_cast<int>(std::size(value)));
+			filter.value = value;
+			if (filter.op == csvtable::FilterOperator::Regex) {
+				try { std::wregex validate(filter.value); }
+				catch (const std::regex_error&) {
+					setStatus(CSV_OP_FILTER_STATUS, L"正規表現が正しくありません。条件は変更していません。");
+					return;
+				}
+			}
+			m_vCSVFilters.erase(std::remove_if(m_vCSVFilters.begin(), m_vCSVFilters.end(),
+				[column](const csvtable::Filter& item) { return item.column == column; }), m_vCSVFilters.end());
+			m_vCSVFilters.push_back(std::move(filter));
+			m_csvFilterLogic = ::SendDlgItemMessageW(window, CSV_OP_FILTER_LOGIC, CB_GETCURSEL, 0, 0) == 1
+				? csvtable::FilterLogic::Or : csvtable::FilterLogic::And;
+		}
+		const int focused = m_hwndCSVTable ? ListView_GetNextItem(m_hwndCSVTable, -1, LVNI_FOCUSED) : -1;
+		m_nCSVSortPendingSourceRow = focused >= 0 ? static_cast<int>(CSVSourceRow(static_cast<std::size_t>(focused))) : -1;
+		ScheduleCSVTableQuery();
+		RefreshCSVOperationsDialog();
+		return;
+	}
+	if (command == CSV_OP_SORT_APPLY || command == CSV_OP_SORT_REMOVE || command == CSV_OP_SORT_CLEAR_ALL) {
+		if (!m_bCSVTableMode || !m_csvTableModel || m_csvTableModel->ColumnCount() == 0) {
+			setStatus(CSV_OP_SORT_STATUS, L"先にテーブル表示へ切り替え、解析完了を待ってください。");
+			return;
+		}
+		if (command == CSV_OP_SORT_CLEAR_ALL) m_vCSVSortKeys.clear();
+		else {
+			std::size_t column = 0;
+			if (!selectedColumn(CSV_OP_SORT_COLUMN, &column)) return;
+			m_nCSVCurrentColumn = static_cast<int>(column + 1);
+			auto key = std::find_if(m_vCSVSortKeys.begin(), m_vCSVSortKeys.end(),
+				[column](const csvtable::SortKey& item) { return item.column == column; });
+			if (command == CSV_OP_SORT_REMOVE) {
+				if (key != m_vCSVSortKeys.end()) m_vCSVSortKeys.erase(key);
+			} else {
+				const LRESULT kind = ::SendDlgItemMessageW(window, CSV_OP_SORT_KIND, CB_GETCURSEL, 0, 0);
+				const LRESULT direction = ::SendDlgItemMessageW(window, CSV_OP_SORT_DIRECTION, CB_GETCURSEL, 0, 0);
+				const csvtable::SortKind sortKind = kind == 1 ? csvtable::SortKind::Numeric
+					: kind == 2 ? csvtable::SortKind::Date : kind == 3 ? csvtable::SortKind::Natural : csvtable::SortKind::String;
+				const csvtable::SortKey updated{ column, sortKind, direction == 1 };
+				if (key == m_vCSVSortKeys.end()) m_vCSVSortKeys.insert(m_vCSVSortKeys.begin(), updated);
+				else { m_vCSVSortKeys.erase(key); m_vCSVSortKeys.insert(m_vCSVSortKeys.begin(), updated); }
+			}
+		}
+		const int focused = m_hwndCSVTable ? ListView_GetNextItem(m_hwndCSVTable, -1, LVNI_FOCUSED) : -1;
+		m_nCSVSortPendingSourceRow = focused >= 0 ? static_cast<int>(CSVSourceRow(static_cast<std::size_t>(focused))) : -1;
+		UpdateCSVSortIndicator();
+		ScheduleCSVTableQuery();
+		RefreshCSVOperationsDialog();
+		return;
+	}
+	const bool rowCommand = command >= CSV_OP_INSERT_ROW_ABOVE && command <= CSV_OP_DELETE_ROW;
+	const bool columnCommand = command >= CSV_OP_INSERT_COLUMN_LEFT && command <= CSV_OP_DELETE_COLUMN;
+	if (rowCommand || columnCommand) {
+		if (!m_bCSVTableMode || !m_csvTableModel || !m_csvTableSnapshot) {
+			setStatus(CSV_OP_EDIT_STATUS, L"先にテーブル表示へ切り替え、解析完了を待ってください。");
+			return;
+		}
+		std::size_t row = 0, column = 0;
+		const std::size_t rowCount = m_csvTableModel->RowCount();
+		const std::size_t columnCount = m_csvTableModel->ColumnCount();
+		bool applied = false;
+		if (rowCommand) {
+			if (command == CSV_OP_APPEND_ROW) {
+				applied = ApplyCSVEditBatch({ m_csvTableModel->PrepareInsertRow(rowCount) }, static_cast<int>(rowCount), 1);
+			} else if (readIndex(CSV_OP_EDIT_ROW, &row) &&
+				(command == CSV_OP_INSERT_ROW_ABOVE ? row <= rowCount : row < rowCount)) {
+				if (command == CSV_OP_INSERT_ROW_BELOW) ++row;
+				if (command == CSV_OP_DELETE_ROW) applied = ApplyCSVEditBatch({ m_csvTableModel->PrepareDeleteRow(row) });
+				else applied = ApplyCSVEditBatch({ m_csvTableModel->PrepareInsertRow(row) }, static_cast<int>(row), 1);
+			}
+		} else {
+			const auto& records = m_csvTableSnapshot->Parsed().records;
+			const bool canEditColumns = !records.empty() && records.size() <= CSV_BATCH_EDIT_MAX_RECORDS &&
+				m_csvTableSnapshot->Text().size() <= CSV_BATCH_EDIT_MAX_SOURCE_CHARS &&
+				std::none_of(records.begin(), records.end(), [](const csvtable::Record& record) { return record.malformed; });
+			if (canEditColumns && command == CSV_OP_APPEND_COLUMN) {
+				m_nCSVCurrentColumn = static_cast<int>(columnCount + 1);
+				applied = ApplyCSVEditBatch(m_csvTableModel->PrepareInsertColumn(columnCount));
+			} else if (canEditColumns && readIndex(CSV_OP_EDIT_COLUMN, &column) &&
+				(command == CSV_OP_INSERT_COLUMN_LEFT ? column <= columnCount : column < columnCount)) {
+				if (command == CSV_OP_INSERT_COLUMN_RIGHT) ++column;
+				if (command == CSV_OP_DELETE_COLUMN) {
+					applied = ApplyCSVEditBatch(m_csvTableModel->PrepareDeleteColumn(column));
+					if (applied) {
+						const int currentColumn = m_nCSVCurrentColumn - 1;
+						m_nCSVCurrentColumn = (currentColumn > static_cast<int>(column) ? currentColumn - 1
+							: currentColumn == static_cast<int>(column) ? std::max(0, static_cast<int>(column) - 1)
+							: currentColumn) + 1;
+					}
+				} else {
+					m_nCSVCurrentColumn = static_cast<int>(column + 1);
+					applied = ApplyCSVEditBatch(m_csvTableModel->PrepareInsertColumn(column));
+				}
+			}
+		}
+		if (!applied) setStatus(CSV_OP_EDIT_STATUS, L"指定した位置を確認してください。列編集は不正行や大きな CSV では利用できません。");
+		else setStatus(CSV_OP_EDIT_STATUS, L"編集を原文へ適用しました。テーブルを更新しています。");
+		return;
+	}
 }
 
 bool CEditWnd::CSVOffsetToLogicPoint(std::size_t offset, CLogicPoint* point) const
@@ -3685,6 +4311,7 @@ void CEditWnd::MessageLoop( void )
 		else if( MyIsDialogMessage( m_cDlgReplace.GetHwnd(),							&msg ) ){}	//!<「置換」ダイアログ
 		else if( MyIsDialogMessage( m_cDlgGrep.GetHwnd(),								&msg ) ){}	//!<「Grep」ダイアログ
 		else if( MyIsDialogMessage( m_cHokanMgr.GetHwnd(),								&msg ) ){}	//!<「入力補完」
+		else if( MyIsDialogMessage( m_hwndCSVOperationsDialog, &msg ) ){}	//!< CSV 操作ウィンドウ
 		else if( m_cToolbar.EatMessage(&msg ) ){ }													//!<ツールバー
 		//アクセラレータ
 		else{
@@ -5546,11 +6173,16 @@ void CEditWnd::InitMenu_Function(HMENU hMenu, EFunctionCode eFunc, const wchar_t
 				(IsCSVTableMode() ? MF_CHECKED : 0),
 				eFunc, pszName, pszKey);
 			break;
+		case F_CSV_EDIT:
+			m_cMenuDrawer.MyAppendMenu(hMenu,
+				MF_BYPOSITION | MF_STRING |
+				(enhancementtoolbar::IsEnabled(enhancementtoolbar::Group::CSVTable) ? 0 : MF_GRAYED),
+				eFunc, pszName, pszKey);
+			break;
 		case F_CSV_OPTIONS:
 		case F_CSV_CHECK:
 		case F_CSV_FILTER:
 		case F_CSV_SORT:
-		case F_CSV_EDIT:
 			m_cMenuDrawer.MyAppendMenu(hMenu,
 				MF_BYPOSITION | MF_STRING |
 				(enhancementtoolbar::IsEnabled(enhancementtoolbar::Group::CSVTable) && IsCSVTableMode()

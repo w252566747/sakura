@@ -771,6 +771,7 @@ public:
 	CLogicPoint		m_ptBracketPairPos_PHY;		// 対括弧の位置 (改行単位行先頭からのバイト数(0開始), 改行単位行の行番号(0開始))
 	RECT			m_rcRainbowBracketPairBox{};
 	bool			m_bRainbowBracketPairBoxDrawn = false;
+	bool			m_bRainbowBracketPairBoxEraseInProgress = false;
 	bool			m_bBracketPairPaintInProgress = false;
 	RECT			m_rcBracketPairPaintArea{};
 	int				m_nCurrentRainbowBracketLevel = -1;

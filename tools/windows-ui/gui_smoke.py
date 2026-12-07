@@ -1954,11 +1954,13 @@ def main() -> int:
                 "clicking each parenthesis did not visibly frame its matching half: "
                 f"new black border pixels: first={first_box_activation}, second={second_box_activation}"
             )
-        if stale_first_box_pixels >= first_box_activation * 0.5:
+        stale_pixel_limit = max(3, int(first_box_activation * 0.15))
+        if stale_first_box_pixels > stale_pixel_limit:
             raise AssertionError(
                 "the previous parenthesis frame remained after switching to another pair: "
                 f"old black border pixels={stale_first_box_pixels}, "
-                f"original active-frame pixels={first_box_activation}"
+                f"original active-frame pixels={first_box_activation}, "
+                f"allowed residual={stale_pixel_limit}"
             )
         record("only_latest_rainbow_bracket_pair_is_framed",
                first_pair_frame_pixels=first_box_activation,
@@ -2276,42 +2278,34 @@ def main() -> int:
         csv_menu = win32gui.GetSubMenu(main_menu, csv_top_index)
         if not csv_menu:
             raise AssertionError("CSV top-level menu has no native popup handle")
-        # Sakura builds owner-drawn submenu entries on WM_INITMENUPOPUP. Open
-        # the actual menu before inspecting its command IDs or taking evidence.
         click_menu_position(window.handle, main_menu, csv_top_index)
         deadline = time.time() + 5
-        while win32gui.GetMenuItemCount(csv_menu) != 6 and time.time() < deadline:
+        while win32gui.GetMenuItemCount(csv_menu) != 1 and time.time() < deadline:
             time.sleep(0.05)
-        expected_csv_items = [
-            "Toggle CSV table view", "CSV display options...", "Validate CSV",
-            "Filter current column...", "Sort current column...", "Edit rows and columns...",
-        ]
-        expected_csv_ids = [31996, 31994, 31995, 31993, 31992, 31991]
-        csv_command_ids_in_menu = [
-            win32gui.GetMenuItemID(csv_menu, index)
-            for index in range(win32gui.GetMenuItemCount(csv_menu))
-        ]
-        if csv_command_ids_in_menu != expected_csv_ids:
-            raise AssertionError(
-                "CSV menu command IDs/order differ from the expected commands: "
-                f"{csv_command_ids_in_menu!r}"
-            )
-        item_rects = [menu_item_rect(window.handle, csv_menu, index) for index in range(6)]
-        menu_screenshot = ImageGrab.grab().convert("RGB")
-        menu_bounds = (
-            min(rect[0] for rect in item_rects) - 8,
-            min(rect[1] for rect in item_rects) - 4,
-            max(rect[2] for rect in item_rects) + 8,
-            max(rect[3] for rect in item_rects) + 4,
-        )
-        menu_crop = menu_screenshot.crop(menu_bounds)
-        menu_crop.save(output / "18-csv-menu-open.png")
-        if max(ImageStat.Stat(menu_crop).stddev) < 4:
-            raise AssertionError("the opened CSV submenu screenshot is blank or uniform")
-        # Command labels are owner-drawn and GetMenuStringW is intentionally
-        # empty for those entries; clicking by their native IDs verifies each
-        # rendered entry while the real dropdown screenshot retains the text.
+        csv_ids = [win32gui.GetMenuItemID(csv_menu, index)
+                   for index in range(win32gui.GetMenuItemCount(csv_menu))]
+        if csv_ids != [31991]:
+            raise AssertionError(f"CSV menu should contain only the tabbed operations entry: {csv_ids!r}")
+        csv_item_rect = menu_item_rect(window.handle, csv_menu, 0)
+        ImageGrab.grab().convert("RGB").crop((csv_item_rect[0] - 8, csv_item_rect[1] - 4,
+            csv_item_rect[2] + 8, csv_item_rect[3] + 4)).save(output / "18-csv-menu-open.png")
         click_menu_position(window.handle, csv_menu, 0)
+        deadline = time.time() + 10
+        dialog_hwnd = 0
+        while time.time() < deadline:
+            dialog_hwnd = win32gui.FindWindow("SakuraCsvOperationsWindow", "CSV 操作")
+            if dialog_hwnd and win32gui.IsWindowVisible(dialog_hwnd):
+                break
+            time.sleep(0.1)
+        if not dialog_hwnd:
+            raise AssertionError("CSV menu did not open the modeless operations window")
+        csv_dialog = app.window(handle=dialog_hwnd)
+        csv_tabs = csv_dialog.child_window(class_name="SysTabControl32").wrapper_object()
+        if int(csv_tabs.send_message(0x1304)) != 6:  # TCM_GETITEMCOUNT
+            raise AssertionError("CSV operations window does not contain all six operation tabs")
+        csv_dialog.capture_as_image().save(output / "19-csv-operations-tabs.png")
+        toggle_button = csv_dialog.child_window(title="CSV テーブル表示を切り替える", class_name="Button")
+        toggle_button.click_input()
         deadline = time.time() + 10
         csv_tables = []
         csv_row_count = 0
@@ -2323,8 +2317,6 @@ def main() -> int:
                 csv_row_count = int(csv_tables[0].send_message(0x1004))  # LVM_GETITEMCOUNT
                 csv_header = int(csv_tables[0].send_message(0x101F))  # LVM_GETHEADER
                 csv_column_count = int(win32gui.SendMessage(csv_header, 0x1200, 0, 0)) if csv_header else 0
-                # The default CSV settings treat the first line as data and
-                # the table adds a leading row-number column labeled "#".
                 if csv_row_count == 3 and csv_column_count == 3:
                     break
             time.sleep(0.2)
@@ -2333,27 +2325,40 @@ def main() -> int:
                 "CSV table did not display three source rows and the row-number plus two data columns: "
                 f"rows={csv_row_count}, columns={csv_column_count}"
             )
-        window.capture_as_image().save(output / "19-csv-table.png")
+        csv_dialog.capture_as_image().save(output / "20-csv-table.png")
         if csv_sample.read_bytes() != csv_original:
             raise AssertionError("opening the CSV table rewrote the source document")
 
-        popup_commands = [31994, 31993, 31992, 31991]
-        for command_id in popup_commands:
-            click_menu_position(window.handle, main_menu, csv_top_index)
-            if win32gui.GetMenuItemCount(csv_menu) != 6:
-                raise AssertionError("CSV submenu was not populated when reopened")
-            item_index = expected_csv_ids.index(command_id)
-            click_menu_position(window.handle, csv_menu, item_index)
-            time.sleep(0.2)
-            win32api.keybd_event(win32con.VK_ESCAPE, 0, 0, 0)
-            win32api.keybd_event(win32con.VK_ESCAPE, 0, win32con.KEYEVENTF_KEYUP, 0)
-            time.sleep(0.15)
-            if not any(child.class_name() == "SysListView32" and child.is_visible()
-                       for child in window.descendants()):
-                raise AssertionError(f"CSV menu command 0x{command_id:04x} did not return to the table")
+        csv_tabs.select(3)  # フィルター
+        csv_dialog.child_window(control_id=0x7D2C, class_name="ComboBox").select(1)
+        csv_dialog.child_window(control_id=0x7D2E, class_name="ComboBox").select(0)
+        csv_dialog.child_window(control_id=0x7D30, class_name="Edit").set_edit_text("2")
+        csv_dialog.child_window(control_id=0x7D33, class_name="Button").click_input()
+        deadline = time.time() + 10
+        while time.time() < deadline and int(csv_tables[0].send_message(0x1004)) != 1:
+            time.sleep(0.1)
+        if int(csv_tables[0].send_message(0x1004)) != 1:
+            raise AssertionError("CSV filter tab did not apply the selected column condition")
+        csv_dialog.child_window(control_id=0x7D35, class_name="Button").click_input()
+        deadline = time.time() + 10
+        while time.time() < deadline and int(csv_tables[0].send_message(0x1004)) != 3:
+            time.sleep(0.1)
+        if int(csv_tables[0].send_message(0x1004)) != 3:
+            raise AssertionError("CSV filter clear-all did not restore all rows")
 
-        click_menu_position(window.handle, main_menu, csv_top_index)
-        click_menu_position(window.handle, csv_menu, expected_csv_ids.index(31995))
+        csv_tabs.select(4)  # 並べ替え
+        csv_dialog.child_window(control_id=0x7D38, class_name="ComboBox").select(1)
+        csv_dialog.child_window(control_id=0x7D3A, class_name="ComboBox").select(1)  # 数値順
+        csv_dialog.child_window(control_id=0x7D3C, class_name="ComboBox").select(0)  # 昇順
+        csv_dialog.child_window(control_id=0x7D3D, class_name="Button").click_input()
+        deadline = time.time() + 10
+        while time.time() < deadline and int(csv_tables[0].send_message(0x1004)) != 3:
+            time.sleep(0.1)
+        if int(csv_tables[0].send_message(0x1004)) != 3:
+            raise AssertionError("CSV sort tab did not retain all rows")
+
+        csv_tabs.select(2)  # 形式チェック
+        csv_dialog.child_window(title="CSV 形式チェックを実行／結果を閉じる", class_name="Button").click_input()
         deadline = time.time() + 10
         visible_lists = []
         while time.time() < deadline:
@@ -2363,37 +2368,30 @@ def main() -> int:
                 break
             time.sleep(0.2)
         if len(visible_lists) < 2:
-            raise AssertionError("CSV validation menu did not show its validation result list")
-        window.capture_as_image().save(output / "20-csv-validation-menu.png")
-        record("csv_menu_commands_and_validation_panel",
-               popup_commands=popup_commands, visible_list_views=len(visible_lists))
-
-        list_views_before_toggle = [
-            child for child in window.descendants()
-            if child.class_name() == "SysListView32" and child.is_visible()
-        ]
-        click_menu_position(window.handle, main_menu, csv_top_index)
-        click_menu_position(window.handle, csv_menu, expected_csv_ids.index(31996))
+            raise AssertionError("CSV validation tab did not show its result list")
+        csv_dialog.capture_as_image().save(output / "21-csv-validation-tab.png")
+        csv_dialog.resize(width=720, height=560)
+        window.set_focus()
+        if not win32gui.IsWindowVisible(dialog_hwnd):
+            raise AssertionError("CSV operations window was modal or disappeared when focus returned to the editor")
+        csv_tabs.select(0)
+        toggle_button.click_input()
         deadline = time.time() + 5
-        list_views_after_toggle = list_views_before_toggle
+        list_views_after_toggle = csv_tables
         while time.time() < deadline:
-            list_views_after_toggle = [
-                child for child in window.descendants()
-                if child.class_name() == "SysListView32" and child.is_visible()
-            ]
-            if len(list_views_after_toggle) < len(list_views_before_toggle):
+            list_views_after_toggle = [child for child in window.descendants()
+                                       if child.class_name() == "SysListView32" and child.is_visible()]
+            if len(list_views_after_toggle) < len(csv_tables):
                 break
             time.sleep(0.1)
-        if len(list_views_after_toggle) >= len(list_views_before_toggle):
-            raise AssertionError(
-                "CSV table toggle did not remove its table control from the text editor: "
-                f"list views before={len(list_views_before_toggle)}, "
-                f"after={len(list_views_after_toggle)}"
-            )
+        if len(list_views_after_toggle) >= len(csv_tables):
+            raise AssertionError("CSV table toggle did not restore the text editor")
         if csv_sample.read_bytes() != csv_original:
             raise AssertionError("leaving CSV table mode rewrote the source document")
-        record("csv_table_view_rows_columns_toggle_and_source_preservation",
-               rows=csv_row_count, columns=csv_column_count)
+        record("csv_tabbed_modeless_operations_and_table_toggle",
+               tabs=6, rows=csv_row_count, columns=csv_column_count,
+               modeless=True, resizable=True, source_preserved=True)
+
         window.close()
         app.wait_for_process_exit(timeout=20)
 

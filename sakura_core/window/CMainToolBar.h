@@ -56,7 +56,6 @@ private:
 	void ApplyEnhancementToolbarVisibility(enhancementtoolbar::Group group, bool visible);
 	void UpdateMarkerVisibility();
 	void LayoutMarkerControls();
-	void DrawEnhancementToolbarText();
 	void ShowEnhancementToolbarMenu(POINT clientPoint);
 	void HandleMarkerControl(UINT controlId);
 	void HandleMarkerColorChange(UINT controlId);

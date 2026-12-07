@@ -46,6 +46,43 @@ int main() {
   CSVTableModel appendedModel(appendedSnapshot, true);
   assert(appendedModel.RowCount() == 3 && appendedModel.CellText(2, 0) == L"3");
 
+  const auto insertBeforeSecond = model.PrepareInsertRow(1);
+  const auto insertedRowText = Apply(text, insertBeforeSecond);
+  const auto insertedRowSnapshot = CSVTableSnapshot::Create(insertedRowText);
+  CSVTableModel insertedRowModel(insertedRowSnapshot, true);
+  assert(insertedRowModel.RowCount() == 3);
+  assert(insertedRowModel.CellText(0, 0) == L"10");
+  assert(insertedRowModel.CellText(1, 0).empty() && insertedRowModel.CellText(1, 1).empty());
+  assert(insertedRowModel.CellText(2, 0) == L"2");
+
+  const auto insertBeforeFirst = model.PrepareInsertRow(0, {L"5", L"before", L"7"});
+  const auto insertedFirstText = Apply(text, insertBeforeFirst);
+  const auto insertedFirstSnapshot = CSVTableSnapshot::Create(insertedFirstText);
+  CSVTableModel insertedFirstModel(insertedFirstSnapshot, true);
+  assert(insertedFirstModel.CellText(0, 0) == L"5");
+  assert(insertedFirstModel.CellText(1, 0) == L"10");
+
+  const auto insertColumn = model.PrepareInsertColumn(1);
+  assert(insertColumn.size() == 3);
+  std::wstring insertedColumnText = text;
+  for (const auto& patch : insertColumn) insertedColumnText = Apply(insertedColumnText, patch);
+  const auto insertedColumnSnapshot = CSVTableSnapshot::Create(insertedColumnText);
+  CSVTableModel insertedColumnModel(insertedColumnSnapshot, true);
+  assert(insertedColumnModel.ColumnCount() == 4);
+  assert(insertedColumnModel.ColumnTitle(1).empty());
+  assert(insertedColumnModel.CellText(0, 0) == L"10");
+  assert(insertedColumnModel.CellText(0, 1).empty());
+  assert(insertedColumnModel.CellText(0, 2) == L"A, one");
+  assert(insertedColumnModel.CellText(1, 3) == L"12");
+
+  const auto insertAtStart = model.PrepareInsertColumn(0);
+  std::wstring insertedFirstColumnText = text;
+  for (const auto& patch : insertAtStart) insertedFirstColumnText = Apply(insertedFirstColumnText, patch);
+  const auto insertedFirstColumnSnapshot = CSVTableSnapshot::Create(insertedFirstColumnText);
+  CSVTableModel insertedFirstColumnModel(insertedFirstColumnSnapshot, true);
+  assert(insertedFirstColumnModel.CellText(0, 0).empty());
+  assert(insertedFirstColumnModel.CellText(0, 1) == L"10");
+
   const auto removedColumn = model.PrepareDeleteColumn(1);
   assert(removedColumn.size() == 3);
   std::wstring withoutColumn = text;
@@ -67,7 +104,7 @@ int main() {
   const auto cancelled = model.BuildViewOrder({{1, FilterOperator::Contains, L"A"}}, FilterLogic::And, {},
     [&checks] { return ++checks > 0; });
   assert(cancelled.cancelled && cancelled.rows.empty());
-  std::cout << "production CSV parser, source-preserving patches, sorting and filters passed\n";
+  std::cout << "production CSV parser, positional row/column edits, source preservation, sorting and filters passed\n";
 }
 ''', encoding="utf-8")
         subprocess.run([

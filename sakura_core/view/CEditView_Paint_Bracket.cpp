@@ -174,8 +174,18 @@ void CEditView::DrawBracketPair( bool bDraw )
 	};
 	auto invalidateRainbowPairBox = [this]() {
 		if( !m_bRainbowBracketPairBoxDrawn ) return;
-		::InvalidateRect( GetHwnd(), &m_rcRainbowBracketPairBox, FALSE );
+		const RECT oldBox = m_rcRainbowBracketPairBox;
 		m_bRainbowBracketPairBoxDrawn = false;
+		::InvalidateRect( GetHwnd(), &oldBox, FALSE );
+		// A caret move can select and draw another pair before the deferred paint
+		// for this rectangle runs. Erase the old frame now, while suppressing the
+		// bracket overlay during the nested paint, so only the new pair can remain.
+		if( !m_bBracketPairPaintInProgress && !m_bRainbowBracketPairBoxEraseInProgress ){
+			m_bRainbowBracketPairBoxEraseInProgress = true;
+			::RedrawWindow( GetHwnd(), &oldBox, nullptr,
+				RDW_INVALIDATE | RDW_UPDATENOW | RDW_NOCHILDREN );
+			m_bRainbowBracketPairBoxEraseInProgress = false;
+		}
 	};
 
 	// Outside a paint pass, ask the normal paint pipeline to erase the old box.
@@ -408,7 +418,7 @@ void CEditView::DrawBracketPair( bool bDraw )
 							const int top = GetTextArea().GetAreaTop() +
 								(Int)(pairLayout.GetY2() - GetTextArea().GetViewTopLine()) * height + 1;
 							const RECT box{ left, top, left + width + 2, top + height - 2 };
-							if( bDraw ){
+							if( bDraw && !m_bRainbowBracketPairBoxEraseInProgress ){
 								rainbowPairBoxFound = true;
 								const bool boxChanged = !m_bRainbowBracketPairBoxDrawn ||
 									m_rcRainbowBracketPairBox.left != box.left ||
