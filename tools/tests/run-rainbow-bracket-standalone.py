@@ -46,6 +46,9 @@ def check_ui_and_persistence_wiring() -> None:
     assert "R2_COPYPEN" in bracket_view
     assert "R2_NOTXORPEN" in bracket_view  # The separate guide line still uses XOR.
     assert "m_bRainbowBracketPairBoxDrawn" in bracket_view
+    assert "void CEditView::DrawBracketPair( bool bDraw, HDC hdcPaint )" in bracket_view
+    assert "drawRainbowPairBox( hdcPaint, box )" in bracket_view
+    assert "HDC hdc = ::GetDC( GetHwnd() )" not in bracket_view
     assert "m_bRainbowBracketPairBoxEraseInProgress" in bracket_view
     assert "RDW_INVALIDATE | RDW_UPDATENOW | RDW_NOCHILDREN" in bracket_view
     assert "!m_bRainbowBracketPairBoxEraseInProgress" in bracket_view

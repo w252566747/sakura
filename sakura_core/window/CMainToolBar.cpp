@@ -152,7 +152,10 @@ void DrawCustomEnhancementButton(HWND toolbar, NMTBCUSTOMDRAW* customDraw)
 	TBBUTTON button{};
 	if (!::SendMessage(toolbar, TB_GETBUTTON, index, reinterpret_cast<LPARAM>(&button))) return;
 
-	RECT rect = customDraw->nmcd.rc;
+	RECT rect{};
+	if (!::SendMessage(toolbar, TB_GETITEMRECT, index, reinterpret_cast<LPARAM>(&rect))) {
+		rect = customDraw->nmcd.rc;
+	}
 	const bool enabled = (::SendMessage(toolbar, TB_ISBUTTONENABLED, command, 0) & 0x01) != 0;
 	const bool checked = (::SendMessage(toolbar, TB_ISBUTTONCHECKED, command, 0) & 0x01) != 0;
 	const bool pressed = (customDraw->nmcd.uItemState & CDIS_SELECTED) != 0;

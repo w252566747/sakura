@@ -684,7 +684,7 @@ void CEditView::OnPaint2( HDC _hdc, PAINTSTRUCT *pPs, BOOL bDrawFromComptibleBmp
 			/* アクティブペインは、アンダーライン描画 */
 			GetCaret().m_cUnderLine.CaretUnderLineON( true, false );
 		}
-		DrawBracketPair( true );
+		DrawBracketPair( true, _hdc );
 		return;
 	}
 	if( (m_hdcCompatDC && nullptr == m_hbmpCompatBMP)

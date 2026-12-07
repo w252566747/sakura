@@ -582,7 +582,8 @@ def main() -> int:
             )
         item_capture = screen_capture.crop(item_box)
         item_capture.save(output / "01-rainbow-selected-button.png")
-        center_pixel = item_capture.getpixel((4, item_capture.height // 2))
+        # Sample the actual interior, away from the outer highlight edge.
+        center_pixel = item_capture.getpixel((item_capture.width // 2, item_capture.height // 2))
         perimeter_pixels = [
             item_capture.getpixel((x, y))
             for x, y in (

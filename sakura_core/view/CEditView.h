@@ -502,7 +502,7 @@ public:
 						const wchar_t* upChar, const wchar_t* dnChar, int* mode );	//	対括弧の前方検索	// modeの追加 02/09/19 ai
 	bool  SearchBracketBackward( CLogicPoint ptPos, CLayoutPoint* pptLayoutNew,
 						const wchar_t* dnChar, const wchar_t* upChar, int* mode );	//	対括弧の後方検索	// modeの追加 02/09/19 ai
-	void DrawBracketPair(bool bDraw);								/* 対括弧の強調表示 02/09/18 ai */
+	void DrawBracketPair(bool bDraw, HDC hdcPaint = nullptr);								/* 対括弧の強調表示 02/09/18 ai */
 	bool IsBracket(const wchar_t *pLine, CLogicInt x, CLogicInt size);					/* 括弧判定 03/01/09 ai */
 
 	// -- -- -- -- -- -- -- -- -- -- -- -- -- -- -- -- -- -- -- -- //
