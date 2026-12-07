@@ -159,10 +159,6 @@ void CEditView::DrawBracketPair( bool bDraw )
 		}
 		::IntersectClipRect( hdc, GetTextArea().GetAreaLeft(), GetTextArea().GetAreaTop(),
 			GetTextArea().GetAreaRight(), GetTextArea().GetAreaBottom() );
-		if( m_bBracketPairPaintInProgress ){
-			::IntersectClipRect( hdc, m_rcBracketPairPaintArea.left, m_rcBracketPairPaintArea.top,
-				m_rcBracketPairPaintArea.right, m_rcBracketPairPaintArea.bottom );
-		}
 		HPEN pen = ::CreatePen( PS_SOLID, DpiScaleX(2), RGB(0, 0, 0) );
 		if( !pen ){
 			::RestoreDC( hdc, saved );
@@ -430,17 +426,9 @@ void CEditView::DrawBracketPair( bool bDraw )
 									if( m_bRainbowBracketPairBoxDrawn ) invalidateRainbowPairBox();
 									m_rcRainbowBracketPairBox = box;
 								}
-								RECT intersection{};
-								if( m_bBracketPairPaintInProgress ){
-									if( ::IntersectRect( &intersection, &m_rcBracketPairPaintArea, &box ) ){
-										m_bRainbowBracketPairBoxDrawn = drawRainbowPairBox( box );
-									}else{
-										const RECT dirtyRect = GetRainbowBracketPairDirtyRect( box,
-										GetTextArea().GetAreaLeft(), GetTextArea().GetAreaRight() );
-										::InvalidateRect( GetHwnd(), &dirtyRect, FALSE );
-										m_bRainbowBracketPairBoxDrawn = false;
-									}
-								}else if( boxChanged || !m_bRainbowBracketPairBoxDrawn ){
+				if( m_bBracketPairPaintInProgress ){
+					m_bRainbowBracketPairBoxDrawn = drawRainbowPairBox( box );
+				}else if( boxChanged || !m_bRainbowBracketPairBoxDrawn ){
 									// Invalidate old and new regions outside WM_PAINT. The frame is
 									// drawn only after the text repaint has erased stale pixels.
 									const RECT dirtyRect = GetRainbowBracketPairDirtyRect( box,
