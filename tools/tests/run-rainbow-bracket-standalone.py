@@ -65,6 +65,8 @@ def check_ui_and_persistence_wiring() -> None:
     assert "InvalidateRect( GetHwnd(), &dirtyRect, FALSE )" in bracket_view
     assert bracket_view.count("GetRainbowBracketPairDirtyRect( box,") >= 1
     assert "::RedrawWindow( GetHwnd(), &dirtyRect" not in bracket_view
+    assert "SearchBracket is the editor's canonical pair resolver" in bracket_view
+    assert "!rainbowPairBoxFound" in bracket_view
     assert "if( m_bBracketPairPaintInProgress )" in bracket_view
     assert "drawRainbowPairBox( box )" in bracket_view
     assert "m_bBracketPairPaintInProgress = true;" in paint

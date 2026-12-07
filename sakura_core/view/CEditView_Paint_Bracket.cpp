@@ -476,6 +476,57 @@ void CEditView::DrawBracketPair( bool bDraw )
 			}
 		}
 	}
+	// SearchBracket is the editor's canonical pair resolver. Use its stored
+	// counterpart as a fallback if the rainbow layout cache has not attached
+	// pair metadata to one of the two bracket marks yet.
+	if( rainbowEnabled && bDraw && !rainbowPairBoxFound &&
+		!m_ptBracketPairPos_PHY.HasNegative() &&
+		!m_pcEditDoc->m_cLayoutMgr.IsDisplayHiddenLine(m_ptBracketPairPos_PHY.y) ){
+		CLayoutPoint pairLayout;
+		m_pcEditDoc->m_cLayoutMgr.LogicToLayout(m_ptBracketPairPos_PHY, &pairLayout, CLayoutInt(0), false);
+		if( pairLayout.GetX2() >= GetTextArea().GetViewLeftCol() &&
+			pairLayout.GetX2() <= GetTextArea().GetRightCol() &&
+			pairLayout.GetY2() >= GetTextArea().GetViewTopLine() &&
+			pairLayout.GetY2() <= GetTextArea().GetBottomLine() ){
+			const CLayout* pairLineLayout = nullptr;
+			CLogicInt pairLineLength;
+			const wchar_t* pairLine = m_pcEditDoc->m_cLayoutMgr.GetLineStr(
+				pairLayout.GetY2(), &pairLineLength, &pairLineLayout);
+			if( pairLine && pairLineLayout ){
+				const CLogicInt pairCharacterIndex = LineColumnToIndex(pairLineLayout, pairLayout.GetX2());
+				if( pairCharacterIndex >= 0 && pairCharacterIndex < pairLineLength ){
+					const CLayoutXInt pairCharacterWidth = m_pcEditDoc->m_cLayoutMgr.GetLayoutXOfChar(
+						pairLine, pairLineLength, pairCharacterIndex);
+					const int width = GetTextMetrics().GetCharPxWidth(pairCharacterWidth);
+					const int height = GetTextMetrics().GetHankakuDy();
+					if( width > 0 && height > 2 ){
+						const int left = GetTextArea().GetDocumentLeftClientPointX() +
+							GetTextMetrics().GetCharPxWidth(pairLayout.GetX2()) - 1;
+						const int top = GetTextArea().GetAreaTop() +
+							(Int)(pairLayout.GetY2() - GetTextArea().GetViewTopLine()) * height + 1;
+						const RECT box{ left, top, left + width + 2, top + height - 2 };
+						rainbowPairBoxFound = true;
+						const bool boxChanged = !m_bRainbowBracketPairBoxDrawn ||
+							m_rcRainbowBracketPairBox.left != box.left ||
+							m_rcRainbowBracketPairBox.top != box.top ||
+							m_rcRainbowBracketPairBox.right != box.right ||
+							m_rcRainbowBracketPairBox.bottom != box.bottom;
+						if( boxChanged ){
+							if( m_bRainbowBracketPairBoxDrawn ) invalidateRainbowPairBox();
+							m_rcRainbowBracketPairBox = box;
+						}
+						if( m_bBracketPairPaintInProgress ){
+							m_bRainbowBracketPairBoxDrawn = drawRainbowPairBox( box );
+						}else if( boxChanged || !m_bRainbowBracketPairBoxDrawn ){
+							const RECT dirtyRect = GetRainbowBracketPairDirtyRect( box,
+								GetTextArea().GetAreaLeft(), GetTextArea().GetAreaRight() );
+							::InvalidateRect( GetHwnd(), &dirtyRect, FALSE );
+							m_bRainbowBracketPairBoxDrawn = false;
+						}
+					}
+			}
+		}
+	}
 	if( bDraw && !rainbowPairBoxFound ) invalidateRainbowPairBox();
 	if( bCaretChange ){
 		GetCaret().ShowCaret_( GetHwnd() );	// キャレットが一瞬消えるのを防止
