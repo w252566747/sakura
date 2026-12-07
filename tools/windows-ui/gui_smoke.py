@@ -2304,7 +2304,7 @@ def main() -> int:
         if int(csv_tabs.send_message(0x1304)) != 6:  # TCM_GETITEMCOUNT
             raise AssertionError("CSV operations window does not contain all six operation tabs")
         csv_dialog.capture_as_image().save(output / "19-csv-operations-tabs.png")
-        toggle_button = csv_dialog.child_window(title="CSV テーブル表示を切り替える", class_name="Button")
+        toggle_button = csv_dialog.child_window(control_id=0x7D21, class_name="Button")
         toggle_button.click_input()
         deadline = time.time() + 10
         csv_tables = []
@@ -2330,7 +2330,15 @@ def main() -> int:
             raise AssertionError("opening the CSV table rewrote the source document")
 
         csv_tabs.select(3)  # フィルター
-        csv_dialog.child_window(control_id=0x7D2C, class_name="ComboBox").select(1)
+        filter_column_combo = csv_dialog.child_window(control_id=0x7D2C, class_name="ComboBox").wrapper_object()
+        win32gui.SendMessage(filter_column_combo.handle, 0x014F, 1, 0)  # CB_SHOWDROPDOWN
+        screen_width = win32api.GetSystemMetrics(0)
+        screen_height = win32api.GetSystemMetrics(1)
+        win32api.SetCursorPos((screen_width - 8, screen_height - 8))
+        time.sleep(0.3)
+        ImageGrab.grab().save(output / "20a-csv-filter-dropdown-unhovered.png")
+        win32gui.SendMessage(filter_column_combo.handle, 0x014F, 0, 0)
+        filter_column_combo.select(1)
         csv_dialog.child_window(control_id=0x7D2E, class_name="ComboBox").select(0)
         csv_dialog.child_window(control_id=0x7D30, class_name="Edit").set_edit_text("2")
         csv_dialog.child_window(control_id=0x7D33, class_name="Button").click_input()
