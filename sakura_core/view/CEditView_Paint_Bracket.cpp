@@ -180,7 +180,7 @@ void CEditView::DrawBracketPair( bool bDraw )
 	auto invalidateRainbowPairBox = [this]() {
 		if( !m_bRainbowBracketPairBoxDrawn ) return;
 		const RECT dirtyRect = GetRainbowBracketPairDirtyRect( m_rcRainbowBracketPairBox,
-				GetTextArea().GetAreaLeft(), GetTextArea().GetAreaRight() );
+			GetTextArea().GetAreaLeft(), GetTextArea().GetAreaRight() );
 		m_bRainbowBracketPairBoxDrawn = false;
 		::InvalidateRect( GetHwnd(), &dirtyRect, FALSE );
 	};
@@ -426,17 +426,16 @@ void CEditView::DrawBracketPair( bool bDraw )
 									if( m_bRainbowBracketPairBoxDrawn ) invalidateRainbowPairBox();
 									m_rcRainbowBracketPairBox = box;
 								}
-				if( m_bBracketPairPaintInProgress ){
-					m_bRainbowBracketPairBoxDrawn = drawRainbowPairBox( box );
-				}else if( boxChanged || !m_bRainbowBracketPairBoxDrawn ){
+								if( m_bBracketPairPaintInProgress ){
+									m_bRainbowBracketPairBoxDrawn = drawRainbowPairBox( box );
+								}else if( boxChanged || !m_bRainbowBracketPairBoxDrawn ){
 									// Invalidate old and new regions outside WM_PAINT. The frame is
 									// drawn only after the text repaint has erased stale pixels.
 									const RECT dirtyRect = GetRainbowBracketPairDirtyRect( box,
 										GetTextArea().GetAreaLeft(), GetTextArea().GetAreaRight() );
-										::InvalidateRect( GetHwnd(), &dirtyRect, FALSE );
+									::InvalidateRect( GetHwnd(), &dirtyRect, FALSE );
 									m_bRainbowBracketPairBoxDrawn = false;
-									::RedrawWindow( GetHwnd(), &dirtyRect, nullptr,
-										RDW_INVALIDATE | RDW_UPDATENOW | RDW_NOCHILDREN );
+								}
 								}
 							}
 							}
