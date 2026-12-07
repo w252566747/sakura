@@ -229,7 +229,7 @@ void LayoutCSVOperationsWindow(HWND window)
 		tabRect.bottom - tabRect.top, TRUE);
 	RECT pageRect{};
 	::GetClientRect(tabs, &pageRect);
-	::TabCtrl_AdjustRect(tabs, FALSE, &pageRect);
+	TabCtrl_AdjustRect(tabs, FALSE, &pageRect);
 	pageRect.left += tabRect.left;
 	pageRect.right += tabRect.left;
 	pageRect.top += tabRect.top;
@@ -242,7 +242,7 @@ void LayoutCSVOperationsWindow(HWND window)
 	}
 	const int x = pageRect.left + 14;
 	const int y = pageRect.top + 16;
-	const int width = (std::max)(160, pageRect.right - pageRect.left - 28);
+	const int width = (std::max)(160, static_cast<int>(pageRect.right - pageRect.left - 28));
 	auto move = [window, x, y, width](int id, int left, int top, int w, int h) {
 		if (HWND child = ::GetDlgItem(window, id))
 			::MoveWindow(child, x + left, y + top, (std::max)(24, (std::min)(w, width - left)), h, TRUE);
@@ -2363,12 +2363,12 @@ void CEditWnd::ShowCSVOperationsDialog()
 	}
 	RECT ownerRect{};
 	::GetWindowRect(GetHwnd(), &ownerRect);
-	const int width = (std::max)(520, DpiScaleX(540));
-	const int height = (std::max)(390, DpiScaleY(410));
-	const int x = (std::clamp)(ownerRect.left + DpiScaleX(80), 0,
-		(std::max)(0, ::GetSystemMetrics(SM_CXSCREEN) - width));
-	const int y = (std::clamp)(ownerRect.top + DpiScaleY(80), 0,
-		(std::max)(0, ::GetSystemMetrics(SM_CYSCREEN) - height));
+	const int width = (std::max)(520, static_cast<int>(DpiScaleX(540)));
+	const int height = (std::max)(390, static_cast<int>(DpiScaleY(410)));
+	const LONG x = std::clamp<LONG>(ownerRect.left + DpiScaleX(80), 0L,
+		static_cast<LONG>((std::max)(0, ::GetSystemMetrics(SM_CXSCREEN) - width)));
+	const LONG y = std::clamp<LONG>(ownerRect.top + DpiScaleY(80), 0L,
+		static_cast<LONG>((std::max)(0, ::GetSystemMetrics(SM_CYSCREEN) - height)));
 	m_hwndCSVOperationsDialog = ::CreateWindowExW(WS_EX_TOOLWINDOW | WS_EX_WINDOWEDGE,
 		CSV_OPERATIONS_WINDOW_CLASS, L"CSV 操作", WS_OVERLAPPEDWINDOW | WS_CLIPCHILDREN,
 		x, y, width, height, GetHwnd(), nullptr, instance, this);
