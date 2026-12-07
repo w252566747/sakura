@@ -46,10 +46,10 @@ def check_ui_and_persistence_wiring() -> None:
     assert "R2_COPYPEN" in bracket_view
     assert "R2_NOTXORPEN" in bracket_view  # The separate guide line still uses XOR.
     assert "m_bRainbowBracketPairBoxDrawn" in bracket_view
-    assert "FillRect(dc, &backgroundRect, brush)" in toolbar
-    assert "DrawEdge(dc, &edgeRect, latched || pressed ? EDGE_SUNKEN : EDGE_RAISED, BF_RECT)" in toolbar
     assert "void CEditView::DrawBracketPair( bool bDraw )" in bracket_view
     assert "HDC hdc = ::GetDC( GetHwnd() )" in bracket_view
+    assert "FillRect(dc, &backgroundRect, brush)" in toolbar
+    assert "DrawEdge(dc, &edgeRect, latched || pressed ? EDGE_SUNKEN : EDGE_RAISED, BF_RECT)" in toolbar
     assert "m_bRainbowBracketPairBoxEraseInProgress" not in bracket_view
     assert "m_aRainbowBracketPairBoxesPendingErase" not in bracket_view
     assert "m_aRainbowBracketPairBoxesPendingErase" not in (ROOT / "sakura_core/view/CEditView.h").read_text(encoding="utf-8-sig")
@@ -59,13 +59,13 @@ def check_ui_and_persistence_wiring() -> None:
     assert box_draw.index("drawRainbowPairBox( box )") < box_draw.index("}else if( boxChanged || !m_bRainbowBracketPairBoxDrawn )")
     assert "drawn only after the text repaint has erased stale pixels" in box_draw
     assert "::IntersectRect( &intersection, &m_rcBracketPairPaintArea, &box )" not in bracket_view
-    assert "rectContains( m_rcBracketPairPaintArea, m_rcRainbowBracketPairBox )" in bracket_view
-    assert "InvalidateRect( GetHwnd(), &dirtyRect, FALSE )" in bracket_view
     assert "GetRainbowBracketPairDirtyRect" in bracket_view
     assert "GetTextArea().GetAreaLeft(), GetTextArea().GetAreaRight()" in bracket_view
+    assert "rectContains( m_rcBracketPairPaintArea, m_rcRainbowBracketPairBox )" in bracket_view
+    assert "InvalidateRect( GetHwnd(), &dirtyRect, FALSE )" in bracket_view
     assert bracket_view.count("GetRainbowBracketPairDirtyRect( box,") >= 1
     assert "::RedrawWindow( GetHwnd(), &dirtyRect" not in bracket_view
-    assert bracket_view.count("GetRainbowBracketPairBoxDirtyRect( box )") >= 2
+    assert "if( m_bBracketPairPaintInProgress )" in bracket_view
     assert "drawRainbowPairBox( box )" in bracket_view
     assert "m_bBracketPairPaintInProgress = true;" in paint
     redraw_all = paint.split("void CEditView::RedrawAll()", 1)[1].split("\n}", 1)[0]
