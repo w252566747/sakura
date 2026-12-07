@@ -122,6 +122,7 @@ def main() -> int:
     parser = argparse.ArgumentParser()
     parser.add_argument("--exe", required=True, type=Path)
     parser.add_argument("--output", required=True, type=Path)
+    parser.add_argument("--bracket-only", action="store_true", help="run only the repeated bracket-frame GUI regression")
     args = parser.parse_args()
 
     exe = args.exe.resolve()
@@ -383,9 +384,106 @@ def main() -> int:
             win32clipboard.CloseClipboard()
         win32gui.SendMessage(owner_hwnd, win32con.WM_COMMAND, 30602, 0)  # F_COPY
 
+    def run_bracket_pair_smoke() -> None:
+        nonlocal app
+        bracket_sample = output / "gui-smoke-bracket-box.cpp"
+        bracket_sample.write_bytes(b"()\r\n\r\n()\r\n\r\n()\r\nx\r\n")
+        app = Application(backend="win32").start(f'"{exe}" "{bracket_sample}"', timeout=30)
+        window = app.top_window()
+        window.wait("visible enabled", timeout=45)
+        deadline = time.time() + 10
+        while bracket_sample.name.casefold() not in window.window_text().casefold() and time.time() < deadline:
+            time.sleep(0.2)
+            window = app.top_window()
+        if bracket_sample.name.casefold() not in window.window_text().casefold():
+            raise AssertionError(f"Sakura did not open the bracket-box fixture: {window.window_text()!r}")
+        window.set_focus()
+        window.maximize()
+        bracket_control = toolbar_button(window, 0x7CFD)
+        if bracket_control is None:
+            raise AssertionError("rainbow bracket toolbar button was not present for the paired-box test")
+        bracket_toolbar, bracket_index = bracket_control
+        if not (toolbar_state(bracket_toolbar, 0x7CFD) & 0x01):
+            click_toolbar_button(bracket_toolbar, bracket_index)
+        time.sleep(0.3)
+        window.click_input(coords=(44, 174))  # The final fixture line contains no brackets.
+        window.type_keys("{END}")
+        win32gui.RedrawWindow(
+            window.handle, None, None,
+            win32con.RDW_INVALIDATE | win32con.RDW_UPDATENOW | win32con.RDW_ALLCHILDREN,
+        )
+        time.sleep(0.2)
+        bracket_box_baseline = window.capture_as_image()
+        pair_clicks = ((44, 92), (44, 124), (44, 156))
+        # Include either bracket glyph in each line so the test stays valid if
+        # the paired half is the left or right character.
+        pair_boxes = ((28, 88, 64, 110), (28, 120, 64, 142), (28, 152, 64, 174))
+
+        def black_frame_pixels(image, box):
+            return sum(
+                1 for red, green, blue in image.convert("RGB").crop(box).getdata()
+                if max(red, green, blue) < 40
+            )
+
+        def changed_black_rows(image):
+            baseline_rgb = bracket_box_baseline.convert("RGB")
+            current_rgb = image.convert("RGB")
+            changed_by_row = {}
+            max_x = min(100, baseline_rgb.width, current_rgb.width)
+            max_y = min(260, baseline_rgb.height, current_rgb.height)
+            for y in range(70, max_y):
+                count = 0
+                for x in range(max_x):
+                    before = baseline_rgb.getpixel((x, y))
+                    after = current_rgb.getpixel((x, y))
+                    if max(before) >= 40 and max(after) < 40:
+                        count += 1
+                if count:
+                    changed_by_row[y] = count
+            return changed_by_row
+
+        baseline_frame_pixels = [black_frame_pixels(bracket_box_baseline, box) for box in pair_boxes]
+        pair_switch_results = []
+        for selected_pair in (0, 1, 2, 0, 2, 1):
+            window.click_input(coords=pair_clicks[selected_pair])
+            time.sleep(0.25)
+            pair_caret_status = status_bar_text(window.handle)
+            pair_image = window.capture_as_image()
+            pair_image.save(output / f"bracket-pair-{len(pair_switch_results) + 1}.png")
+            active_pixels = [
+                black_frame_pixels(pair_image, box) - baseline
+                for box, baseline in zip(pair_boxes, baseline_frame_pixels)
+            ]
+            if active_pixels[selected_pair] < 8:
+                raise AssertionError(
+                    "clicking a bracket did not visibly frame its matching half: "
+                    f"selected_pair={selected_pair}, frame_pixels={active_pixels}, "
+                    f"caret_status={pair_caret_status!r}, changed_black_rows={changed_black_rows(pair_image)!r}"
+                )
+            for other_pair, stale_pixels in enumerate(active_pixels):
+                if other_pair == selected_pair:
+                    continue
+                if stale_pixels > 3:
+                    raise AssertionError(
+                        "more than one rainbow bracket frame is visible after repeated pair changes: "
+                        f"selected_pair={selected_pair}, stale_pair={other_pair}, "
+                        f"frame_pixels={active_pixels}, caret_status={pair_caret_status!r}"
+                    )
+            pair_switch_results.append({"selected_pair": selected_pair, "frame_pixels": active_pixels,
+                                        "caret_status": pair_caret_status})
+        record("only_latest_rainbow_bracket_pair_is_framed_after_repeated_switches",
+               transitions=pair_switch_results)
+        window.close()
+        app.wait_for_process_exit(timeout=20)
+        record("close_bracket_box_test_application")
+
     app: Application | None = None
     process_handle: wintypes.HANDLE | None = None
     try:
+        if args.bracket_only:
+            run_bracket_pair_smoke()
+            evidence["status"] = "passed"
+            return 0
         app = Application(backend="win32").start(
             f'"{exe}" "{sample}"', timeout=30
         )
@@ -1906,96 +2004,7 @@ def main() -> int:
         app.wait_for_process_exit(timeout=20)
         record("close_curl_test_application")
 
-        bracket_sample = output / "gui-smoke-bracket-box.cpp"
-        bracket_sample.write_bytes(b"()\r\n\r\n()\r\n\r\n()\r\nx\r\n")
-        app = Application(backend="win32").start(f'"{exe}" "{bracket_sample}"', timeout=30)
-        window = app.top_window()
-        window.wait("visible enabled", timeout=45)
-        deadline = time.time() + 10
-        while bracket_sample.name.casefold() not in window.window_text().casefold() and time.time() < deadline:
-            time.sleep(0.2)
-            window = app.top_window()
-        if bracket_sample.name.casefold() not in window.window_text().casefold():
-            raise AssertionError(f"Sakura did not open the bracket-box fixture: {window.window_text()!r}")
-        window.set_focus()
-        window.maximize()
-        bracket_control = toolbar_button(window, 0x7CFD)
-        if bracket_control is None:
-            raise AssertionError("rainbow bracket toolbar button was not present for the paired-box test")
-        bracket_toolbar, bracket_index = bracket_control
-        if not (toolbar_state(bracket_toolbar, 0x7CFD) & 0x01):
-            click_toolbar_button(bracket_toolbar, bracket_index)
-        time.sleep(0.3)
-        window.click_input(coords=(44, 174))  # The final fixture line contains no brackets.
-        window.type_keys("{END}")
-        win32gui.RedrawWindow(
-            window.handle, None, None,
-            win32con.RDW_INVALIDATE | win32con.RDW_UPDATENOW | win32con.RDW_ALLCHILDREN,
-        )
-        time.sleep(0.2)
-        bracket_box_baseline = window.capture_as_image()
-        pair_clicks = ((44, 92), (44, 124), (44, 156))
-        # Include either bracket glyph in each line so the test stays valid if
-        # the paired half is the left or right character.
-        pair_boxes = ((28, 88, 64, 110), (28, 120, 64, 142), (28, 152, 64, 174))
-
-        def black_frame_pixels(image, box):
-            return sum(
-                1 for red, green, blue in image.convert("RGB").crop(box).getdata()
-                if max(red, green, blue) < 40
-            )
-
-        def changed_black_rows(image):
-            baseline_rgb = bracket_box_baseline.convert("RGB")
-            current_rgb = image.convert("RGB")
-            changed_by_row = {}
-            max_x = min(100, baseline_rgb.width, current_rgb.width)
-            max_y = min(260, baseline_rgb.height, current_rgb.height)
-            for y in range(70, max_y):
-                count = 0
-                for x in range(max_x):
-                    before = baseline_rgb.getpixel((x, y))
-                    after = current_rgb.getpixel((x, y))
-                    if max(before) >= 40 and max(after) < 40:
-                        count += 1
-                if count:
-                    changed_by_row[y] = count
-            return changed_by_row
-
-        baseline_frame_pixels = [black_frame_pixels(bracket_box_baseline, box) for box in pair_boxes]
-        pair_switch_results = []
-        for selected_pair in (0, 1, 2, 0, 2, 1):
-            window.click_input(coords=pair_clicks[selected_pair])
-            time.sleep(0.25)
-            pair_caret_status = status_bar_text(window.handle)
-            pair_image = window.capture_as_image()
-            pair_image.save(output / f"bracket-pair-{len(pair_switch_results) + 1}.png")
-            active_pixels = [
-                black_frame_pixels(pair_image, box) - baseline
-                for box, baseline in zip(pair_boxes, baseline_frame_pixels)
-            ]
-            if active_pixels[selected_pair] < 8:
-                raise AssertionError(
-                    "clicking a bracket did not visibly frame its matching half: "
-                    f"selected_pair={selected_pair}, frame_pixels={active_pixels}, "
-                    f"caret_status={pair_caret_status!r}, changed_black_rows={changed_black_rows(pair_image)!r}"
-                )
-            for other_pair, stale_pixels in enumerate(active_pixels):
-                if other_pair == selected_pair:
-                    continue
-                if stale_pixels > 3:
-                    raise AssertionError(
-                        "more than one rainbow bracket frame is visible after repeated pair changes: "
-                        f"selected_pair={selected_pair}, stale_pair={other_pair}, "
-                        f"frame_pixels={active_pixels}, caret_status={pair_caret_status!r}"
-                    )
-            pair_switch_results.append({"selected_pair": selected_pair, "frame_pixels": active_pixels,
-                                        "caret_status": pair_caret_status})
-        record("only_latest_rainbow_bracket_pair_is_framed_after_repeated_switches",
-               transitions=pair_switch_results)
-        window.close()
-        app.wait_for_process_exit(timeout=20)
-        record("close_bracket_box_test_application")
+        run_bracket_pair_smoke()
 
         fold_sample = output / "gui-smoke-fold.cpp"
         fold_original = (

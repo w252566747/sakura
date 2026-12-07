@@ -154,6 +154,9 @@ jobs:
               -PassThru -WindowStyle Hidden
           Set-Content -Path (Join-Path $env:GITHUB_WORKSPACE "test-output\crash-dumps\procdump-monitor-pid.txt") -Value $monitor.Id
 
+      - name: Verify repeated bracket frames in the Win32 editor
+        run: python tools/windows-ui/gui_smoke.py --exe Win32/Release/sakura.exe --output test-output/bracket-gui --bracket-only
+
       - name: Launch and exercise the Win32 editor
         run: python tools/windows-ui/gui_smoke.py --exe Win32/Release/sakura.exe --output test-output/windows-gui
 
@@ -183,6 +186,7 @@ jobs:
           name: SakuraEditor-Win32-GUI-Evidence
           path: |
             test-output/windows-gui/
+            test-output/bracket-gui/
             test-output/crash-dumps/
           if-no-files-found: warn
 
