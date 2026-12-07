@@ -210,35 +210,51 @@ void DrawCustomEnhancementButton(HWND toolbar, NMTBCUSTOMDRAW* customDraw)
 		textRect.right -= inset;
 	}
 
-	if (!label.empty()) {
+	if (!label.empty() && !centeredTextOnly) {
 		const HFONT font = reinterpret_cast<HFONT>(::SendMessage(toolbar, WM_GETFONT, 0, 0));
 		const int saved = ::SaveDC(customDraw->nmcd.hdc);
 		if (saved) {
 			if (font) ::SelectObject(customDraw->nmcd.hdc, font);
 			::SetBkMode(customDraw->nmcd.hdc, TRANSPARENT);
-			::SetTextColor(customDraw->nmcd.hdc,
-				GetToolbarTextColor());
-			if (centeredTextOnly) {
-				RECT centeredRect = rect;
-				RECT itemRect{};
-				if (::SendMessage(toolbar, TB_GETITEMRECT, index, reinterpret_cast<LPARAM>(&itemRect))) {
-					// NM_CUSTOMDRAW::rc is inset by the common control on Win32.
-					// Center against the actual toolbar item bounds, not that inset rect.
-					const int offsetX = ((itemRect.left + itemRect.right) -
-						(centeredRect.left + centeredRect.right)) / 2;
-					const int offsetY = ((itemRect.top + itemRect.bottom) -
-						(centeredRect.top + centeredRect.bottom)) / 2;
-					::OffsetRect(&centeredRect, offsetX, offsetY);
-				}
-				::DrawTextW(customDraw->nmcd.hdc, label.c_str(), static_cast<int>(label.size()), &centeredRect,
-					DT_CENTER | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX);
-			} else {
-				::DrawTextW(customDraw->nmcd.hdc, label.c_str(), static_cast<int>(label.size()), &textRect,
-					DT_CENTER | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX);
-			}
+			::SetTextColor(customDraw->nmcd.hdc, GetToolbarTextColor());
+			::DrawTextW(customDraw->nmcd.hdc, label.c_str(), static_cast<int>(label.size()), &textRect,
+				DT_CENTER | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX);
 			::RestoreDC(customDraw->nmcd.hdc, saved);
 		}
 	}
+}
+
+void DrawCenteredEnhancementToolbarLabels(HWND toolbar)
+{
+	if (!::IsWindow(toolbar)) return;
+	HDC dc = ::GetDC(toolbar);
+	if (!dc) return;
+	const int saved = ::SaveDC(dc);
+	if (saved) {
+		const HFONT font = reinterpret_cast<HFONT>(::SendMessage(toolbar, WM_GETFONT, 0, 0));
+		if (font) ::SelectObject(dc, font);
+		::SetBkMode(dc, TRANSPARENT);
+		::SetTextColor(dc, RGB(0, 0, 0));
+		constexpr UINT textButtons[] = {
+			CURL_SYNTAX_BUTTON, RAINBOW_BRACKET_BUTTON,
+			CODEFOLD_BUTTON, REALTIME_FILTER_BUTTON
+		};
+		for (const UINT command : textButtons) {
+			if (::SendMessage(toolbar, TB_ISBUTTONHIDDEN, command, 0)) continue;
+			const int index = static_cast<int>(::SendMessage(toolbar, TB_COMMANDTOINDEX, command, 0));
+			if (index < 0) continue;
+			RECT itemRect{};
+			if (!::SendMessage(toolbar, TB_GETITEMRECT, index, reinterpret_cast<LPARAM>(&itemRect))) continue;
+			wchar_t label[256]{};
+			const LRESULT length = ::SendMessageW(toolbar, TB_GETBUTTONTEXTW, command,
+				reinterpret_cast<LPARAM>(label));
+			if (length <= 0 || length >= static_cast<LRESULT>(_countof(label))) continue;
+			::DrawTextW(dc, label, static_cast<int>(length), &itemRect,
+				DT_CENTER | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX);
+		}
+		::RestoreDC(dc, saved);
+	}
+	::ReleaseDC(toolbar, dc);
 }
 }
 
@@ -515,6 +531,11 @@ LRESULT CALLBACK CMainToolBar::ToolBarWndProc(HWND hWnd, UINT msg, WPARAM wParam
 		break;
 	}
 	const LRESULT result = ::DefSubclassProc(hWnd, msg, wParam, lParam);
+	if (self && hWnd == self->m_hwndEnhancementToolBar && msg == WM_PAINT) {
+		// Paint text-only labels last against the true item bounds. This keeps
+		// their alignment and black color independent of the enabled state.
+		DrawCenteredEnhancementToolbarLabels(hWnd);
+	}
 	if (self && hWnd != self->m_hwndEnhancementToolBar &&
 		(msg == WM_SIZE || msg == WM_WINDOWPOSCHANGED || msg == WM_SHOWWINDOW)) {
 		self->LayoutMarkerControls();

@@ -33,9 +33,12 @@ def check_toolbar_wiring() -> None:
         assert f'L"{label}"' in toolbar
     assert "GetToolbarTextColor()" in toolbar
     assert "DrawCenteredTextEnhancementButtons" not in toolbar
-    assert "::GetDC(toolbar)" not in toolbar
+    assert "void DrawCenteredEnhancementToolbarLabels(HWND toolbar)" in toolbar
+    assert "::GetDC(toolbar)" in toolbar
+    assert "::SetTextColor(dc, RGB(0, 0, 0));" in toolbar
+    assert "TB_GETBUTTONTEXTW" in toolbar
+    assert "DrawCenteredEnhancementToolbarLabels(hWnd);" in toolbar
     assert "DrawCenteredTextEnhancementButtons(hWnd);" not in toolbar
-    assert "case WM_PAINT:" not in toolbar
     notify_draw = toolbar.split("bool CMainToolBar::HandleEnhancementToolbarNotify", 1)[1].split(
         "CMainToolBar::CMainToolBar", 1)[0]
     assert "DrawCustomEnhancementButton(m_hwndEnhancementToolBar, &buttonDraw);" in notify_draw
@@ -44,11 +47,10 @@ def check_toolbar_wiring() -> None:
     assert "DrawCustomEnhancementButton(HWND toolbar, NMTBCUSTOMDRAW* customDraw)" in toolbar
     centered_draw = toolbar.split("const bool centeredTextOnly =", 1)[1].split(
         "const HIMAGELIST imageList", 1)[0]
-    centered_label_draw = toolbar.split("if (centeredTextOnly) {", 1)[1].split(
-        "} else {", 1)[0]
-    assert "TB_GETITEMRECT, index" in centered_label_draw
-    assert "::OffsetRect(&centeredRect, offsetX, offsetY)" in centered_label_draw
-    assert "DrawTextW(customDraw->nmcd.hdc, label.c_str(), static_cast<int>(label.size()), &centeredRect," in centered_label_draw
+    assert "if (!label.empty() && !centeredTextOnly)" in toolbar
+    assert "DrawCenteredEnhancementToolbarLabels(HWND toolbar)" in toolbar
+    assert "TB_GETITEMRECT, index" in toolbar
+    assert "DrawTextW(dc, label, static_cast<int>(length), &itemRect," in toolbar
     for command in ("CURL_SYNTAX_BUTTON", "RAINBOW_BRACKET_BUTTON", "CODEFOLD_BUTTON", "REALTIME_FILTER_BUTTON"):
         assert command in centered_draw
     assert "AddEnhancementButtonCenteringPadding" not in toolbar
