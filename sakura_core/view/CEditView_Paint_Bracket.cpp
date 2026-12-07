@@ -180,7 +180,7 @@ void CEditView::DrawBracketPair( bool bDraw )
 		::ReleaseDC( GetHwnd(), hdc );
 		return true;
 	};
-	auto invalidateRainbowPairBox = [this]() {
+	auto invalidateRainbowPairBox = [this, &rectContains]() {
 		if( !m_bRainbowBracketPairBoxDrawn ) return;
 		const RECT oldBox = m_rcRainbowBracketPairBox;
 		if( std::none_of( m_aRainbowBracketPairBoxesPendingErase.begin(),
