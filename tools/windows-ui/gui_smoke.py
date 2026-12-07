@@ -1950,6 +1950,7 @@ def main() -> int:
         for selected_pair in (0, 1, 2, 0, 2, 1):
             window.click_input(coords=pair_clicks[selected_pair])
             time.sleep(0.25)
+            pair_caret_status = status_bar_text(window.handle)
             pair_image = window.capture_as_image()
             pair_image.save(output / f"bracket-pair-{len(pair_switch_results) + 1}.png")
             active_pixels = [
@@ -1959,7 +1960,8 @@ def main() -> int:
             if active_pixels[selected_pair] < 8:
                 raise AssertionError(
                     "clicking a bracket did not visibly frame its matching half: "
-                    f"selected_pair={selected_pair}, frame_pixels={active_pixels}"
+                    f"selected_pair={selected_pair}, frame_pixels={active_pixels}, "
+                    f"caret_status={pair_caret_status!r}"
                 )
             for other_pair, stale_pixels in enumerate(active_pixels):
                 if other_pair == selected_pair:
@@ -1968,9 +1970,10 @@ def main() -> int:
                     raise AssertionError(
                         "more than one rainbow bracket frame is visible after repeated pair changes: "
                         f"selected_pair={selected_pair}, stale_pair={other_pair}, "
-                        f"frame_pixels={active_pixels}"
+                        f"frame_pixels={active_pixels}, caret_status={pair_caret_status!r}"
                     )
-            pair_switch_results.append({"selected_pair": selected_pair, "frame_pixels": active_pixels})
+            pair_switch_results.append({"selected_pair": selected_pair, "frame_pixels": active_pixels,
+                                        "caret_status": pair_caret_status})
         record("only_latest_rainbow_bracket_pair_is_framed_after_repeated_switches",
                transitions=pair_switch_results)
         window.close()
