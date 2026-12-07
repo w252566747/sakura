@@ -2378,7 +2378,8 @@ def main() -> int:
         if len(visible_lists) < 2:
             raise AssertionError("CSV validation tab did not show its result list")
         csv_dialog.capture_as_image().save(output / "21-csv-validation-tab.png")
-        csv_dialog.resize(width=720, height=560)
+        win32gui.SetWindowPos(dialog_hwnd, 0, 0, 0, 720, 560,
+            win32con.SWP_NOMOVE | win32con.SWP_NOZORDER | win32con.SWP_NOACTIVATE)
         window.set_focus()
         if not win32gui.IsWindowVisible(dialog_hwnd):
             raise AssertionError("CSV operations window was modal or disappeared when focus returned to the editor")
