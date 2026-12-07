@@ -30,13 +30,6 @@ void CEditView::SetBracketPairPos( bool flag )
 	if( m_bDoing_UndoRedo || !GetDrawSwitch() ){
 		if( m_bRainbowBracketPairBoxDrawn ){
 			const RECT oldBox = m_rcRainbowBracketPairBox;
-			if( std::none_of( m_aRainbowBracketPairBoxesPendingErase.begin(),
-				m_aRainbowBracketPairBoxesPendingErase.end(), [&]( const RECT& pending ) {
-					return pending.left == oldBox.left && pending.top == oldBox.top &&
-						pending.right == oldBox.right && pending.bottom == oldBox.bottom;
-				} ) ){
-				m_aRainbowBracketPairBoxesPendingErase.push_back( oldBox );
-			}
 			::InvalidateRect( GetHwnd(), &oldBox, FALSE );
 			m_bRainbowBracketPairBoxDrawn = false;
 		}
@@ -180,38 +173,12 @@ void CEditView::DrawBracketPair( bool bDraw )
 		::ReleaseDC( GetHwnd(), hdc );
 		return true;
 	};
-	auto invalidateRainbowPairBox = [this, &rectContains]() {
+	auto invalidateRainbowPairBox = [this]() {
 		if( !m_bRainbowBracketPairBoxDrawn ) return;
 		const RECT oldBox = m_rcRainbowBracketPairBox;
-		if( std::none_of( m_aRainbowBracketPairBoxesPendingErase.begin(),
-			m_aRainbowBracketPairBoxesPendingErase.end(), [&]( const RECT& pending ) {
-				return pending.left == oldBox.left && pending.top == oldBox.top &&
-					pending.right == oldBox.right && pending.bottom == oldBox.bottom;
-			} ) ){
-			m_aRainbowBracketPairBoxesPendingErase.push_back( oldBox );
-		}
 		m_bRainbowBracketPairBoxDrawn = false;
 		::InvalidateRect( GetHwnd(), &oldBox, FALSE );
-		// A caret move can select and draw another pair before the deferred paint
-		// for this rectangle runs. Erase the old frame now, while suppressing the
-		// bracket overlay during the nested paint, so only the new pair can remain.
-		if( !m_bBracketPairPaintInProgress && !m_bRainbowBracketPairBoxEraseInProgress ){
-			m_bRainbowBracketPairBoxEraseInProgress = true;
-			const BOOL erased = ::RedrawWindow( GetHwnd(), &oldBox, nullptr,
-				RDW_INVALIDATE | RDW_UPDATENOW | RDW_NOCHILDREN );
-			m_bRainbowBracketPairBoxEraseInProgress = false;
-			if( erased ){
-				std::erase_if( m_aRainbowBracketPairBoxesPendingErase, [&]( const RECT& pending ) {
-					return rectContains( oldBox, pending );
-				} );
-			}
-		}
 	};
-	if( m_bBracketPairPaintInProgress ){
-		std::erase_if( m_aRainbowBracketPairBoxesPendingErase, [&]( const RECT& pending ) {
-			return rectContains( m_rcBracketPairPaintArea, pending );
-		} );
-	}
 
 	// Outside a paint pass, ask the normal paint pipeline to erase the old box.
 	// During paint, the update region itself erases it; retain the cached state
@@ -443,7 +410,7 @@ void CEditView::DrawBracketPair( bool bDraw )
 							const int top = GetTextArea().GetAreaTop() +
 								(Int)(pairLayout.GetY2() - GetTextArea().GetViewTopLine()) * height + 1;
 							const RECT box{ left, top, left + width + 2, top + height - 2 };
-							if( bDraw && !m_bRainbowBracketPairBoxEraseInProgress ){
+							if( bDraw ){
 								rainbowPairBoxFound = true;
 								const bool boxChanged = !m_bRainbowBracketPairBoxDrawn ||
 									m_rcRainbowBracketPairBox.left != box.left ||
@@ -453,23 +420,12 @@ void CEditView::DrawBracketPair( bool bDraw )
 								if( boxChanged ){
 									if( m_bRainbowBracketPairBoxDrawn ) invalidateRainbowPairBox();
 									m_rcRainbowBracketPairBox = box;
-									RECT intersection{};
-									if( !m_aRainbowBracketPairBoxesPendingErase.empty() ){
-										::InvalidateRect( GetHwnd(), &box, FALSE );
-										m_bRainbowBracketPairBoxDrawn = false;
-									}else if( m_bBracketPairPaintInProgress &&
-										::IntersectRect( &intersection, &m_rcBracketPairPaintArea, &box ) ){
-										m_bRainbowBracketPairBoxDrawn = drawRainbowPairBox( box );
-									}else{
-										::InvalidateRect( GetHwnd(), &box, FALSE );
-										m_bRainbowBracketPairBoxDrawn = false;
-									}
-								}else if( m_bBracketPairPaintInProgress &&
-									m_aRainbowBracketPairBoxesPendingErase.empty() ){
-									RECT intersection{};
-									if( ::IntersectRect( &intersection, &m_rcBracketPairPaintArea, &box ) )
+								}
+								RECT intersection{};
+								if( m_bBracketPairPaintInProgress &&
+									::IntersectRect( &intersection, &m_rcBracketPairPaintArea, &box ) ){
 									m_bRainbowBracketPairBoxDrawn = drawRainbowPairBox( box );
-								}else if( !m_aRainbowBracketPairBoxesPendingErase.empty() ){
+								}else{
 									::InvalidateRect( GetHwnd(), &box, FALSE );
 									m_bRainbowBracketPairBoxDrawn = false;
 								}

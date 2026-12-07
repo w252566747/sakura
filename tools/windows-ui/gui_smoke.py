@@ -1906,7 +1906,7 @@ def main() -> int:
         record("close_curl_test_application")
 
         bracket_sample = output / "gui-smoke-bracket-box.cpp"
-        bracket_sample.write_bytes(b"()\r\n\r\n()\r\nx\r\n")
+        bracket_sample.write_bytes(b"()\r\n\r\n()\r\n\r\n()\r\nx\r\n")
         app = Application(backend="win32").start(f'"{exe}" "{bracket_sample}"', timeout=30)
         window = app.top_window()
         window.wait("visible enabled", timeout=45)
@@ -1929,14 +1929,8 @@ def main() -> int:
         window.type_keys("{HOME}")
         time.sleep(0.2)
         bracket_box_baseline = window.capture_as_image()
-        window.click_input(coords=(44, 92))  # First line's closing parenthesis.
-        time.sleep(0.3)
-        first_pair_image = window.capture_as_image()
-        window.click_input(coords=(44, 124))  # Third line's closing parenthesis, separated from the first pair.
-        time.sleep(0.3)
-        second_pair_image = window.capture_as_image()
-        first_pair_box = (28, 88, 46, 110)
-        second_pair_box = (28, 120, 46, 142)
+        pair_clicks = ((44, 92), (44, 124), (44, 156))
+        pair_boxes = ((28, 88, 46, 110), (28, 120, 46, 142), (28, 152, 46, 174))
 
         def black_frame_pixels(image, box):
             return sum(
@@ -1944,28 +1938,33 @@ def main() -> int:
                 if max(red, green, blue) < 40
             )
 
-        baseline_first_black = black_frame_pixels(bracket_box_baseline, first_pair_box)
-        baseline_second_black = black_frame_pixels(bracket_box_baseline, second_pair_box)
-        first_box_activation = black_frame_pixels(first_pair_image, first_pair_box) - baseline_first_black
-        second_box_activation = black_frame_pixels(second_pair_image, second_pair_box) - baseline_second_black
-        stale_first_box_pixels = black_frame_pixels(second_pair_image, first_pair_box) - baseline_first_black
-        if first_box_activation < 8 or second_box_activation < 8:
-            raise AssertionError(
-                "clicking each parenthesis did not visibly frame its matching half: "
-                f"new black border pixels: first={first_box_activation}, second={second_box_activation}"
-            )
-        stale_pixel_limit = max(3, int(first_box_activation * 0.15))
-        if stale_first_box_pixels > stale_pixel_limit:
-            raise AssertionError(
-                "the previous parenthesis frame remained after switching to another pair: "
-                f"old black border pixels={stale_first_box_pixels}, "
-                f"original active-frame pixels={first_box_activation}, "
-                f"allowed residual={stale_pixel_limit}"
-            )
-        record("only_latest_rainbow_bracket_pair_is_framed",
-               first_pair_frame_pixels=first_box_activation,
-               second_pair_frame_pixels=second_box_activation,
-               stale_first_frame_pixels=stale_first_box_pixels)
+        baseline_frame_pixels = [black_frame_pixels(bracket_box_baseline, box) for box in pair_boxes]
+        pair_switch_results = []
+        for selected_pair in (0, 1, 2, 0, 2, 1):
+            window.click_input(coords=pair_clicks[selected_pair])
+            time.sleep(0.25)
+            pair_image = window.capture_as_image()
+            active_pixels = [
+                black_frame_pixels(pair_image, box) - baseline
+                for box, baseline in zip(pair_boxes, baseline_frame_pixels)
+            ]
+            if active_pixels[selected_pair] < 8:
+                raise AssertionError(
+                    "clicking a bracket did not visibly frame its matching half: "
+                    f"selected_pair={selected_pair}, frame_pixels={active_pixels}"
+                )
+            for other_pair, stale_pixels in enumerate(active_pixels):
+                if other_pair == selected_pair:
+                    continue
+                if stale_pixels > 3:
+                    raise AssertionError(
+                        "more than one rainbow bracket frame is visible after repeated pair changes: "
+                        f"selected_pair={selected_pair}, stale_pair={other_pair}, "
+                        f"frame_pixels={active_pixels}"
+                    )
+            pair_switch_results.append({"selected_pair": selected_pair, "frame_pixels": active_pixels})
+        record("only_latest_rainbow_bracket_pair_is_framed_after_repeated_switches",
+               transitions=pair_switch_results)
         window.close()
         app.wait_for_process_exit(timeout=20)
         record("close_bracket_box_test_application")
