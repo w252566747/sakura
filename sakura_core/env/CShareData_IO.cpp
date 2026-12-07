@@ -2408,17 +2408,21 @@ void CShareData_IO::ShareData_IO_MainMenu( CDataProfile& cProfile )
 				int childEnd = csvTopIndex + 1;
 				while (childEnd < mainmenu.m_nMainMenuNum && mainmenu.m_cMainMenuTbl[childEnd].m_nLevel > 0) ++childEnd;
 				const int childCount = childEnd - csvTopIndex - 1;
-				bool isGeneratedOldCSVMenu = childCount == 6;
-				if (isGeneratedOldCSVMenu) {
-					const int expected[] = { F_CSV_TABLE_VIEW, F_CSV_OPTIONS, F_CSV_CHECK, F_CSV_FILTER, F_CSV_SORT, F_CSV_EDIT };
-					for (int child = 0; child < childCount; ++child) {
-						const CMainMenu& item = mainmenu.m_cMainMenuTbl[csvTopIndex + 1 + child];
-						if (item.m_nFunc != expected[child]) {
-							isGeneratedOldCSVMenu = false;
-							break;
-						}
+				const int expected[] = { F_CSV_TABLE_VIEW, F_CSV_OPTIONS, F_CSV_CHECK, F_CSV_FILTER, F_CSV_SORT, F_CSV_EDIT };
+				int expectedCommand = 0;
+				bool isGeneratedOldCSVMenu = childCount > 0;
+				for (int child = 0; isGeneratedOldCSVMenu && child < childCount; ++child) {
+					const CMainMenu& item = mainmenu.m_cMainMenuTbl[csvTopIndex + 1 + child];
+					if (item.m_nType == T_SEPARATOR) continue;
+					if (expectedCommand >= static_cast<int>(std::size(expected)) ||
+						item.m_nFunc != expected[expectedCommand]) {
+						isGeneratedOldCSVMenu = false;
+						break;
 					}
+					++expectedCommand;
 				}
+				isGeneratedOldCSVMenu = isGeneratedOldCSVMenu &&
+					expectedCommand == static_cast<int>(std::size(expected));
 				if (isGeneratedOldCSVMenu) {
 					const int removeCount = childCount - 1;
 					const int firstRemoved = csvTopIndex + 2;

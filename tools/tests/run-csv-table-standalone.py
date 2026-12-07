@@ -13,6 +13,9 @@ def main() -> None:
     assert "if (message == WM_CTLCOLORLISTBOX)" in dialog_source
     assert "SetTextColor(dc, ::GetSysColor(COLOR_WINDOWTEXT))" in dialog_source
     assert "SetBkColor(dc, ::GetSysColor(COLOR_WINDOW))" in dialog_source
+    menu_source = (ROOT / "sakura_core/env/CShareData_IO.cpp").read_text(encoding="utf-8-sig")
+    assert "if (item.m_nType == T_SEPARATOR) continue;" in menu_source
+    assert "expectedCommand == static_cast<int>(std::size(expected))" in menu_source
     with tempfile.TemporaryDirectory(prefix="sakura-csv-table-") as temp:
         (Path(temp) / "StdAfx.h").write_text("#pragma once\n", encoding="utf-8")
         source = Path(temp) / "main.cpp"
