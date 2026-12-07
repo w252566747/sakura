@@ -5926,6 +5926,14 @@ void CEditWnd::InitMenu( HMENU hMenu, UINT uPos, BOOL fSystemMenu )
 		for( i = cMenuItems - 1; i >= 0; i-- ){
 			::DeleteMenu( hMenu, i, MF_BYPOSITION );
 		}
+		// The CSV operations are consolidated into one tabbed window. Normalize
+		// the popup at display time as well as during profile migration so an
+		// older persisted menu can never expose the retired individual commands.
+		if (nIdxStr >= 0 && nIdxStr < pcMenu->m_nMainMenuNum &&
+			pcMenu->m_cMainMenuTbl[nIdxStr].m_nFunc == F_CSV_TOPMENU) {
+			InitMenu_Function(hMenu, F_CSV_EDIT, LS(F_CSV_EDIT), L"");
+			return;
+		}
 
 		// メニュー作成
 		hSubMenu.push_back( hMenu );

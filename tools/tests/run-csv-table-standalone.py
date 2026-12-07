@@ -18,6 +18,8 @@ def main() -> None:
     assert "for (int index = 0; index < mainmenu.m_nMainMenuNum; ++index)" in menu_source
     assert "item.m_nType == T_SEPARATOR || item.m_nFunc == F_SEPARATOR" in menu_source
     assert "expectedCommand == static_cast<int>(std::size(expected))" in menu_source
+    assert "pcMenu->m_cMainMenuTbl[nIdxStr].m_nFunc == F_CSV_TOPMENU" in dialog_source
+    assert "InitMenu_Function(hMenu, F_CSV_EDIT, LS(F_CSV_EDIT), L\"\")" in dialog_source
     with tempfile.TemporaryDirectory(prefix="sakura-csv-table-") as temp:
         (Path(temp) / "StdAfx.h").write_text("#pragma once\n", encoding="utf-8")
         source = Path(temp) / "main.cpp"
