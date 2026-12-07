@@ -160,12 +160,15 @@ void DrawCustomEnhancementButton(HWND toolbar, NMTBCUSTOMDRAW* customDraw)
 	const bool checked = (::SendMessage(toolbar, TB_ISBUTTONCHECKED, command, 0) & 0x01) != 0;
 	const bool pressed = (customDraw->nmcd.uItemState & CDIS_SELECTED) != 0;
 	const bool hot = (customDraw->nmcd.uItemState & CDIS_HOT) != 0;
+	const bool centeredTextOnly = command == CURL_SYNTAX_BUTTON ||
+		command == RAINBOW_BRACKET_BUTTON ||
+		command == CODEFOLD_BUTTON || command == REALTIME_FILTER_BUTTON;
 	// The filter button uses its checked state for the persistent filtering mode,
 	// but is intentionally momentary in the toolbar: it must rise again after
 	// each click. The other check buttons stay sunken while their feature is on.
 	const bool latched = checked && command != REALTIME_FILTER_BUTTON;
 	const bool sunken = latched || pressed;
-	if (latched || pressed || hot) {
+	if ((latched || pressed || hot) && !centeredTextOnly) {
 		HBRUSH brush = ::CreateSolidBrush(GetSysColor(COLOR_BTNFACE));
 		if (brush) {
 			RECT backgroundRect{ rect.left + 1, rect.top + 1, rect.right - 1, rect.bottom - 1 };
@@ -187,9 +190,6 @@ void DrawCustomEnhancementButton(HWND toolbar, NMTBCUSTOMDRAW* customDraw)
 	}
 
 	RECT textRect = rect;
-	const bool centeredTextOnly = command == CURL_SYNTAX_BUTTON ||
-		command == RAINBOW_BRACKET_BUTTON ||
-		command == CODEFOLD_BUTTON || command == REALTIME_FILTER_BUTTON;
 	const HIMAGELIST imageList = reinterpret_cast<HIMAGELIST>(
 		::SendMessage(toolbar, TB_GETIMAGELIST, 0, 0));
 	int imageWidth = 0;
@@ -250,8 +250,21 @@ void DrawCenteredEnhancementToolbarLabels(HWND toolbar)
 			if (index < 0) continue;
 			RECT itemRect{};
 			if (!::SendMessage(toolbar, TB_GETITEMRECT, index, reinterpret_cast<LPARAM>(&itemRect))) continue;
-			// No native label is assigned to these items; this is their only text draw.
-			::OffsetRect(&itemRect, DpiScaleX(2), 0);
+			const bool checked = (::SendMessage(toolbar, TB_ISBUTTONCHECKED, command, 0) & 0x01) != 0;
+			const bool pressed = (::SendMessage(toolbar, TB_GETSTATE, command, 0) & TBSTATE_PRESSED) != 0;
+			const bool hot = static_cast<int>(::SendMessage(toolbar, TB_GETHOTITEM, 0, 0)) == index;
+			const bool latched = checked && command != REALTIME_FILTER_BUTTON;
+			if (latched || pressed || hot) {
+				HBRUSH brush = ::CreateSolidBrush(GetSysColor(COLOR_BTNFACE));
+				if (brush) {
+					RECT backgroundRect{ itemRect.left + 1, itemRect.top + 1,
+						itemRect.right - 1, itemRect.bottom - 1 };
+					::FillRect(dc, &backgroundRect, brush);
+					::DeleteObject(brush);
+				}
+				RECT edgeRect = itemRect;
+				::DrawEdge(dc, &edgeRect, latched || pressed ? EDGE_SUNKEN : EDGE_RAISED, BF_RECT);
+			}
 			::DrawTextW(dc, label, -1, &itemRect,
 				DT_CENTER | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX);
 		}
