@@ -119,11 +119,9 @@ void CEditView::SetBracketPairPos( bool flag )
 				const bool haveCaret = getRainbowBracket( m_ptBracketCaretPos_PHY, &caretMark, &caretBracket );
 				const bool matchingRainbowPair = havePair && haveCaret &&
 					IsMatchingRainbowBracketPair(pairMark, pairBracket, caretMark, caretBracket);
-				if( !matchingRainbowPair && !nativePairEnabled ){
-					m_ptBracketPairPos_PHY.Set(CLogicInt(-1), CLogicInt(-1));
-					m_ptBracketCaretPos_PHY.Set(CLogicInt(-1), CLogicInt(-1));
-					return;
-				}
+				// SearchBracket already found the counterpart. A missing rainbow cache
+				// mark must not discard that valid pair position; drawing can fall back
+				// to these coordinates while omitting level-specific decoration.
 				if (matchingRainbowPair && rainbowCurrentLevelEnabled)
 					SetCurrentRainbowBracketLevel(static_cast<int>(caretMark.level));
 			}

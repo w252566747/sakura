@@ -66,6 +66,10 @@ def check_ui_and_persistence_wiring() -> None:
     assert bracket_view.count("GetRainbowBracketPairDirtyRect( box,") >= 1
     assert "::RedrawWindow( GetHwnd(), &dirtyRect" not in bracket_view
     assert "SearchBracket is the editor's canonical pair resolver" in bracket_view
+    pair_registration = bracket_view.split("void CEditView::SetBracketPairPos( bool flag )", 1)[1].split(
+        "void CEditView::DrawBracketPair( bool bDraw )", 1
+    )[0]
+    assert "if( !matchingRainbowPair && !nativePairEnabled )" not in pair_registration
     assert "!rainbowPairBoxFound" in bracket_view
     assert "if( m_bBracketPairPaintInProgress )" in bracket_view
     assert "drawRainbowPairBox( box )" in bracket_view
