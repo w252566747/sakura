@@ -1,426 +1,837 @@
-﻿/*!	@file
-	@brief 編集ウィンドウ（外枠）管理クラス
-
-	@author Norio Nakatani
-*/
+﻿/*! @file */
 /*
-	Copyright (C) 1998-2001, Norio Nakatani
-	Copyright (C) 2000-2001, genta, jepro, ao
-	Copyright (C) 2001, MIK, Stonee, Misaka, hor, YAZAKI
-	Copyright (C) 2002, YAZAKI, genta, hor, aroka, minfu, 鬼, MIK, ai
-	Copyright (C) 2003, genta, MIK, Moca, wmlhq, ryoji, KEITA
-	Copyright (C) 2004, genta, Moca, yasu, MIK, novice, Kazika
-	Copyright (C) 2005, genta, MIK, Moca, aroka, ryoji
-	Copyright (C) 2006, genta, ryoji, aroka, fon, yukihane
-	Copyright (C) 2007, ryoji
-	Copyright (C) 2008, ryoji, nasukoji
-	Copyright (C) 2009, ryoji, nasukoji, Hidetaka Sakai
-	Copyright (C) 2010, ryoji, Moca、Uchi
-	Copyright (C) 2011, ryoji
-	Copyright (C) 2013, Uchi
-	Copyright (C) 2018-2026, Sakura Editor Organization
+	Copyright (C) 2008, kobake
+	Copyright (C) 2018-2022, Sakura Editor Organization
 
 	SPDX-License-Identifier: Zlib
 */
 
 #include "StdAfx.h"
-#include <ShlObj.h>
-#include <algorithm>
-#include <chrono>
-#include <cwctype>
-#include <limits>
-#include <string_view>
-
+#include "CEditView_Paint.h"
 #include "window/CEditWnd.h"
-#include "window/EnhancementToolbarSettings.h"
-#include "parse/CSVTableSettings.h"
-#include "parse/CSVTableSnapshotChunk.h"
-#include "parse/CSVStatistics.h"
-#include "_main/CControlTray.h"
-#include "_main/CCommandLine.h"	/// 2003/1/26 aroka
-#include "_main/CAppMode.h"
-#include "basis/CErrorInfo.h"
-#include "dlg/CDlgAbout.h"
-#include "dlg/CDlgInput1.h"
-#include "dlg/CDlgPrintSetting.h"
-#include "env/CShareData.h"
-#include "env/CAppNodeManager.h"
-#include "env/CSakuraEnvironment.h"
-#include "charset/CCodeFactory.h"
-#include "charset/CCodeBase.h"
-#include "CEditApp.h"
-#include "recent/CMRUFile.h"
-#include "recent/CMRUFolder.h"
-#include "util/module.h"
-#include "util/os.h"		//WM_MOUSEWHEEL,WM_THEMECHANGED
-#include "util/window.h"
-#include "util/shell.h"
-#include "util/string_ex2.h"
-#include "plugin/CJackManager.h"
-#include "agent/CGrepAgent.h"
-#include "env/CMarkMgr.h"
-#include "docplus/CBookmarkManager.h"
-#include "doc/layout/CLayout.h"
 #include "doc/CEditDoc.h"
-#include "doc/logic/CDocLine.h"
-#include "view/colors/CWordMarker.h"
-#include "config/system_constants.h"
-#include "debug/CRunningTimer.h"
-#include "apiwrap/StdApi.h"
-#include "apiwrap/CommonControl.h"
-#include "sakura_rc.h"
-#include "config/app_constants.h"
-#include "recent/CRecentEditNode.h"
-#include "recent/CRecentFile.h"
-#include "recent/CRecentFolder.h"
-#include "apiwrap/DarkMode.h"
+#include "types/CTypeSupport.h"
+#include "window/EnhancementToolbarSettings.h"
+#include <algorithm>
 
-#include "macro/CMacroFactory.h"
-#include "view/colors/CColorStrategy.h"
-#include "view/figures/CFigureManager.h"
+// -- -- -- -- -- -- -- -- -- -- -- -- -- -- -- -- -- -- -- -- //
+//                           括弧                              //
+// -- -- -- -- -- -- -- -- -- -- -- -- -- -- -- -- -- -- -- -- //
 
-//@@@ 2002.01.14 YAZAKI 印刷プレビューをCPrintPreviewに独立させたので
-//	定義を削除
-
-#define		YOHAKU_X		4		/* ウィンドウ内の枠と紙の隙間最小値 */
-#define		YOHAKU_Y		4		/* ウィンドウ内の枠と紙の隙間最小値 */
-
-// タイトルバーのシステムメニューからファイル名・パスをコピーするコマンド
-static constexpr UINT SC_COPY_DOCUMENT_FILENAME = 0x1F00;
-static constexpr UINT SC_COPY_DOCUMENT_FULL_PATH = 0x1F10;
-
-static void EnsureTitleBarCopyMenu(HWND hwnd, bool hasFilePath)
+/*!
+	@date 2003/02/18 ai
+	@param flag [in] モード(true:登録, false:解除)
+*/
+void CEditView::SetBracketPairPos( bool flag )
 {
-	HMENU hSystemMenu = ::GetSystemMenu(hwnd, FALSE);
-	if (!hSystemMenu) return;
-	if (::GetMenuState(hSystemMenu, SC_COPY_DOCUMENT_FILENAME, MF_BYCOMMAND) == -1) {
-		::AppendMenuW(hSystemMenu, MF_SEPARATOR, 0, nullptr);
-		::AppendMenuW(hSystemMenu, MF_STRING, SC_COPY_DOCUMENT_FILENAME, L"ファイル名をコピー");
-		::AppendMenuW(hSystemMenu, MF_STRING, SC_COPY_DOCUMENT_FULL_PATH, L"フルパスをコピー");
+	int	mode;
+
+	// 03/03/06 ai すべて置換、すべて置換後のUndo&Redoがかなり遅い問題に対応
+	if( m_bDoing_UndoRedo || !GetDrawSwitch() ){
+		if( m_bRainbowBracketPairBoxDrawn ){
+			::InvalidateRect( GetHwnd(), &m_rcRainbowBracketPairBox, FALSE );
+			m_bRainbowBracketPairBoxDrawn = false;
+		}
+		return;
 	}
-	const UINT pathItemState = MF_BYCOMMAND | (hasFilePath ? MF_ENABLED : MF_GRAYED);
-	::EnableMenuItem(hSystemMenu, SC_COPY_DOCUMENT_FILENAME, pathItemState);
-	::EnableMenuItem(hSystemMenu, SC_COPY_DOCUMENT_FULL_PATH, pathItemState);
+
+	const bool rainbowEnabled = enhancementtoolbar::IsEnabled(enhancementtoolbar::Group::RainbowBracket)
+		&& m_pTypeData->m_ColorInfoArr[COLORIDX_RAINBOW_BRACKET_ENABLE].m_bDisp;
+	const auto& rainbowOptions = m_pTypeData->m_ColorInfoArr[COLORIDX_RAINBOW_BRACKET_ENABLE].m_sFontAttr;
+	const bool nativePairEnabled = m_pTypeData->m_ColorInfoArr[COLORIDX_BRACKET_PAIR].m_bDisp;
+	const bool rainbowPairEnabled = rainbowEnabled && rainbowOptions.m_bBoldFont;
+	const bool rainbowGuideEnabled = rainbowEnabled && rainbowOptions.m_bUnderLine;
+	const bool rainbowCurrentLevelEnabled = rainbowEnabled && IsRainbowCurrentLevelHighlightEnabled();
+	if (flag) SetCurrentRainbowBracketLevel(-1);
+	if( !nativePairEnabled && !rainbowEnabled && !rainbowCurrentLevelEnabled ){
+		if( flag ){
+			m_ptBracketPairPos_PHY.Set(CLogicInt(-1), CLogicInt(-1));
+			m_ptBracketCaretPos_PHY.Set(CLogicInt(-1), CLogicInt(-1));
+		}
+		return;
+	}
+
+	// 対括弧の検索&登録
+	/*
+	bit0(in)  : 表示領域外を調べるか？ 0:調べない  1:調べる
+	bit1(in)  : 前方文字を調べるか？   0:調べない  1:調べる
+	bit2(out) : 見つかった位置         0:後ろ      1:前
+	*/
+	mode = 2;
+
+	CLayoutPoint ptColLine;
+
+	if( flag && !GetSelectionInfo().IsTextSelected() && !GetSelectionInfo().m_bDrawSelectArea
+		&& SearchBracket( GetCaret().GetCaretLayoutPos(), &ptColLine, &mode ) )
+	{
+		// 登録指定(flag=true)			&&
+		// テキストが選択されていない	&&
+		// 選択範囲を描画していない		&&
+		// 対応する括弧が見つかった		場合
+		if ( ( ptColLine.x >= GetTextArea().GetViewLeftCol() ) && ( ptColLine.x <= GetTextArea().GetRightCol() )
+			&& ( ptColLine.y >= GetTextArea().GetViewTopLine() ) && ( ptColLine.y <= GetTextArea().GetBottomLine() ) )
+		{
+			// 表示領域内の場合
+
+			// レイアウト位置から物理位置へ変換(強調表示位置を登録)
+			m_pcEditDoc->m_cLayoutMgr.LayoutToLogic( ptColLine, &m_ptBracketPairPos_PHY );
+			m_ptBracketCaretPos_PHY.y = GetCaret().GetCaretLogicPos().y;
+			if( 0 == ( mode & 4 ) ){
+				// カーソルの後方文字位置
+				m_ptBracketCaretPos_PHY.x = GetCaret().GetCaretLogicPos().x;
+			}else{
+				// カーソルの前方文字位置
+				m_ptBracketCaretPos_PHY.x = GetCaret().GetCaretLogicPos().x - 1;
+			}
+			if( rainbowEnabled ){
+				auto getRainbowBracket = [&](const CLogicPoint& pt, SRainbowBracketMark* mark, wchar_t* bracket) {
+					if (m_pcEditDoc->m_cLayoutMgr.IsDisplayHiddenLine(pt.y)) return false;
+					CLayoutPoint layoutPos;
+					m_pcEditDoc->m_cLayoutMgr.LogicToLayout( pt, &layoutPos, CLayoutInt(0), false );
+					const CLayout* layout = nullptr;
+					CLogicInt lineLength;
+					const wchar_t* line = m_pcEditDoc->m_cLayoutMgr.GetLineStr( layoutPos.GetY2(), &lineLength, &layout );
+					if( !line || !layout ){
+						return false;
+					}
+					const CLogicInt localPos = pt.x - layout->GetLogicOffset();
+					if( localPos < 0 || localPos >= lineLength ||
+						!layout->GetRainbowBracketMark( static_cast<int>(pt.x), mark ) ){
+						return false;
+					}
+					*bracket = line[localPos];
+					return true;
+				};
+				SRainbowBracketMark pairMark;
+				SRainbowBracketMark caretMark;
+				wchar_t pairBracket = 0;
+				wchar_t caretBracket = 0;
+				const bool havePair = getRainbowBracket( m_ptBracketPairPos_PHY, &pairMark, &pairBracket );
+				const bool haveCaret = getRainbowBracket( m_ptBracketCaretPos_PHY, &caretMark, &caretBracket );
+				const bool matchingRainbowPair = havePair && haveCaret &&
+					IsMatchingRainbowBracketPair(pairMark, pairBracket, caretMark, caretBracket);
+				if( !matchingRainbowPair && !nativePairEnabled ){
+					m_ptBracketPairPos_PHY.Set(CLogicInt(-1), CLogicInt(-1));
+					m_ptBracketCaretPos_PHY.Set(CLogicInt(-1), CLogicInt(-1));
+					return;
+				}
+				if (matchingRainbowPair && rainbowCurrentLevelEnabled)
+					SetCurrentRainbowBracketLevel(static_cast<int>(caretMark.level));
+			}
+			return;
+		}
+	}
+
+	// 括弧の強調表示位置情報初期化
+	m_ptBracketPairPos_PHY.Set(CLogicInt(-1), CLogicInt(-1));
+	m_ptBracketCaretPos_PHY.Set(CLogicInt(-1), CLogicInt(-1));
+
+	return;
 }
 
-static constexpr std::size_t CSV_BATCH_EDIT_MAX_SOURCE_CHARS = 8u * 1024u * 1024u;
-static constexpr std::size_t CSV_BATCH_EDIT_MAX_RECORDS = 100000u;
-static INT_PTR CALLBACK RealtimeFilterDialogProc(HWND hwnd, UINT message, WPARAM wParam, LPARAM lParam)
+/*!
+	対括弧の強調表示
+	@date 2002/09/18 ai
+	@date 2003/02/18 ai 再描画対応の為大改造
+*/
+void CEditView::DrawBracketPair( bool bDraw )
 {
-	HWND owner = reinterpret_cast<HWND>(::GetWindowLongPtrW(hwnd, GWLP_USERDATA));
-	if (message == WM_INITDIALOG) {
-		owner = reinterpret_cast<HWND>(lParam);
-		::SetWindowLongPtrW(hwnd, GWLP_USERDATA, reinterpret_cast<LONG_PTR>(owner));
-		return TRUE;
-	}
-	if (message == WM_COMMAND && owner) {
-		::SendMessageW(owner, message, wParam, lParam);
-		return TRUE;
-	}
-	if (message == WM_CLOSE || (message == WM_SYSCOMMAND && (wParam & 0xFFF0) == SC_CLOSE)) {
-		// Hide this modeless window immediately, then return focus to the active
-		// editor view while keeping the filtered result applied.
-		::ShowWindow(hwnd, SW_HIDE);
-		if (owner && ::IsWindow(owner))
-			::SendMessageW(owner, WM_COMMAND, MAKEWPARAM(0, IDC_REALTIME_FILTER_CLOSE), 0);
-		return TRUE;
-	}
-	return FALSE;
-}
-
-static std::size_t GetRealtimeFilterContextRows(HWND combo)
-{
-	wchar_t text[32]{};
-	const LRESULT selection = ::SendMessageW(combo, CB_GETCURSEL, 0, 0);
-	if (selection < 0 || selection >= ::SendMessageW(combo, CB_GETCOUNT, 0, 0)) return 0;
-	if (::SendMessageW(combo, CB_GETLBTEXT, selection, reinterpret_cast<LPARAM>(text)) == CB_ERR) return 0;
-	wchar_t* end = nullptr;
-	const unsigned long long value = std::wcstoull(text, &end, 10);
-	if (!end || end == text || *end != L'\0') return 0;
-	return static_cast<std::size_t>(std::min<unsigned long long>(value, 1000000ull));
-}
-
-namespace {
-constexpr wchar_t CSV_OPERATIONS_WINDOW_CLASS[] = L"SakuraCsvOperationsWindow";
-enum CSVOperationsControl : int {
-	CSV_OP_TABS = 0x7D20,
-	CSV_OP_TABLE_TOGGLE, CSV_OP_TABLE_STATUS,
-	CSV_OP_DELIMITER_LABEL, CSV_OP_DELIMITER, CSV_OP_DELIMITER_CUSTOM, CSV_OP_DELIMITER_APPLY,
-	CSV_OP_HEADER, CSV_OP_AUTOSIZE,
-	CSV_OP_CHECK_RUN, CSV_OP_CHECK_STATUS,
-	CSV_OP_FILTER_COLUMN_LABEL, CSV_OP_FILTER_COLUMN, CSV_OP_FILTER_OPERATOR_LABEL,
-	CSV_OP_FILTER_OPERATOR, CSV_OP_FILTER_VALUE_LABEL, CSV_OP_FILTER_VALUE,
-	CSV_OP_FILTER_LOGIC_LABEL, CSV_OP_FILTER_LOGIC, CSV_OP_FILTER_APPLY,
-	CSV_OP_FILTER_CLEAR_COLUMN, CSV_OP_FILTER_CLEAR_ALL, CSV_OP_FILTER_STATUS,
-	CSV_OP_SORT_COLUMN_LABEL, CSV_OP_SORT_COLUMN, CSV_OP_SORT_KIND_LABEL,
-	CSV_OP_SORT_KIND, CSV_OP_SORT_DIRECTION_LABEL, CSV_OP_SORT_DIRECTION,
-	CSV_OP_SORT_APPLY, CSV_OP_SORT_REMOVE, CSV_OP_SORT_CLEAR_ALL, CSV_OP_SORT_STATUS,
-	CSV_OP_EDIT_ROW_LABEL, CSV_OP_EDIT_ROW, CSV_OP_EDIT_COLUMN_LABEL, CSV_OP_EDIT_COLUMN,
-	CSV_OP_INSERT_ROW_ABOVE, CSV_OP_INSERT_ROW_BELOW, CSV_OP_APPEND_ROW, CSV_OP_DELETE_ROW,
-	CSV_OP_INSERT_COLUMN_LEFT, CSV_OP_INSERT_COLUMN_RIGHT, CSV_OP_APPEND_COLUMN,
-	CSV_OP_DELETE_COLUMN, CSV_OP_EDIT_STATUS,
-};
-
-struct CSVOperationsControlDefinition {
-	int id;
-	int page;
-	const wchar_t* type;
-	const wchar_t* text;
-	DWORD style;
-};
-
-constexpr CSVOperationsControlDefinition CSV_OPERATIONS_CONTROLS[] = {
-	{ CSV_OP_TABLE_TOGGLE, 0, L"BUTTON", L"CSV テーブル表示を切り替える", BS_PUSHBUTTON },
-	{ CSV_OP_TABLE_STATUS, 0, L"STATIC", L"", SS_LEFT },
-	{ CSV_OP_DELIMITER_LABEL, 1, L"STATIC", L"区切り文字", SS_LEFT },
-	{ CSV_OP_DELIMITER, 1, WC_COMBOBOXW, L"", CBS_DROPDOWNLIST | WS_VSCROLL },
-	{ CSV_OP_DELIMITER_CUSTOM, 1, L"EDIT", L"", ES_AUTOHSCROLL | WS_BORDER },
-	{ CSV_OP_DELIMITER_APPLY, 1, L"BUTTON", L"適用", BS_PUSHBUTTON },
-	{ CSV_OP_HEADER, 1, L"BUTTON", L"先頭行を見出しとして扱う", BS_AUTOCHECKBOX },
-	{ CSV_OP_AUTOSIZE, 1, L"BUTTON", L"列幅を自動調整", BS_PUSHBUTTON },
-	{ CSV_OP_CHECK_RUN, 2, L"BUTTON", L"CSV 形式チェックを実行／結果を閉じる", BS_PUSHBUTTON },
-	{ CSV_OP_CHECK_STATUS, 2, L"STATIC", L"", SS_LEFT },
-	{ CSV_OP_FILTER_COLUMN_LABEL, 3, L"STATIC", L"対象列", SS_LEFT },
-	{ CSV_OP_FILTER_COLUMN, 3, WC_COMBOBOXW, L"", CBS_DROPDOWNLIST | WS_VSCROLL },
-	{ CSV_OP_FILTER_OPERATOR_LABEL, 3, L"STATIC", L"条件", SS_LEFT },
-	{ CSV_OP_FILTER_OPERATOR, 3, WC_COMBOBOXW, L"", CBS_DROPDOWNLIST | WS_VSCROLL },
-	{ CSV_OP_FILTER_VALUE_LABEL, 3, L"STATIC", L"値", SS_LEFT },
-	{ CSV_OP_FILTER_VALUE, 3, L"EDIT", L"", ES_AUTOHSCROLL | WS_BORDER },
-	{ CSV_OP_FILTER_LOGIC_LABEL, 3, L"STATIC", L"複数条件", SS_LEFT },
-	{ CSV_OP_FILTER_LOGIC, 3, WC_COMBOBOXW, L"", CBS_DROPDOWNLIST | WS_VSCROLL },
-	{ CSV_OP_FILTER_APPLY, 3, L"BUTTON", L"条件を適用", BS_PUSHBUTTON },
-	{ CSV_OP_FILTER_CLEAR_COLUMN, 3, L"BUTTON", L"この列を解除", BS_PUSHBUTTON },
-	{ CSV_OP_FILTER_CLEAR_ALL, 3, L"BUTTON", L"すべて解除", BS_PUSHBUTTON },
-	{ CSV_OP_FILTER_STATUS, 3, L"STATIC", L"", SS_LEFT },
-	{ CSV_OP_SORT_COLUMN_LABEL, 4, L"STATIC", L"対象列", SS_LEFT },
-	{ CSV_OP_SORT_COLUMN, 4, WC_COMBOBOXW, L"", CBS_DROPDOWNLIST | WS_VSCROLL },
-	{ CSV_OP_SORT_KIND_LABEL, 4, L"STATIC", L"並べ替え方法", SS_LEFT },
-	{ CSV_OP_SORT_KIND, 4, WC_COMBOBOXW, L"", CBS_DROPDOWNLIST | WS_VSCROLL },
-	{ CSV_OP_SORT_DIRECTION_LABEL, 4, L"STATIC", L"順序", SS_LEFT },
-	{ CSV_OP_SORT_DIRECTION, 4, WC_COMBOBOXW, L"", CBS_DROPDOWNLIST | WS_VSCROLL },
-	{ CSV_OP_SORT_APPLY, 4, L"BUTTON", L"並べ替えを適用", BS_PUSHBUTTON },
-	{ CSV_OP_SORT_REMOVE, 4, L"BUTTON", L"この列を解除", BS_PUSHBUTTON },
-	{ CSV_OP_SORT_CLEAR_ALL, 4, L"BUTTON", L"すべて解除", BS_PUSHBUTTON },
-	{ CSV_OP_SORT_STATUS, 4, L"STATIC", L"", SS_LEFT },
-	{ CSV_OP_EDIT_ROW_LABEL, 5, L"STATIC", L"行番号（1 始まり）", SS_LEFT },
-	{ CSV_OP_EDIT_ROW, 5, L"EDIT", L"1", ES_NUMBER | ES_RIGHT | WS_BORDER },
-	{ CSV_OP_EDIT_COLUMN_LABEL, 5, L"STATIC", L"列番号（1 始まり）", SS_LEFT },
-	{ CSV_OP_EDIT_COLUMN, 5, L"EDIT", L"1", ES_NUMBER | ES_RIGHT | WS_BORDER },
-	{ CSV_OP_INSERT_ROW_ABOVE, 5, L"BUTTON", L"指定行の前に挿入", BS_PUSHBUTTON },
-	{ CSV_OP_INSERT_ROW_BELOW, 5, L"BUTTON", L"指定行の後に挿入", BS_PUSHBUTTON },
-	{ CSV_OP_APPEND_ROW, 5, L"BUTTON", L"末尾に行を追加", BS_PUSHBUTTON },
-	{ CSV_OP_DELETE_ROW, 5, L"BUTTON", L"指定行を削除", BS_PUSHBUTTON },
-	{ CSV_OP_INSERT_COLUMN_LEFT, 5, L"BUTTON", L"指定列の左に挿入", BS_PUSHBUTTON },
-	{ CSV_OP_INSERT_COLUMN_RIGHT, 5, L"BUTTON", L"指定列の右に挿入", BS_PUSHBUTTON },
-	{ CSV_OP_APPEND_COLUMN, 5, L"BUTTON", L"末尾に列を追加", BS_PUSHBUTTON },
-	{ CSV_OP_DELETE_COLUMN, 5, L"BUTTON", L"指定列を削除", BS_PUSHBUTTON },
-	{ CSV_OP_EDIT_STATUS, 5, L"STATIC", L"", SS_LEFT },
-};
-
-void LayoutCSVOperationsWindow(HWND window)
-{
-	HWND tabs = ::GetDlgItem(window, CSV_OP_TABS);
-	if (!tabs) return;
-	RECT client{};
-	::GetClientRect(window, &client);
-	const int margin = 8;
-	RECT tabRect{ margin, margin, client.right - margin, client.bottom - margin };
-	::MoveWindow(tabs, tabRect.left, tabRect.top, tabRect.right - tabRect.left,
-		tabRect.bottom - tabRect.top, TRUE);
-	RECT pageRect{};
-	::GetClientRect(tabs, &pageRect);
-	::TabCtrl_AdjustRect(tabs, FALSE, &pageRect);
-	pageRect.left += tabRect.left;
-	pageRect.right += tabRect.left;
-	pageRect.top += tabRect.top;
-	pageRect.bottom += tabRect.top;
-	const int page = static_cast<int>(::SendMessageW(tabs, TCM_GETCURSEL, 0, 0));
-	for (const auto& control : CSV_OPERATIONS_CONTROLS) {
-		HWND child = ::GetDlgItem(window, control.id);
-		if (!child) continue;
-		::ShowWindow(child, control.page == page ? SW_SHOW : SW_HIDE);
-	}
-	const int x = pageRect.left + 14;
-	const int y = pageRect.top + 16;
-	const int width = (std::max)(160, pageRect.right - pageRect.left - 28);
-	auto move = [window, x, y, width](int id, int left, int top, int w, int h) {
-		if (HWND child = ::GetDlgItem(window, id))
-			::MoveWindow(child, x + left, y + top, (std::max)(24, (std::min)(w, width - left)), h, TRUE);
+	auto rectContains = [](const RECT& outer, const RECT& inner) {
+		return outer.left <= inner.left && outer.top <= inner.top &&
+			outer.right >= inner.right && outer.bottom >= inner.bottom;
 	};
-	move(CSV_OP_TABLE_TOGGLE, 0, 0, width, 26);
-	move(CSV_OP_TABLE_STATUS, 0, 42, width, 32);
-	move(CSV_OP_DELIMITER_LABEL, 0, 0, 100, 20);
-	move(CSV_OP_DELIMITER, 110, -3, 220, 160);
-	move(CSV_OP_DELIMITER_CUSTOM, 340, -3, 45, 22);
-	move(CSV_OP_DELIMITER_APPLY, 392, -3, 64, 24);
-	move(CSV_OP_HEADER, 0, 36, width, 22);
-	move(CSV_OP_AUTOSIZE, 0, 72, 220, 26);
-	move(CSV_OP_CHECK_RUN, 0, 0, 260, 26);
-	move(CSV_OP_CHECK_STATUS, 0, 42, width, 36);
-	move(CSV_OP_FILTER_COLUMN_LABEL, 0, 0, 72, 20);
-	move(CSV_OP_FILTER_COLUMN, 78, -3, 220, 140);
-	move(CSV_OP_FILTER_OPERATOR_LABEL, 0, 34, 72, 20);
-	move(CSV_OP_FILTER_OPERATOR, 78, 31, 220, 180);
-	move(CSV_OP_FILTER_VALUE_LABEL, 0, 68, 72, 20);
-	move(CSV_OP_FILTER_VALUE, 78, 65, width - 78, 22);
-	move(CSV_OP_FILTER_LOGIC_LABEL, 0, 101, 72, 20);
-	move(CSV_OP_FILTER_LOGIC, 78, 98, 150, 100);
-	move(CSV_OP_FILTER_APPLY, 0, 140, 120, 26);
-	move(CSV_OP_FILTER_CLEAR_COLUMN, 130, 140, 120, 26);
-	move(CSV_OP_FILTER_CLEAR_ALL, 260, 140, 120, 26);
-	move(CSV_OP_FILTER_STATUS, 0, 178, width, 34);
-	move(CSV_OP_SORT_COLUMN_LABEL, 0, 0, 72, 20);
-	move(CSV_OP_SORT_COLUMN, 78, -3, 220, 140);
-	move(CSV_OP_SORT_KIND_LABEL, 0, 34, 72, 20);
-	move(CSV_OP_SORT_KIND, 78, 31, 220, 140);
-	move(CSV_OP_SORT_DIRECTION_LABEL, 0, 68, 72, 20);
-	move(CSV_OP_SORT_DIRECTION, 78, 65, 180, 100);
-	move(CSV_OP_SORT_APPLY, 0, 110, 140, 26);
-	move(CSV_OP_SORT_REMOVE, 150, 110, 120, 26);
-	move(CSV_OP_SORT_CLEAR_ALL, 280, 110, 120, 26);
-	move(CSV_OP_SORT_STATUS, 0, 148, width, 34);
-	move(CSV_OP_EDIT_ROW_LABEL, 0, 0, 140, 20);
-	move(CSV_OP_EDIT_ROW, 145, -3, 80, 22);
-	move(CSV_OP_EDIT_COLUMN_LABEL, 250, 0, 150, 20);
-	move(CSV_OP_EDIT_COLUMN, 400, -3, 80, 22);
-	move(CSV_OP_INSERT_ROW_ABOVE, 0, 38, 180, 26);
-	move(CSV_OP_INSERT_ROW_BELOW, 190, 38, 180, 26);
-	move(CSV_OP_APPEND_ROW, 0, 74, 180, 26);
-	move(CSV_OP_DELETE_ROW, 190, 74, 180, 26);
-	move(CSV_OP_INSERT_COLUMN_LEFT, 0, 116, 180, 26);
-	move(CSV_OP_INSERT_COLUMN_RIGHT, 190, 116, 180, 26);
-	move(CSV_OP_APPEND_COLUMN, 0, 152, 180, 26);
-	move(CSV_OP_DELETE_COLUMN, 190, 152, 180, 26);
-	move(CSV_OP_EDIT_STATUS, 0, 190, width, 32);
+	auto drawRainbowPairBox = [this]( const RECT& box ) {
+		HDC hdc = ::GetDC( GetHwnd() );
+		if( !hdc ) return false;
+		const int saved = ::SaveDC( hdc );
+		if( !saved ){
+			::ReleaseDC( GetHwnd(), hdc );
+			return false;
+		}
+		::IntersectClipRect( hdc, GetTextArea().GetAreaLeft(), GetTextArea().GetAreaTop(),
+			GetTextArea().GetAreaRight(), GetTextArea().GetAreaBottom() );
+		if( m_bBracketPairPaintInProgress ){
+			::IntersectClipRect( hdc, m_rcBracketPairPaintArea.left, m_rcBracketPairPaintArea.top,
+				m_rcBracketPairPaintArea.right, m_rcBracketPairPaintArea.bottom );
+		}
+		HPEN pen = ::CreatePen( PS_SOLID, DpiScaleX(2), RGB(0, 0, 0) );
+		if( !pen ){
+			::RestoreDC( hdc, saved );
+			::ReleaseDC( GetHwnd(), hdc );
+			return false;
+		}
+		HGDIOBJ oldPen = ::SelectObject( hdc, pen );
+		HGDIOBJ oldBrush = ::SelectObject( hdc, ::GetStockObject(NULL_BRUSH) );
+		const int oldRop = ::SetROP2( hdc, R2_COPYPEN );
+		::Rectangle( hdc, box.left, box.top, box.right, box.bottom );
+		::SetROP2( hdc, oldRop );
+		::SelectObject( hdc, oldBrush );
+		::SelectObject( hdc, oldPen );
+		::DeleteObject( pen );
+		::RestoreDC( hdc, saved );
+		::ReleaseDC( GetHwnd(), hdc );
+		return true;
+	};
+	auto invalidateRainbowPairBox = [this]() {
+		if( !m_bRainbowBracketPairBoxDrawn ) return;
+		const RECT oldBox = m_rcRainbowBracketPairBox;
+		m_bRainbowBracketPairBoxDrawn = false;
+		::InvalidateRect( GetHwnd(), &oldBox, FALSE );
+		// A caret move can select and draw another pair before the deferred paint
+		// for this rectangle runs. Erase the old frame now, while suppressing the
+		// bracket overlay during the nested paint, so only the new pair can remain.
+		if( !m_bBracketPairPaintInProgress && !m_bRainbowBracketPairBoxEraseInProgress ){
+			m_bRainbowBracketPairBoxEraseInProgress = true;
+			::RedrawWindow( GetHwnd(), &oldBox, nullptr,
+				RDW_INVALIDATE | RDW_UPDATENOW | RDW_NOCHILDREN );
+			m_bRainbowBracketPairBoxEraseInProgress = false;
+		}
+	};
+
+	// Outside a paint pass, ask the normal paint pipeline to erase the old box.
+	// During paint, the update region itself erases it; retain the cached state
+	// when this paint does not cover the old box.
+	if( m_bRainbowBracketPairBoxDrawn ){
+		if( m_bBracketPairPaintInProgress &&
+			rectContains( m_rcBracketPairPaintArea, m_rcRainbowBracketPairBox ) )
+			m_bRainbowBracketPairBoxDrawn = false;
+		else
+			invalidateRainbowPairBox();
+	}
+
+	// 03/03/06 ai すべて置換、すべて置換後のUndo&Redoがかなり遅い問題に対応
+	if( m_bDoing_UndoRedo || !GetDrawSwitch() ){
+		return;
+	}
+	const bool rainbowEnabled = enhancementtoolbar::IsEnabled(enhancementtoolbar::Group::RainbowBracket)
+		&& m_pTypeData->m_ColorInfoArr[COLORIDX_RAINBOW_BRACKET_ENABLE].m_bDisp;
+	const auto& rainbowOptions = m_pTypeData->m_ColorInfoArr[COLORIDX_RAINBOW_BRACKET_ENABLE].m_sFontAttr;
+	const bool nativePairEnabled = m_pTypeData->m_ColorInfoArr[COLORIDX_BRACKET_PAIR].m_bDisp;
+	const bool rainbowPairEnabled = rainbowEnabled && rainbowOptions.m_bBoldFont;
+	const bool rainbowGuideEnabled = rainbowEnabled && rainbowOptions.m_bUnderLine;
+	const bool highlightPair = nativePairEnabled || rainbowPairEnabled;
+	if( !highlightPair && !rainbowEnabled ){
+		invalidateRainbowPairBox();
+		return;
+	}
+
+	// 括弧の強調表示位置が未登録の場合は終了
+	if( m_ptBracketPairPos_PHY.HasNegative() || m_ptBracketCaretPos_PHY.HasNegative() ){
+		invalidateRainbowPairBox();
+		return;
+	}
+
+	// 描画指定(bDraw=true)				かつ
+	// ( テキストが選択されている		又は
+	//   選択範囲を描画している			又は
+	//   フォーカスを持っていない		又は
+	//   アクティブなペインではない )	場合は終了
+	if( bDraw
+	 &&( GetSelectionInfo().IsTextSelected() || GetSelectionInfo().m_bDrawSelectArea || !m_bDrawBracketPairFlag
+	 || ( GetEditWnd().GetActivePane() != m_nMyIndex ) ) ){
+		invalidateRainbowPairBox();
+		return;
+	}
+
+	CGraphics gr(::GetDC(GetHwnd()));
+	bool bCaretChange = false;
+	bool rainbowPairBoxFound = false;
+	gr.SetTextBackTransparent(true);
+
+	for( int i = 0; highlightPair && i < 2; i++ )
+	{
+		// i=0:対括弧,i=1:カーソル位置の括弧
+		// 2011.11.23 ryoji 対括弧 -> カーソル位置の括弧 の順に処理順序を変更
+		//   ＃ { と } が異なる行にある場合に { を BS で消すと } の強調表示が解除されない問題（Wiki BugReport/89）の対策
+		//   ＃ この順序変更によりカーソル位置が括弧でなくなっていても対括弧があれば対括弧側の強調表示は解除される
+
+		CLayoutPoint	ptColLine;
+
+		if( i == 0 ){
+			if (m_pcEditDoc->m_cLayoutMgr.IsDisplayHiddenLine(m_ptBracketPairPos_PHY.y)) continue;
+			m_pcEditDoc->m_cLayoutMgr.LogicToLayout( m_ptBracketPairPos_PHY, &ptColLine, CLayoutInt(0), false );
+		}else{
+			if (m_pcEditDoc->m_cLayoutMgr.IsDisplayHiddenLine(m_ptBracketCaretPos_PHY.y)) continue;
+			m_pcEditDoc->m_cLayoutMgr.LogicToLayout( m_ptBracketCaretPos_PHY, &ptColLine, CLayoutInt(0), false );
+		}
+
+		if ( ( ptColLine.x >= GetTextArea().GetViewLeftCol() ) && ( ptColLine.x <= GetTextArea().GetRightCol() )
+			&& ( ptColLine.y >= GetTextArea().GetViewTopLine() ) && ( ptColLine.y <= GetTextArea().GetBottomLine() ) )
+		{	// 表示領域内の場合
+			if( !bDraw && GetSelectionInfo().m_bDrawSelectArea && ( 0 == IsCurrentPositionSelected( ptColLine ) ) )
+			{	// 選択範囲描画済みで消去対象の括弧が選択範囲内の場合
+				continue;
+			}
+			const CLayout* pcLayout;
+			CLogicInt		nLineLen;
+			const wchar_t*	pLine = m_pcEditDoc->m_cLayoutMgr.GetLineStr( ptColLine.GetY2(), &nLineLen, &pcLayout );
+			if( pLine )
+			{
+				EColorIndexType		nColorIndex;
+				bool hasRainbowBracketForeColor = false;
+				COLORREF rainbowBracketForeColor = 0;
+				CLogicInt	OutputX = LineColumnToIndex( pcLayout, ptColLine.GetX2() );
+				if( bDraw )	{
+					nColorIndex = COLORIDX_BRACKET_PAIR;
+					if( rainbowEnabled ){
+						DispPos _sPos(0,0);
+						SColorStrategyInfo _sInfo;
+						_sInfo.m_pDispPos = &_sPos;
+						_sInfo.m_pcView = this;
+						const CColor3Setting cColor = GetColorIndex( pcLayout, ptColLine.GetY2(), OutputX, &_sInfo );
+						hasRainbowBracketForeColor = cColor.hasDirectTextForeColor;
+						rainbowBracketForeColor = cColor.directTextForeColor;
+					}
+				}
+				else{
+					if( IsBracket( pLine, OutputX, CLogicInt(1) ) ){
+						DispPos _sPos(0,0); // 注意：この値はダミー。CheckChangeColorでの参照位置は不正確
+						SColorStrategyInfo _sInfo;
+						SColorStrategyInfo* pInfo = &_sInfo;
+						pInfo->m_pDispPos = &_sPos;
+						pInfo->m_pcView = this;
+
+						// 03/10/24 ai 折り返し行のColorIndexが正しく取得できない問題に対応
+						// 2009.02.07 ryoji GetColorIndex に渡すインデックスの仕様変更（元はこっちの仕様だった模様）
+						CColor3Setting cColor = GetColorIndex( pcLayout, ptColLine.GetY2(), OutputX, pInfo );
+						nColorIndex = cColor.eColorIndex2;
+						hasRainbowBracketForeColor = cColor.hasDirectTextForeColor;
+						rainbowBracketForeColor = cColor.directTextForeColor;
+					}
+					else{
+						SetBracketPairPos( false );
+						break;
+					}
+				}
+				CTypeSupport    cCuretLineBg(this,COLORIDX_CARETLINEBG);
+				EColorIndexType nColorIndexBg = (cCuretLineBg.IsDisp() && ptColLine.GetY2() == GetCaret().GetCaretLayoutPos().GetY2()
+					? COLORIDX_CARETLINEBG
+					: CTypeSupport(this,COLORIDX_EVENLINEBG).IsDisp() && ptColLine.GetY2() % 2 == 1
+						? COLORIDX_EVENLINEBG
+						: COLORIDX_TEXT);
+				// 03/03/03 ai カーソルの左に括弧があり括弧が強調表示されている状態でShift+←で選択開始すると
+				//             選択範囲内に反転表示されない部分がある問題の修正
+				CLayoutInt caretX = GetCaret().GetCaretLayoutPos().GetX2();
+				bool bCaretHide = (!bCaretChange && (ptColLine.x == caretX || ptColLine.x + 1 == caretX) && GetCaret().GetCaretShowFlag());
+				if( bCaretHide ){
+					bCaretChange = true;
+					GetCaret().HideCaret_( GetHwnd() );	// キャレットが一瞬消えるのを防止
+				}
+				{
+					int nWidth  = GetTextMetrics().GetHankakuDx();
+					int nHeight = GetTextMetrics().GetHankakuDy();
+					int nLeft = (GetTextArea().GetDocumentLeftClientPointX()) + GetTextMetrics().GetCharPxWidth(ptColLine.x);
+					int nTop  = (Int)( ptColLine.GetY2() - GetTextArea().GetViewTopLine() ) * nHeight + GetTextArea().GetAreaTop();
+					CLayoutXInt charsWidth = m_pcEditDoc->m_cLayoutMgr.GetLayoutXOfChar(pLine, nLineLen, OutputX);
+
+					//色設定
+					CTypeSupport cTextType(this,COLORIDX_TEXT);
+					cTextType.SetGraphicsState_WhileThisObj(gr);
+					// 2013.05.24 背景色がテキストの背景色と同じならカーソル行の背景色を適用
+					CTypeSupport cColorIndexType(this,nColorIndex);
+					CTypeSupport cColorIndexBgType(this,nColorIndexBg);
+					CTypeSupport* pcColorBack = &cColorIndexType;
+					if( cColorIndexType.GetBackColor() == cTextType.GetBackColor() && nColorIndexBg != COLORIDX_TEXT ){
+						pcColorBack = &cColorIndexBgType;
+					}
+
+					SetCurrentColor( gr, nColorIndex, nColorIndex, nColorIndexBg, false, 0,
+						hasRainbowBracketForeColor, rainbowBracketForeColor, hasRainbowBracketForeColor );
+					bool bTrans = false;
+					// DEBUG_TRACE( L"DrawBracket %d %d " , ptColLine.y, ptColLine.x );
+					if( IsBkBitmap() &&
+							cTextType.GetBackColor() == pcColorBack->GetBackColor() ){
+						bTrans = true;
+						RECT rcChar;
+						rcChar.left  = nLeft;
+						rcChar.top = nTop;
+						rcChar.right = nLeft + GetTextMetrics().GetCharPxWidth(charsWidth);
+						rcChar.bottom = nTop + nHeight;
+						HDC hdcBgImg = ::CreateCompatibleDC(gr);
+						HBITMAP hBmpOld = (HBITMAP)::SelectObject(hdcBgImg, m_pcEditDoc->m_hBackImg);
+						DrawBackImage(gr, rcChar, hdcBgImg);
+						::SelectObject(hdcBgImg, hBmpOld);
+						::DeleteDC(hdcBgImg);
+					}
+					DispPos sPos(nWidth, nHeight);
+					sPos.InitDrawPos(CMyPoint(nLeft, nTop));
+					GetTextDrawer().DispText(gr, &sPos, 0, &pLine[OutputX], 1, bTrans);
+					GetTextDrawer().DispNoteLine(gr, nTop, nTop + nHeight, nLeft, nLeft + (Int)charsWidth * nWidth);
+					// 2006.04.30 Moca 対括弧の縦線対応
+					GetTextDrawer().DispVerticalLines(gr, nTop, nTop + nHeight, ptColLine.x, ptColLine.x + charsWidth); //※括弧が全角幅である場合を考慮
+					cTextType.RewindGraphicsState(gr);
+				}
+
+				if( ( GetEditWnd().GetActivePane() == m_nMyIndex )
+					&& ( ( ptColLine.y == GetCaret().GetCaretLayoutPos().GetY() ) || ( ptColLine.y - 1 == GetCaret().GetCaretLayoutPos().GetY() ) ) ){	// 03/02/27 ai 行の間隔が"0"の時にアンダーラインが欠ける事がある為修正
+					GetCaret().m_cUnderLine.CaretUnderLineON( true, false );
+				}
+			}
+		}
+	}
+
+	// Draw a reversible dotted guide between the matching code brackets. The cached
+	// rainbow marks ensure strings and comments cannot become either endpoint.
+	if( rainbowEnabled ){
+		auto getBracketInfo = [&](const CLogicPoint& logicPos, CLayoutPoint* layoutPos,
+			SRainbowBracketMark* mark, wchar_t* bracket) {
+			if (m_pcEditDoc->m_cLayoutMgr.IsDisplayHiddenLine(logicPos.y)) return false;
+			m_pcEditDoc->m_cLayoutMgr.LogicToLayout( logicPos, layoutPos, CLayoutInt(0), false );
+			const CLayout* layout = nullptr;
+			CLogicInt lineLength;
+			const wchar_t* line = m_pcEditDoc->m_cLayoutMgr.GetLineStr( layoutPos->GetY2(), &lineLength, &layout );
+			if( !line || !layout ) return false;
+			const CLogicInt localPos = logicPos.x - layout->GetLogicOffset();
+			if( localPos < 0 || localPos >= lineLength ||
+				!layout->GetRainbowBracketMark( static_cast<int>(logicPos.x), mark ) ) return false;
+			*bracket = line[localPos];
+			return true;
+		};
+
+		CLayoutPoint caretLayout;
+		CLayoutPoint pairLayout;
+		SRainbowBracketMark caretMark;
+		SRainbowBracketMark pairMark;
+		wchar_t caretBracket = 0;
+		wchar_t pairBracket = 0;
+		if( getBracketInfo( m_ptBracketCaretPos_PHY, &caretLayout, &caretMark, &caretBracket ) &&
+			getBracketInfo( m_ptBracketPairPos_PHY, &pairLayout, &pairMark, &pairBracket ) &&
+			IsMatchingRainbowBracketPair(caretMark, caretBracket, pairMark, pairBracket) ){
+			if( pairLayout.GetX2() >= GetTextArea().GetViewLeftCol() &&
+				pairLayout.GetX2() <= GetTextArea().GetRightCol() &&
+				pairLayout.GetY2() >= GetTextArea().GetViewTopLine() &&
+				pairLayout.GetY2() <= GetTextArea().GetBottomLine() ){
+				const CLayout* pairLineLayout = nullptr;
+				CLogicInt pairLineLength;
+				const wchar_t* pairLine = m_pcEditDoc->m_cLayoutMgr.GetLineStr(
+					pairLayout.GetY2(), &pairLineLength, &pairLineLayout);
+				if( pairLine && pairLineLayout ){
+					const CLogicInt pairCharacterIndex = LineColumnToIndex(pairLineLayout, pairLayout.GetX2());
+					if( pairCharacterIndex >= 0 && pairCharacterIndex < pairLineLength ){
+						const CLayoutXInt pairCharacterWidth = m_pcEditDoc->m_cLayoutMgr.GetLayoutXOfChar(
+							pairLine, pairLineLength, pairCharacterIndex);
+						const int width = GetTextMetrics().GetCharPxWidth(pairCharacterWidth);
+						const int height = GetTextMetrics().GetHankakuDy();
+						if( width > 0 && height > 2 ){
+							const int left = GetTextArea().GetDocumentLeftClientPointX() +
+								GetTextMetrics().GetCharPxWidth(pairLayout.GetX2()) - 1;
+							const int top = GetTextArea().GetAreaTop() +
+								(Int)(pairLayout.GetY2() - GetTextArea().GetViewTopLine()) * height + 1;
+							const RECT box{ left, top, left + width + 2, top + height - 2 };
+							if( bDraw && !m_bRainbowBracketPairBoxEraseInProgress ){
+								rainbowPairBoxFound = true;
+								const bool boxChanged = !m_bRainbowBracketPairBoxDrawn ||
+									m_rcRainbowBracketPairBox.left != box.left ||
+									m_rcRainbowBracketPairBox.top != box.top ||
+									m_rcRainbowBracketPairBox.right != box.right ||
+									m_rcRainbowBracketPairBox.bottom != box.bottom;
+								if( boxChanged ){
+									if( m_bRainbowBracketPairBoxDrawn ) invalidateRainbowPairBox();
+									m_rcRainbowBracketPairBox = box;
+									RECT intersection{};
+									if( m_bBracketPairPaintInProgress &&
+										::IntersectRect( &intersection, &m_rcBracketPairPaintArea, &box ) ){
+										m_bRainbowBracketPairBoxDrawn = drawRainbowPairBox( box );
+									}else{
+										::InvalidateRect( GetHwnd(), &box, FALSE );
+										m_bRainbowBracketPairBoxDrawn = false;
+									}
+								}else if( m_bBracketPairPaintInProgress ){
+									RECT intersection{};
+									if( ::IntersectRect( &intersection, &m_rcBracketPairPaintArea, &box ) )
+									m_bRainbowBracketPairBoxDrawn = drawRainbowPairBox( box );
+								}
+							}
+							}
+						}
+					}
+				}
+			const bool caretOpens = caretBracket == L'(' || caretBracket == L'[' || caretBracket == L'{';
+			const bool pairOpens = pairBracket == L'(' || pairBracket == L'[' || pairBracket == L'{';
+			if( caretOpens != pairOpens ){
+				const CLayoutPoint& openLayout = caretOpens ? caretLayout : pairLayout;
+				const CLayoutPoint& closeLayout = caretOpens ? pairLayout : caretLayout;
+				if( openLayout.GetY2() < closeLayout.GetY2() ){
+					const int rowHeight = GetTextMetrics().GetHankakuDy();
+					const int viewTop = GetTextArea().GetViewTopLine();
+					const int openY = GetTextArea().GetAreaTop() + (Int)(openLayout.GetY2() - viewTop) * rowHeight;
+					const int closeY = GetTextArea().GetAreaTop() + (Int)(closeLayout.GetY2() - viewTop) * rowHeight;
+					const int top = (std::max)(GetTextArea().GetAreaTop(), openY + rowHeight);
+					const int bottom = (std::min)(GetTextArea().GetAreaBottom(), closeY);
+					const int x = GetTextArea().GetDocumentLeftClientPointX() +
+						GetTextMetrics().GetCharPxWidth(openLayout.GetX2()) + GetTextMetrics().GetHankakuDx() / 2;
+					if( rainbowGuideEnabled && top < bottom ){
+						const COLORREF guideColor = m_pTypeData->m_ColorInfoArr[
+							COLORIDX_RAINBOW_BRACKET1 + caretMark.level % CBracketNestingState::COLOR_COUNT
+						].m_sColorAttr.m_cTEXT;
+						const int saved = ::SaveDC( gr );
+						::IntersectClipRect( gr, GetTextArea().GetAreaLeft(), GetTextArea().GetAreaTop(),
+							GetTextArea().GetAreaRight(), GetTextArea().GetAreaBottom() );
+						HPEN pen = ::CreatePen( PS_DOT, 1, guideColor );
+						HGDIOBJ oldPen = ::SelectObject( gr, pen );
+						const int oldRop = ::SetROP2( gr, R2_NOTXORPEN );
+						::MoveToEx( gr, x, top, nullptr );
+						::LineTo( gr, x, bottom );
+						::SetROP2( gr, oldRop );
+						::SelectObject( gr, oldPen );
+						::DeleteObject( pen );
+						::RestoreDC( gr, saved );
+					}
+				}
+			}
+		}
+	}
+	if( bDraw && !rainbowPairBoxFound ) invalidateRainbowPairBox();
+	if( bCaretChange ){
+		GetCaret().ShowCaret_( GetHwnd() );	// キャレットが一瞬消えるのを防止
+	}
+
+	::ReleaseDC( GetHwnd(), gr );
 }
 
-LRESULT CALLBACK CSVOperationsWindowProc(HWND window, UINT message, WPARAM wParam, LPARAM lParam)
-{
-	auto* owner = reinterpret_cast<CEditWnd*>(::GetWindowLongPtrW(window, GWLP_USERDATA));
-	if (message == WM_NCCREATE) {
-		const auto* create = reinterpret_cast<const CREATESTRUCTW*>(lParam);
-		owner = static_cast<CEditWnd*>(create->lpCreateParams);
-		::SetWindowLongPtrW(window, GWLP_USERDATA, reinterpret_cast<LONG_PTR>(owner));
-	}
-	if (message == WM_CREATE) {
-		INITCOMMONCONTROLSEX controls{ sizeof(controls), ICC_TAB_CLASSES };
-		::InitCommonControlsEx(&controls);
-		const HINSTANCE instance = reinterpret_cast<HINSTANCE>(::GetWindowLongPtrW(window, GWLP_HINSTANCE));
-		HWND tabs = ::CreateWindowExW(0, WC_TABCONTROLW, L"",
-			WS_CHILD | WS_VISIBLE | WS_CLIPSIBLINGS | WS_TABSTOP,
-			0, 0, 0, 0, window, reinterpret_cast<HMENU>(CSV_OP_TABS), instance, nullptr);
-		if (!tabs) return -1;
-		const wchar_t* tabLabels[] = { L"テーブル", L"表示設定", L"形式チェック", L"フィルター", L"並べ替え", L"行・列編集" };
-		for (int index = 0; index < static_cast<int>(std::size(tabLabels)); ++index) {
-			TCITEMW item{};
-			item.mask = TCIF_TEXT;
-			item.pszText = const_cast<wchar_t*>(tabLabels[index]);
-			::SendMessageW(tabs, TCM_INSERTITEMW, index, reinterpret_cast<LPARAM>(&item));
-		}
-		::SendMessageW(tabs, TCM_SETCURSEL, 0, 0);
-		for (const auto& control : CSV_OPERATIONS_CONTROLS) {
-			const DWORD style = WS_CHILD | WS_TABSTOP | control.style;
-			HWND child = ::CreateWindowExW(0, control.type, control.text, style,
-				0, 0, 10, 10, window, reinterpret_cast<HMENU>(control.id), instance, nullptr);
-			if (child) ::SendMessageW(child, WM_SETFONT,
-				reinterpret_cast<WPARAM>(::GetStockObject(DEFAULT_GUI_FONT)), FALSE);
-		}
-		const wchar_t* delimiterLabels[] = { L"自動判定", L"カンマ (,)", L"タブ", L"セミコロン (;)", L"縦棒 (|)", L"その他" };
-		for (const auto* label : delimiterLabels)
-			::SendDlgItemMessageW(window, CSV_OP_DELIMITER, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(label));
-		const wchar_t* operators[] = { L"次を含む", L"次を含まない", L"完全一致", L"次で始まる", L"次で終わる",
-			L"正規表現", L"数値がより大きい", L"数値がより小さい", L"数値が等しい", L"空欄", L"空欄以外" };
-		for (const auto* label : operators)
-			::SendDlgItemMessageW(window, CSV_OP_FILTER_OPERATOR, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(label));
-		::SendDlgItemMessageW(window, CSV_OP_FILTER_LOGIC, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(L"AND（すべて一致）"));
-		::SendDlgItemMessageW(window, CSV_OP_FILTER_LOGIC, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(L"OR（いずれか一致）"));
-		const wchar_t* sortKinds[] = { L"文字列順", L"数値順", L"日付順", L"自然順" };
-		for (const auto* label : sortKinds)
-			::SendDlgItemMessageW(window, CSV_OP_SORT_KIND, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(label));
-		::SendDlgItemMessageW(window, CSV_OP_SORT_DIRECTION, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(L"昇順"));
-		::SendDlgItemMessageW(window, CSV_OP_SORT_DIRECTION, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(L"降順"));
-		::SendDlgItemMessageW(window, CSV_OP_FILTER_OPERATOR, CB_SETCURSEL, 0, 0);
-		::SendDlgItemMessageW(window, CSV_OP_FILTER_LOGIC, CB_SETCURSEL, 0, 0);
-		::SendDlgItemMessageW(window, CSV_OP_SORT_KIND, CB_SETCURSEL, 0, 0);
-		::SendDlgItemMessageW(window, CSV_OP_SORT_DIRECTION, CB_SETCURSEL, 0, 0);
-		LayoutCSVOperationsWindow(window);
-		if (owner) owner->RefreshCSVOperationsDialog();
-		return 0;
-	}
-	if (message == WM_SIZE) {
-		LayoutCSVOperationsWindow(window);
-		return 0;
-	}
-	if (message == WM_GETMINMAXINFO && lParam != 0) {
-		auto* limits = reinterpret_cast<MINMAXINFO*>(lParam);
-		limits->ptMinTrackSize.x = 520;
-		limits->ptMinTrackSize.y = 390;
-		return 0;
-	}
-	if (message == WM_NOTIFY && lParam != 0) {
-		const auto* header = reinterpret_cast<const NMHDR*>(lParam);
-		if (header->idFrom == CSV_OP_TABS && header->code == TCN_SELCHANGE) {
-			LayoutCSVOperationsWindow(window);
-			if (owner) owner->RefreshCSVOperationsDialog();
-			return 0;
-		}
-	}
-	if (message == WM_COMMAND && owner) {
-		owner->HandleCSVOperationsCommand(LOWORD(wParam));
-		return 0;
-	}
-	if (message == WM_CLOSE) {
-		::ShowWindow(window, SW_HIDE);
-		return 0;
-	}
-	if (message == WM_NCDESTROY) {
-		::SetWindowLongPtrW(window, GWLP_USERDATA, 0);
-	}
-	return ::DefWindowProcW(window, message, wParam, lParam);
-}
-}
-//@@@ 2002.01.14 YAZAKI 印刷プレビューをCPrintPreviewに独立させたので
-//	定義を削除
-
-//	状況によりメニューの表示を変えるコマンドリスト(SetMenuFuncSelで使用)
-//		2010/5/19	Uchi
-//		2012/10/19	syat	各国語対応のため定数化
-struct SFuncMenuName {
-	EFunctionCode	eFunc;
-	int				nNameId[2];		// 選択文字列ID
+//======================================================================
+//!対括弧の対応表
+//2007.10.16 kobake
+struct KAKKO_T{
+	const wchar_t *sStr;
+	const wchar_t *eStr;
+};
+static const KAKKO_T g_aKakkos[] = {
+	//半角
+	{ L"(", L")", },
+	{ L"[", L"]", },
+	{ L"{", L"}", },
+	{ L"<", L">", },
+	{ L"｢", L"｣", },
+	//全角
+	{ L"【", L"】", },
+	{ L"『", L"』", },
+	{ L"「", L"」", },
+	{ L"＜", L"＞", },
+	{ L"≪", L"≫", },
+	{ L"《", L"》", },
+	{ L"（", L"）", },
+	{ L"〈", L"〉", },
+	{ L"｛", L"｝", },
+	{ L"〔", L"〕", },
+	{ L"［", L"］", },
+	{ L"“", L"”", },
+	{ L"〝", L"〟", },
+	//終端
+	{ nullptr, nullptr, },
 };
 
-static const SFuncMenuName	sFuncMenuName[] = {
-	{F_RECKEYMACRO,			{F_RECKEYMACRO_REC,				F_RECKEYMACRO_APPE}},
-	{F_SAVEKEYMACRO,		{F_SAVEKEYMACRO_REC,			F_SAVEKEYMACRO_APPE}},
-	{F_LOADKEYMACRO,		{F_LOADKEYMACRO_REC,			F_LOADKEYMACRO_APPE}},
-	{F_EXECKEYMACRO,		{F_EXECKEYMACRO_REC,			F_EXECKEYMACRO_APPE}},
-	{F_SPLIT_V,				{F_SPLIT_V_ON,					F_SPLIT_V_OFF}},
-	{F_SPLIT_H,				{F_SPLIT_H_ON,					F_SPLIT_H_OFF}},
-	{F_SPLIT_VH,			{F_SPLIT_VH_ON,					F_SPLIT_VH_OFF}},
-	{F_TAB_CLOSEOTHER,		{F_TAB_CLOSEOTHER_TAB,			F_TAB_CLOSEOTHER_WINDOW}},
-	{F_TOPMOST,				{F_TOPMOST_SET,					F_TOPMOST_REL}},
-	{F_BIND_WINDOW,			{F_TAB_GROUPIZE,				F_TAB_GROUPDEL}},
-	{F_SHOWTOOLBAR,			{F_SHOWTOOLBAR_ON,				F_SHOWTOOLBAR_OFF}},
-	{F_SHOWFUNCKEY,			{F_SHOWFUNCKEY_ON,				F_SHOWFUNCKEY_OFF}},
-	{F_SHOWTAB,				{F_SHOWTAB_ON,					F_SHOWTAB_OFF}},
-	{F_SHOWSTATUSBAR,		{F_SHOWSTATUSBAR_ON,			F_SHOWSTATUSBAR_OFF}},
-	{F_SHOWMINIMAP,			{F_SHOWMINIMAP_ON,				F_SHOWMINIMAP_OFF}},
-	{F_TOGGLE_KEY_SEARCH,	{F_TOGGLE_KEY_SEARCH_ON,		F_TOGGLE_KEY_SEARCH_OFF}},
-};
+//	Jun. 16, 2000 genta
+/*!
+	@brief 対括弧の検索
 
-static void ShowCodeBox( HWND hWnd, CEditDoc* pcEditDoc )
+	カーソル位置の括弧に対応する括弧を探す。カーソル位置が括弧でない場合は
+	カーソルの後ろの文字が括弧かどうかを調べる。
+
+	カーソルの前後いずれもが括弧でない場合は何もしない。
+
+	括弧が半角か全角か、及び始まりか終わりかによってこれに続く4つの関数に
+	制御を移す。
+
+	@param ptLayout [in] 検索開始点の物理座標
+	@param pptLayoutNew [out] 移動先のレイアウト座標
+	@param mode [in,out] bit0(in)  : 表示領域外を調べるか？ 0:調べない  1:調べる
+						 bit1(in)  : 前方文字を調べるか？   0:調べない  1:調べる (このbitを参照)
+						 bit2(out) : 見つかった位置         0:後ろ      1:前     (このbitを更新)
+
+	@retval true 成功
+	@retval false 失敗
+
+	@author genta
+	@date Jun. 16, 2000 genta
+	@date Feb. 03, 2001 MIK 全角括弧に対応
+	@date Sep. 18, 2002 ai modeの追加
+*/
+bool CEditView::SearchBracket(
+	const CLayoutPoint&	ptLayout,
+	CLayoutPoint*		pptLayoutNew,
+	int*				mode
+)
 {
-	// カーソル位置の文字列を取得
-	const CLayout*	pcLayout;
-	CLogicInt		nLineLen;
-	const CEditView* pcView = &GetEditWnd().GetActiveView();
-	const CCaret* pcCaret = &pcView->GetCaret();
-	const CLayoutMgr* pLayoutMgr = &pcEditDoc->m_cLayoutMgr;
-	const wchar_t*	pLine = pLayoutMgr->GetLineStr( pcCaret->GetCaretLayoutPos().GetY2(), &nLineLen, &pcLayout );
+	CLogicInt len;	//	行の長さ
 
-	// -- -- -- -- キャレット位置の文字情報 -> szCaretChar -- -- -- -- //
-	//
-	if( pLine ){
-		// 指定された桁に対応する行のデータ内の位置を調べる
-		CLogicInt nIdx = pcView->LineColumnToIndex( pcLayout, pcCaret->GetCaretLayoutPos().Get
+	CLogicPoint ptPos;
+
+	m_pcEditDoc->m_cLayoutMgr.LayoutToLogic( ptLayout, &ptPos );
+	const wchar_t *cline = CDocLine::GetDocLineStrWithEOL_Safe(m_pcEditDoc->m_cDocLineMgr.GetLine(ptPos.GetY2()), &len);
+
+	//	Jun. 19, 2000 genta
+	if( cline == nullptr )	//	最後の行に本文がない場合
+		return false;
+
+	// 括弧処理 2007.10.16 kobake
+	{
+		const KAKKO_T* p;
+		for( p = g_aKakkos; p->sStr != nullptr;  p++ )
+		{
+			if( *(p->sStr) == cline[ptPos.x] )
+			{
+				return SearchBracketForward( ptPos, pptLayoutNew, p->sStr, p->eStr, mode );
+			}
+			else if( *(p->eStr) == cline[ptPos.x] )
+			{
+				return SearchBracketBackward( ptPos, pptLayoutNew, p->sStr, p->eStr, mode );
+			}
+		}
+	}
+
+	// 02/09/18 ai Start
+	if( 0 == ( *mode & 2 ) ){
+		/* カーソルの前方を調べない場合 */
+		return false;
+	}
+	*mode |= 4;
+	// 02/09/18 ai End
+
+	//	括弧が見つからなかったら，カーソルの直前の文字を調べる
+
+	if( ptPos.x <= 0 ){
+		return false;	//	前の文字はない
+	}
+
+	const wchar_t *bPos = CNativeW::GetCharPrev( cline, ptPos.x, cline + ptPos.x );
+	auto nCharSize = int(cline + ptPos.x - bPos);
+	// 括弧処理 2007.10.16 kobake
+	if(nCharSize==1){
+		const KAKKO_T* p;
+		ptPos.x = bPos - cline;
+		for( p = g_aKakkos; p->sStr != nullptr; p++ )
+		{
+			if( *(p->sStr) == cline[ptPos.x] )
+			{
+				return SearchBracketForward( ptPos, pptLayoutNew, p->sStr, p->eStr, mode );
+			}
+			else if( *(p->eStr) == cline[ptPos.x] )
+			{
+				return SearchBracketBackward( ptPos, pptLayoutNew, p->sStr, p->eStr, mode );
+			}
+		}
+	}
+	return false;
+}
+
+/*!
+	@brief 半角対括弧の検索:順方向
+
+	@author genta
+
+	@param ptLayout [in] 検索開始点の物理座標
+	@param pptLayoutNew [out] 移動先のレイアウト座標
+	@param upChar [in] 括弧の始まりの文字
+	@param dnChar [in] 括弧を閉じる文字列
+	@param mode   [in] bit0(in)  : 表示領域外を調べるか？ 0:調べない  1:調べる (このbitを参照)
+					 bit1(in)  : 前方文字を調べるか？   0:調べない  1:調べる
+					 bit2(out) : 見つかった位置         0:後ろ      1:前
+
+	@retval true 成功
+	@retval false 失敗
+*/
+// 03/01/08 ai
+bool CEditView::SearchBracketForward(
+	CLogicPoint		ptPos,
+	CLayoutPoint*	pptLayoutNew,
+	const wchar_t*	upChar,
+	const wchar_t*	dnChar,
+	int*			mode
+)
+{
+	const CDocLine* ci;
+
+	int			len;
+	const wchar_t* cPos;
+	const wchar_t* nPos;
+	const wchar_t* cline;
+	const wchar_t* lineend;
+	int			level = 0;
+
+	CLayoutPoint ptColLine;
+
+	CLayoutInt	nSearchNum;	// 02/09/19 ai
+
+	//	初期位置の設定
+	m_pcEditDoc->m_cLayoutMgr.LogicToLayout( ptPos, &ptColLine );	// 02/09/19 ai
+	nSearchNum = ( GetTextArea().GetBottomLine() ) - ptColLine.y;					// 02/09/19 ai
+	ci = m_pcEditDoc->m_cDocLineMgr.GetLine( ptPos.GetY2() );
+	cline = ci->GetDocLineStrWithEOL( &len );
+	lineend = cline + len;
+	cPos = cline + ptPos.x;
+
+	do {
+		while( cPos < lineend ){
+			nPos = CNativeW::GetCharNext( cline, len, cPos );
+			if( nPos - cPos > 1 ){
+				//	skip
+				cPos = nPos;
+				continue;
+			}
+			// 03/01/08 ai Start
+			if( *upChar == *cPos ){
+				++level;
+			}
+			else if( *dnChar == *cPos ){
+				--level;
+			}// 03/01/08 ai End
+
+			if( level == 0 ){	//	見つかった！
+				if (m_pcEditDoc->m_cLayoutMgr.IsDisplayHiddenLine(ptPos.y)) return false;
+				ptPos.x = cPos - cline;
+				m_pcEditDoc->m_cLayoutMgr.LogicToLayout( ptPos, pptLayoutNew, CLayoutInt(0), false );
+				return true;
+				//	Happy Ending
+			}
+			cPos = nPos;	//	次の文字へ
+		}
+
+		// 02/09/19 ai Start
+		nSearchNum--;
+		if( ( 0 > nSearchNum ) && ( 0 == (*mode & 1 ) ) )
+		{	// 表示領域外を調べないモードで表示領域の終端の場合
+			//SendStatusMessage( "対括弧の検索を中断しました" );
+			break;
+		}
+		// 02/09/19 ai End
+
+		//	次の行へ
+		ptPos.y++;
+		ci = ci->GetNextLine();	//	次のアイテム
+		if( ci == nullptr )
+			break;	//	終わりに達した
+
+		cline = ci->GetDocLineStrWithEOL( &len );
+		cPos = cline;
+		lineend = cline + len;
+	}while( cline != nullptr );
+
+	return false;
+}
+
+/*!
+	@brief 半角対括弧の検索:逆方向
+
+	@author genta
+
+	@param ptLayout [in] 検索開始点の物理座標
+	@param pptLayoutNew [out] 移動先のレイアウト座標
+	@param upChar [in] 括弧の始まりの文字
+	@param dnChar [in] 括弧を閉じる文字列
+	@param mode [in] bit0(in)  : 表示領域外を調べるか？ 0:調べない  1:調べる (このbitを参照)
+					 bit1(in)  : 前方文字を調べるか？   0:調べない  1:調べる
+					 bit2(out) : 見つかった位置         0:後ろ      1:前
+
+	@retval true 成功
+	@retval false 失敗
+*/
+bool CEditView::SearchBracketBackward(
+	CLogicPoint		ptPos,
+	CLayoutPoint*	pptLayoutNew,
+	const wchar_t*	dnChar,
+	const wchar_t*	upChar,
+	int*			mode
+)
+{
+	const CDocLine* ci;
+
+	int			len;
+	const wchar_t* cPos;
+	const wchar_t* pPos;
+	const wchar_t* cline;
+	int			level = 1;
+	
+	CLayoutPoint ptColLine;
+
+	CLayoutInt		nSearchNum;	// 02/09/19 ai
+
+	//	初期位置の設定
+	m_pcEditDoc->m_cLayoutMgr.LogicToLayout( ptPos, &ptColLine );	// 02/09/19 ai
+	nSearchNum = ptColLine.y - GetTextArea().GetViewTopLine();										// 02/09/19 ai
+	ci = m_pcEditDoc->m_cDocLineMgr.GetLine( ptPos.GetY2() );
+	cline = ci->GetDocLineStrWithEOL( &len );
+	cPos = cline + ptPos.x;
+
+	do {
+		while( cPos > cline ){
+			pPos = CNativeW::GetCharPrev( cline, len, cPos );
+			if( cPos - pPos > 1 ){
+				//	skip
+				cPos = pPos;
+				continue;
+			}
+			// 03/01/08 ai Start
+			if( *upChar == *pPos ){
+				++level;
+			}
+			else if( *dnChar == *pPos ){
+				--level;
+			}// 03/01/08 ai End
+
+			if( level == 0 ){	//	見つかった！
+				if (m_pcEditDoc->m_cLayoutMgr.IsDisplayHiddenLine(ptPos.y)) return false;
+				ptPos.x = pPos - cline;
+				m_pcEditDoc->m_cLayoutMgr.LogicToLayout( ptPos, pptLayoutNew, CLayoutInt(0), false );
+				return true;
+				//	Happy Ending
+			}
+			cPos = pPos;	//	次の文字へ
+		}
+
+		// 02/09/19 ai Start
+		nSearchNum--;
+		if( ( 0 > nSearchNum ) && ( 0 == (*mode & 1 ) ) )
+		{	// 表示領域外を調べないモードで表示領域の先頭の場合
+			//SendStatusMessage( "対括弧の検索を中断しました" );
+			break;
+		}
+		// 02/09/19 ai End
+
+		//	次の行へ
+		ptPos.y--;
+		ci = ci->GetPrevLine();	//	次のアイテム
+		if( ci == nullptr )
+			break;	//	終わりに達した
+
+		cline = ci->GetDocLineStrWithEOL( &len );
+		cPos = cline + len;
+	}while( cline != nullptr );
+
+	return false;
+}
+
+//@@@ 2003.01.09 Start by ai:
+/*!
+	@brief 括弧判定
+
+	@author ai
+
+	@param pLine [in] 
+	@param x
+	@param size
+
+	@retval true 括弧
+	@retval false 非括弧
+*/
+bool CEditView::IsBracket( const wchar_t *pLine, CLogicInt x, CLogicInt size )
+{
+	// 括弧処理 2007.10.16 kobake
+	if( size == 1 ){
+		const KAKKO_T *p;
+		for( p = g_aKakkos; p->sStr != nullptr; p++ )
+		{
+			if( *(p->sStr) == pLine[x] )
+			{
+				return true;
+			}
+			else if( *(p->eStr) == pLine[x] )
+			{
+				return true;
+			}
+		}
+	}
+
+	return false;
+}
+//@@@ 2003.01.09 End
