@@ -2344,8 +2344,7 @@ void CShareData_IO::ShareData_IO_MainMenu( CDataProfile& cProfile )
 		CommonSetting_MainMenu& mainmenu = GetDllShareData().m_Common.m_sMainMenu;
 		bool hasCSVMenu = false;
 		for (int i = 0; i < mainmenu.m_nMainMenuNum; ++i) {
-			if (mainmenu.m_cMainMenuTbl[i].m_nLevel == 0 &&
-				mainmenu.m_cMainMenuTbl[i].m_nFunc == F_CSV_TOPMENU) {
+			if (mainmenu.m_cMainMenuTbl[i].m_nFunc == F_CSV_TOPMENU) {
 				hasCSVMenu = true;
 				break;
 			}
@@ -2396,10 +2395,8 @@ void CShareData_IO::ShareData_IO_MainMenu( CDataProfile& cProfile )
 		// six-command generated submenu; user-customized menu contents stay intact.
 		if (hasCSVMenu) {
 			int csvTopIndex = -1;
-			for (int top = 0; top < MAX_MAINMENU_TOP && mainmenu.m_nMenuTopIdx[top] >= 0; ++top) {
-				const int index = mainmenu.m_nMenuTopIdx[top];
-				if (index >= 0 && index < mainmenu.m_nMainMenuNum &&
-					mainmenu.m_cMainMenuTbl[index].m_nFunc == F_CSV_TOPMENU) {
+			for (int index = 0; index < mainmenu.m_nMainMenuNum; ++index) {
+				if (mainmenu.m_cMainMenuTbl[index].m_nFunc == F_CSV_TOPMENU) {
 					csvTopIndex = index;
 					break;
 				}
@@ -2413,7 +2410,7 @@ void CShareData_IO::ShareData_IO_MainMenu( CDataProfile& cProfile )
 				bool isGeneratedOldCSVMenu = childCount > 0;
 				for (int child = 0; isGeneratedOldCSVMenu && child < childCount; ++child) {
 					const CMainMenu& item = mainmenu.m_cMainMenuTbl[csvTopIndex + 1 + child];
-					if (item.m_nType == T_SEPARATOR) continue;
+					if (item.m_nType == T_SEPARATOR || item.m_nFunc == F_SEPARATOR) continue;
 					if (expectedCommand >= static_cast<int>(std::size(expected)) ||
 						item.m_nFunc != expected[expectedCommand]) {
 						isGeneratedOldCSVMenu = false;

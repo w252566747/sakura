@@ -14,7 +14,9 @@ def main() -> None:
     assert "SetTextColor(dc, ::GetSysColor(COLOR_WINDOWTEXT))" in dialog_source
     assert "SetBkColor(dc, ::GetSysColor(COLOR_WINDOW))" in dialog_source
     menu_source = (ROOT / "sakura_core/env/CShareData_IO.cpp").read_text(encoding="utf-8-sig")
-    assert "if (item.m_nType == T_SEPARATOR) continue;" in menu_source
+    assert "mainmenu.m_cMainMenuTbl[i].m_nFunc == F_CSV_TOPMENU" in menu_source
+    assert "for (int index = 0; index < mainmenu.m_nMainMenuNum; ++index)" in menu_source
+    assert "item.m_nType == T_SEPARATOR || item.m_nFunc == F_SEPARATOR" in menu_source
     assert "expectedCommand == static_cast<int>(std::size(expected))" in menu_source
     with tempfile.TemporaryDirectory(prefix="sakura-csv-table-") as temp:
         (Path(temp) / "StdAfx.h").write_text("#pragma once\n", encoding="utf-8")
