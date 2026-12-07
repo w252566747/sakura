@@ -49,12 +49,13 @@ def check_ui_and_persistence_wiring() -> None:
     assert "m_bRainbowBracketPairBoxEraseInProgress" in bracket_view
     assert "RDW_INVALIDATE | RDW_UPDATENOW | RDW_NOCHILDREN" in bracket_view
     assert "!m_bRainbowBracketPairBoxEraseInProgress" in bracket_view
-    assert "m_aRainbowBracketPairBoxesPendingErase" not in bracket_view
-    assert "m_aRainbowBracketPairBoxesPendingErase" not in (ROOT / "sakura_core/view/CEditView.h").read_text(encoding="utf-8-sig")
-    assert "flushPendingRainbowPairBoxes" not in bracket_view
+    assert "m_aRainbowBracketPairBoxesPendingErase.push_back( oldBox )" in bracket_view
+    assert "std::erase_if( m_aRainbowBracketPairBoxesPendingErase" in bracket_view
+    assert "!m_aRainbowBracketPairBoxesPendingErase.empty()" in bracket_view
+    assert "m_aRainbowBracketPairBoxesPendingErase" in (ROOT / "sakura_core/view/CEditView.h").read_text(encoding="utf-8-sig")
     assert "if( m_bBracketPairPaintInProgress &&" in bracket_view
     assert "rectContains( m_rcBracketPairPaintArea, m_rcRainbowBracketPairBox )" in bracket_view
-    assert "InvalidateRect( GetHwnd(), &m_rcRainbowBracketPairBox, FALSE )" in bracket_view
+    assert "InvalidateRect( GetHwnd(), &oldBox, FALSE )" in bracket_view
     assert "if( m_bBracketPairPaintInProgress )" in bracket_view
     assert "drawRainbowPairBox( box )" in bracket_view
     assert "m_bBracketPairPaintInProgress = true;" in paint

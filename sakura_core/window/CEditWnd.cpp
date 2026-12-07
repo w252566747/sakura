@@ -365,6 +365,13 @@ LRESULT CALLBACK CSVOperationsWindowProc(HWND window, UINT message, WPARAM wPara
 			return 0;
 		}
 	}
+	if (message == WM_CTLCOLORLISTBOX) {
+		HDC dc = reinterpret_cast<HDC>(wParam);
+		::SetTextColor(dc, ::GetSysColor(COLOR_WINDOWTEXT));
+		::SetBkColor(dc, ::GetSysColor(COLOR_WINDOW));
+		::SetBkMode(dc, OPAQUE);
+		return reinterpret_cast<LRESULT>(::GetSysColorBrush(COLOR_WINDOW));
+	}
 	if (message == WM_COMMAND && owner) {
 		owner->HandleCSVOperationsCommand(LOWORD(wParam));
 		return 0;
