@@ -5931,7 +5931,7 @@ void CEditWnd::InitMenu( HMENU hMenu, UINT uPos, BOOL fSystemMenu )
 		// older persisted menu can never expose the retired individual commands.
 		if (nIdxStr >= 0 && nIdxStr < pcMenu->m_nMainMenuNum &&
 			pcMenu->m_cMainMenuTbl[nIdxStr].m_nFunc == F_CSV_TOPMENU) {
-			InitMenu_Function(hMenu, F_CSV_EDIT, LS(F_CSV_EDIT), L"");
+			InitMenu_Function(hMenu, static_cast<EFunctionCode>(F_CSV_EDIT), LS(F_CSV_EDIT), L"");
 			return;
 		}
 
