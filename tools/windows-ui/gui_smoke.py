@@ -1,388 +1,2614 @@
 #!/usr/bin/env python3
-"""Compile enhancement feature settings and verify Win32 wiring."""
-from pathlib import Path
+"""Exercise a real Sakura Win32 window and retain screenshots and evidence."""
+
+from __future__ import annotations
+
+import argparse
+import base64
+import ctypes
+from ctypes import wintypes
+import html
+from io import BytesIO
+import json
+import os
 import re
-import subprocess
-import tempfile
+import sys
+import time
+from pathlib import Path
+
+import win32api
+import win32clipboard
+import win32con
+import win32gui
+import win32process
+from PIL import ImageChops
+from PIL import ImageStat, ImageGrab
+from pywinauto import Application, Desktop, mouse
 
 
-ROOT = Path(__file__).resolve().parents[2]
+USER32 = ctypes.WinDLL("user32", use_last_error=True)
+KERNEL32 = ctypes.WinDLL("kernel32", use_last_error=True)
+_GET_MENU_STRING = USER32.GetMenuStringW
+_GET_MENU_STRING.argtypes = [
+    wintypes.HMENU,
+    wintypes.UINT,
+    wintypes.LPWSTR,
+    ctypes.c_int,
+    wintypes.UINT,
+]
+_GET_MENU_STRING.restype = ctypes.c_int
+_GET_MENU_ITEM_RECT = USER32.GetMenuItemRect
+_GET_MENU_ITEM_RECT.argtypes = [
+    wintypes.HWND,
+    wintypes.HMENU,
+    wintypes.UINT,
+    ctypes.POINTER(wintypes.RECT),
+]
+_GET_MENU_ITEM_RECT.restype = wintypes.BOOL
+_SEND_MESSAGE_W = USER32.SendMessageW
+_SEND_MESSAGE_W.argtypes = [wintypes.HWND, wintypes.UINT, wintypes.WPARAM, wintypes.LPARAM]
+_SEND_MESSAGE_W.restype = ctypes.c_ssize_t
+_OPEN_PROCESS = KERNEL32.OpenProcess
+_OPEN_PROCESS.argtypes = [wintypes.DWORD, wintypes.BOOL, wintypes.DWORD]
+_OPEN_PROCESS.restype = wintypes.HANDLE
+_GET_EXIT_CODE_PROCESS = KERNEL32.GetExitCodeProcess
+_GET_EXIT_CODE_PROCESS.argtypes = [wintypes.HANDLE, ctypes.POINTER(wintypes.DWORD)]
+_GET_EXIT_CODE_PROCESS.restype = wintypes.BOOL
+_CLOSE_HANDLE = KERNEL32.CloseHandle
+_CLOSE_HANDLE.argtypes = [wintypes.HANDLE]
+_CLOSE_HANDLE.restype = wintypes.BOOL
+_VIRTUAL_ALLOC_EX = KERNEL32.VirtualAllocEx
+_VIRTUAL_ALLOC_EX.argtypes = [wintypes.HANDLE, ctypes.c_void_p, ctypes.c_size_t,
+                              wintypes.DWORD, wintypes.DWORD]
+_VIRTUAL_ALLOC_EX.restype = ctypes.c_void_p
+_VIRTUAL_FREE_EX = KERNEL32.VirtualFreeEx
+_VIRTUAL_FREE_EX.argtypes = [wintypes.HANDLE, ctypes.c_void_p, ctypes.c_size_t, wintypes.DWORD]
+_VIRTUAL_FREE_EX.restype = wintypes.BOOL
+_READ_PROCESS_MEMORY = KERNEL32.ReadProcessMemory
+_READ_PROCESS_MEMORY.argtypes = [wintypes.HANDLE, ctypes.c_void_p, ctypes.c_void_p,
+                                 ctypes.c_size_t, ctypes.POINTER(ctypes.c_size_t)]
+_READ_PROCESS_MEMORY.restype = wintypes.BOOL
 
 
-def check_toolbar_wiring() -> None:
-    toolbar = (ROOT / "sakura_core/window/CMainToolBar.cpp").read_text(encoding="utf-8-sig")
-    settings_io = (ROOT / "sakura_core/env/CShareData_IO.cpp").read_text(encoding="utf-8-sig")
-    returned_menu_calls = re.findall(r"::TrackPopupMenu\(menu, ([^,]+)", toolbar)
-    assert returned_menu_calls
-    assert all("TPM_RETURNCMD" in flags and "TPM_NONOTIFY" in flags for flags in returned_menu_calls)
-    resource_ids = (ROOT / "src/main/resources/sakura_rc.h").read_text(encoding="utf-8-sig")
-    assert "TOOLBAR_MENU_CURL_SYNTAX = 0xE601" in toolbar
-    assert "IDC_REALTIME_FILTER_RUN          0x7CF1" in resource_ids
-    assert "IDC_REALTIME_FILTER_MARK         0x7CF2" in resource_ids
-    assert "ShowEnhancementToolbarMenu(point)" in toolbar
-    assert "TB_HIDEBUTTON" in toolbar
-    assert "header->code != NM_CUSTOMDRAW" in toolbar
-    assert "HandleEnhancementToolbarNotify(header, &customDrawResult)" in toolbar
-    assert "DrawEnhancementToolbarText" not in toolbar
-    assert "self->DrawEnhancementToolbarText();" not in toolbar
-    assert "customDraw->nmcd.dwItemSpec < static_cast<UINT_PTR>(buttonCount)" in toolbar
-    assert "DrawEnhancementToolbarTextButtons" not in toolbar
-    assert "*result = CDRF_NOTIFYITEMDRAW;" in toolbar
-    assert "WS_CHILD | WS_CLIPSIBLINGS | TBSTYLE_LIST | TBSTYLE_TOOLTIPS" in toolbar
-    for label in ("構文チェック", "括弧色", "折りたたみ", "フィルター"):
-        assert f'L"{label}"' in toolbar
-    assert "GetToolbarTextColor()" in toolbar
-    assert "DrawCenteredTextEnhancementButtons" not in toolbar
-    assert "::GetDC(toolbar)" not in toolbar
-    assert "DrawCenteredTextEnhancementButtons(hWnd);" not in toolbar
-    assert "case WM_PAINT:" not in toolbar
-    notify_draw = toolbar.split("bool CMainToolBar::HandleEnhancementToolbarNotify", 1)[1].split(
-        "CMainToolBar::CMainToolBar", 1)[0]
-    assert "DrawCustomEnhancementButton(m_hwndEnhancementToolBar, &buttonDraw);" in notify_draw
-    assert "*result = CDRF_SKIPDEFAULT;" in notify_draw
-    assert "CDRF_DODEFAULT" not in notify_draw
-    assert "DrawCustomEnhancementButton(HWND toolbar, NMTBCUSTOMDRAW* customDraw)" in toolbar
-    centered_draw = toolbar.split("const bool centeredTextOnly =", 1)[1].split(
-        "const HIMAGELIST imageList", 1)[0]
-    centered_label_draw = toolbar.split("if (centeredTextOnly) {", 1)[1].split(
-        "} else {", 1)[0]
-    assert "TB_GETITEMRECT, index" in centered_label_draw
-    assert "::OffsetRect(&centeredRect, offsetX, offsetY)" in centered_label_draw
-    assert "DrawTextW(customDraw->nmcd.hdc, label.c_str(), static_cast<int>(label.size()), &centeredRect," in centered_label_draw
-    for command in ("CURL_SYNTAX_BUTTON", "RAINBOW_BRACKET_BUTTON", "CODEFOLD_BUTTON", "REALTIME_FILTER_BUTTON"):
-        assert command in centered_draw
-    assert "AddEnhancementButtonCenteringPadding" not in toolbar
-
-    assert "AUTOMATIC_HIGHLIGHT_COLOR" in toolbar
-    marker_header = (ROOT / "sakura_core/view/colors/CWordMarker.h").read_text(encoding="utf-8-sig")
-    assert "AUTOMATIC_HIGHLIGHT_COLOR = 0x00FFE0BFu" in marker_header
-    marker_color_handler = toolbar.split("void CMainToolBar::HandleMarkerColorChange(UINT controlId)", 1)[1].split(
-        "void CMainToolBar::HandleMarkerControl(UINT controlId)", 1
-    )[0]
-    assert "markers.NextColor({}, unavailable)" in marker_color_handler
-    assert "ChooseColorW" not in marker_color_handler
-    marker_colors = (ROOT / "sakura_core/view/colors/CWordMarker.cpp").read_text(encoding="utf-8-sig")
-    next_color = marker_colors.split("unsigned CWordMarker::NextColor", 1)[1].split("void CWordMarker::ClearFixed", 1)[0]
-    assert "alreadyUnavailable" in next_color
-    assert "return 0;" in next_color
-    assert "COLORREF color = 0;" in marker_color_handler
-    assert "if (nextColor != 0) markers.SetColor(markerIndex, nextColor);" in marker_color_handler
-    right_click_handler = toolbar.split("case WM_RBUTTONDOWN:", 1)[1].split(
-        "case WM_RBUTTONUP:", 1
-    )[0]
-    assert "TB_BUTTONCOUNT" in right_click_handler
-    assert "TB_GETITEMRECT" in right_click_handler
-    assert "PtInRect(&buttonRect, point)" in right_click_handler
-    assert "HandleMarkerColorChange(hitCommand)" in right_click_handler
-    assert "TB_HITTEST" not in right_click_handler
-    layout_handler = toolbar.split("void CMainToolBar::LayoutMarkerControls()", 1)[1].split(
-        "void CMainToolBar::HandleMarkerColorChange", 1
-    )[0]
-    assert "const bool toolbarNeedsShow" in layout_handler
-    assert "toolbarNeedsShow ? HWND_TOP : nullptr" in layout_handler
-    assert "toolbarNeedsShow ? SWP_SHOWWINDOW : SWP_NOZORDER" in layout_handler
-    assert "toolbarGeometryChanged" in layout_handler
-    enhancement_create = toolbar.split("void CMainToolBar::RefreshCurlSyntaxControl()", 1)[1].split(
-        "void CMainToolBar::LoadEnhancementToolbarSettings()", 1
-    )[0]
-    toolbar_style = enhancement_create.split("const DWORD style =", 1)[1].split(
-        "m_hwndEnhancementToolBar = ::CreateWindowExW", 1
-    )[0]
-    assert "WS_CHILD | WS_CLIPSIBLINGS | TBSTYLE_LIST | TBSTYLE_TOOLTIPS" in toolbar_style
-    assert "TBSTYLE_LIST" in toolbar_style
-    assert "WS_VISIBLE" not in toolbar_style
-    text_button_styles = enhancement_create.split("buttons[1].fsStyle =", 1)[1].split("buttons[5].iBitmap", 1)[0]
-    assert "BTNS_OWNERDRAW" not in text_button_styles
-    assert "BTNS_SHOWTEXT" in text_button_styles
-    assert "setTextButtonWidth" not in enhancement_create
-    assert "OffsetRect(&textRect, DpiScaleX(1), DpiScaleY(1))" not in toolbar
-    assert "OffsetRect(&buttonRect, DpiScaleX(1), DpiScaleY(1))" not in toolbar
-    marker_menu = (ROOT / "sakura_core/view/CEditView.cpp").read_text(encoding="utf-8-sig")
-    assert 'L"色を選択..."' in marker_menu
-    marker_commands = (ROOT / "sakura_core/cmd/CViewCommander_CustMenu.cpp").read_text(encoding="utf-8-sig")
-    assert "IDM_WORDMARKER_PICK_COLOR_BASE" in marker_commands
-    assert "EncodeCustomColor(chooser.rgbResult)" in marker_commands
-    automatic_colors = (ROOT / "sakura_core/view/colors/CColor_Found.cpp").read_text(encoding="utf-8-sig")
-    assert "AUTOMATIC_HIGHLIGHT_COLOR" in automatic_colors
-
-    edit_view = (ROOT / "sakura_core/view/CEditView.cpp").read_text(encoding="utf-8-sig")
-    marker_menu_validation = edit_view.split("int cMenuItems = ::GetMenuItemCount( hMenu );", 1)[1].split(
-        "POINT\t\tpo;", 1
-    )[0]
-    assert "IDM_WORDMARKER_TOGGLE" in marker_menu_validation
-    assert "IDM_WORDMARKER_CLEAR" in marker_menu_validation
-    assert "IDM_WORDMARKER_REMOVE_BASE" in marker_menu_validation
-    assert "IDM_WORDMARKER_COLOR_BASE" in marker_menu_validation
-    assert "continue;" in marker_menu_validation
-    assert 'L"マーカー"' in edit_view
-    assert 'L"選択語を固定マーカーに追加"' in edit_view
-    draw_filter = toolbar.split("bool IsCustomDrawEnhancementButton(UINT command)", 1)[1].split("\n}", 1)[0]
-    for command in ("WORDMARKER_BUTTON_BASE",):
-        assert command in draw_filter
-    for command in ("CURL_SYNTAX_BUTTON", "RAINBOW_BRACKET_BUTTON", "CODEFOLD_BUTTON",
-                    "REALTIME_FILTER_BUTTON"):
-        assert command in draw_filter
-    assert "WORDMARKER_PREVIOUS_BUTTON" not in draw_filter
-    assert "WORDMARKER_NEXT_BUTTON" not in draw_filter
-    assert "WORDMARKER_OVERFLOW_BUTTON" in draw_filter
-    for group in ("CurlSyntax", "RainbowBracket", "MarkerNavigation", "MarkerNavigationButtons",
-                  "RealtimeFilter", "CodeFolding"):
-        assert f"enhancementtoolbar::Group::{group}" in toolbar
-    assert "buttons[3].idCommand = CODEFOLD_BUTTON" in toolbar
-    assert "buttons[3].fsStyle = BTNS_CHECK | BTNS_AUTOSIZE | BTNS_SHOWTEXT;" in toolbar
-    assert "buttons[4].idCommand = REALTIME_FILTER_BUTTON" in toolbar
-    assert "buttons[6].idCommand = WORDMARKER_PREVIOUS_BUTTON" in toolbar
-    assert toolbar.index('labels.append(L"折りたたみ")') < toolbar.index('labels.append(L"フィルター")')
-    assert toolbar.index('labels.append(L"フィルター")') < toolbar.index('labels.append(L"前へ")')
-    assert "MULTICURSOR_BUTTON" not in toolbar
-    assert "ShowMultiCursorMenu" not in toolbar
-    commander = (ROOT / "sakura_core/cmd/CViewCommander.cpp").read_text(encoding="utf-8-sig")
-    for command in (
-        "F_MULTICURSOR_SELECT_NEXT", "F_MULTICURSOR_SELECT_ALL",
-        "F_MULTICURSOR_ADD_UP", "F_MULTICURSOR_ADD_DOWN",
-        "F_MULTICURSOR_REMOVE_LAST", "F_MULTICURSOR_CLEAR",
-    ):
-        assert f"case {command}:" in commander
-    assert "enhancementtoolbar::Group::MultiCursor" in (ROOT / "sakura_core/prop/CPropCommon.cpp").read_text(encoding="utf-8-sig")
-    assert "CODEFOLD_BUTTON = 0x7CF5" in toolbar
-    assert "command == CODEFOLD_BUTTON && fromEnhancementToolbar" in toolbar
-
-    edit_window = (ROOT / "sakura_core/window/CEditWnd.cpp").read_text(encoding="utf-8-sig")
-    csv_check = edit_window.split("void CEditWnd::RunCSVCheck()", 1)[1].split(
-        "void CEditWnd::AcceptCSVValidationResult()", 1
-    )[0]
-    assert "if (m_bCSVValidationListActive && m_bCurlSyntaxErrorListVisible)" in csv_check
-    assert "m_bCSVValidationListActive && m_bCurlSyntaxErrorListVisible && !m_bCSVValidationStale" not in csv_check
-    csv_edit_menu = edit_window.split("void CEditWnd::ShowCSVTableContextMenu", 1)[1].split(
-        "void CEditWnd::ShowCSVTableEditMenu()", 1
-    )[0]
-    for label in ("選択行の上に行を挿入", "選択行の下に行を挿入", "末尾に行を追加",
-                  "選択列の左に列を挿入", "選択列の右に列を挿入", "末尾に列を追加"):
-        assert label in csv_edit_menu
-    for label in ("テーブル", "表示設定", "形式チェック", "フィルター", "並べ替え", "行・列編集"):
-        assert f'L"{label}"' in edit_window
-    for operation in ("CSV_OP_FILTER_APPLY", "CSV_OP_FILTER_CLEAR_COLUMN", "CSV_OP_FILTER_CLEAR_ALL",
-                      "CSV_OP_SORT_APPLY", "CSV_OP_SORT_REMOVE", "CSV_OP_SORT_CLEAR_ALL",
-                      "CSV_OP_INSERT_ROW_ABOVE", "CSV_OP_INSERT_COLUMN_LEFT"):
-        assert operation in edit_window
-    assert "WS_OVERLAPPEDWINDOW | WS_CLIPCHILDREN" in edit_window
-    assert "WM_CLOSE" in edit_window and "SW_HIDE" in edit_window
-    assert "ShowCSVOperationsDialog()" in edit_window
-    assert "if (fromCSVMenu) self->m_pOwner->ShowCSVOperationsDialog()" in toolbar
-    csv_menu_migration = settings_io.split("Migrate the CSV submenu inserted by older enhancement builds", 1)[1].split(
-        "if (hasCSVMenu) nVersion", 1
-    )[0]
-    assert "isGeneratedOldCSVMenu" in csv_menu_migration
-    assert "removeCount = childCount - 1" in csv_menu_migration
-    assert "const int csvCommands[] = { F_CSV_EDIT };" in settings_io
-    rc_text = (ROOT / "sakura_core/sakura_rc.rc").read_text(encoding="utf-16")
-    assert 'F_CSV_EDIT               "CSV 操作..."' in rc_text
-    fold_click = toolbar.split("if (command == CODEFOLD_BUTTON && fromEnhancementToolbar)", 1)[1].split(
-        "if (command == CURL_SYNTAX_BUTTON)", 1)[0]
-    assert "m_pOwner->OnCommand(HIWORD(wParam), command" not in fold_click
-    assert "document->OnChangeSetting()" in fold_click
-    assert "ResetCodeFolds()" not in fold_click
-    assert "return 0;" in fold_click
-    assert "enhancementtoolbar::SetEnabledMask(enableFoldFeature" in toolbar
-    assert "TB_ENABLEBUTTON, CODEFOLD_BUTTON, document != nullptr" in toolbar
-    assert "TB_CHECKBUTTON, CODEFOLD_BUTTON" in toolbar
-    assert "FindCodeFoldContainingLine(caretLine)" not in fold_click
-    assert "m_bLayingOutMarkerControls" in toolbar
-    assert "if (m_bLayingOutMarkerControls) return;" in toolbar
-    assert "desiredSpacerWidth != sepWidth" in toolbar
-    visibility_layout = toolbar.split("void CMainToolBar::UpdateMarkerVisibility()", 1)[1].split(
-        "void CMainToolBar::LayoutMarkerControls()", 1)[0]
-    marker_layout = toolbar.split("void CMainToolBar::LayoutMarkerControls()", 1)[1].split(
-        "void CMainToolBar::HandleMarkerColorChange", 1)[0]
-    assert "TB_AUTOSIZE" not in visibility_layout
-    assert "TB_AUTOSIZE" not in marker_layout
-    assert "button.idCommand != WORDMARKER_SPACER_BUTTON" in visibility_layout
-    assert "currentToolbar.left != leftLimit || currentToolbar.top != y" in marker_layout
-    assert "TOOLBAR_MENU_CURL_SYNTAX = 0xE601" in toolbar
-    assert "TOOLBAR_MENU_CODEFOLD = 0xE605" in toolbar
-    assert "TOOLBAR_MENU_FILTER = 0x7CF4" not in toolbar
-    assert "void CMainToolBar::ShowEnhancementToolbarMenu" in toolbar
-    menu_layout = toolbar.split("void CMainToolBar::ShowEnhancementToolbarMenu", 1)[1].split(
-        "void CMainToolBar::ApplyEnhancementToolbarVisibility", 1)[0]
-    assert menu_layout.count("LayoutMarkerControls();") == 0
-    assert "PostMessageW(m_pOwner->GetHwnd(), WM_APP_ENHANCEMENT_TOOLBAR_VISIBILITY_CHANGED" in menu_layout
-    assert "case WM_APP_ENHANCEMENT_TOOLBAR_VISIBILITY_CHANGED:" in toolbar
-    visibility_handler = toolbar.split("case WM_APP_ENHANCEMENT_TOOLBAR_VISIBILITY_CHANGED:", 1)[1].split(
-        "case WM_RBUTTONDOWN:", 1)[0]
-    assert "ApplyEnhancementToolbarVisibility(group, lParam == TRUE)" in visibility_handler
-    assert "RefreshCurlSyntaxControl" not in visibility_handler
-    visibility_apply = toolbar.split("void CMainToolBar::ApplyEnhancementToolbarVisibility", 1)[1].split(
-        "void CMainToolBar::ShowCSVOptionsMenu", 1)[0]
-    assert "enhancementtoolbar::SetVisible(group, visible)" in visibility_apply
-    marker_visibility = visibility_apply.rsplit(
-        "case enhancementtoolbar::Group::MarkerNavigationButtons:", 1)[1].split("break;", 1)[0]
-    assert "setButtonVisibility(WORDMARKER_PREVIOUS_BUTTON)" in marker_visibility
-    assert "setButtonVisibility(WORDMARKER_NEXT_BUTTON)" in marker_visibility
-    assert "LayoutMarkerControls();" in visibility_apply
-    assert "command >= TOOLBAR_MENU_CURL_SYNTAX && command <= TOOLBAR_MENU_MARKER_NAVIGATION) return 0L" in toolbar
-    menu_labels = ['L"構文チェックを表示"', 'L"括弧色を表示"', 'L"折りたたみを表示"',
-                   'L"フィルターを表示"', 'L"前へ／次へを表示"', 'L"Markerを表示"']
-    menu_positions = [menu_layout.index(label) for label in menu_labels]
-    assert menu_positions == sorted(menu_positions)
-    assert "Group::MarkerNavigationButtons" in menu_layout
-    assert "Group::MarkerNavigation" in menu_layout
-    assert menu_layout.count("AppendMenuW(menu, MF_SEPARATOR") == 2
-    assert "clientPoint.x, clientPoint.y, 0, m_hwndEnhancementToolBar, nullptr" in toolbar
-    edit_window = (ROOT / "sakura_core/window/CEditWnd.cpp").read_text(encoding="utf-8-sig")
-    assert "LOWORD(wParam) >= 0xE601 && LOWORD(wParam) <= 0xE606) return 0L" in edit_window
-    assert 'L"EnhancementToolbar", L"VisibilityMask"' in settings_io
-    assert 'L"EnhancementToolbar", L"MarkerNavigationVisibilityVersion"' in settings_io
-    assert "NeedsMarkerNavigationVisibilityMigration" in settings_io
-    assert "enhancementtoolbar::SetVisibilityMask" in settings_io
-    assert "enhancementtoolbar::GetVisibilityMask" in settings_io
-    assert "CShareData_IO::SaveShareData();" not in toolbar
-    assert "MYWM_SAVE_ENHANCEMENT_SETTINGS" in toolbar
-    assert "LoadEnhancementToolbarSettings();" in toolbar
-    tray = (ROOT / "sakura_core/_main/CControlTray.cpp").read_text(encoding="utf-8-sig")
-    assert "case MYWM_GET_ENHANCEMENT_TOOLBAR_VISIBILITY:" in tray
-    assert "case MYWM_GET_ENHANCEMENT_FEATURES_ENABLED:" in tray
-    save_settings = tray.split("case MYWM_SAVE_ENHANCEMENT_SETTINGS:", 1)[1].split(
-        "case WM_MENUCHAR:", 1)[0]
-    assert "enhancementtoolbar::SetVisibilityMask" in save_settings
-    assert "enhancementtoolbar::SetEnabledMask" in save_settings
-    assert "CShareData_IO::SaveShareData();" in save_settings
+def menu_item_rect(hwnd: int, menu: int, index: int) -> tuple[int, int, int, int]:
+    rect = wintypes.RECT()
+    if not _GET_MENU_ITEM_RECT(hwnd, menu, index, ctypes.byref(rect)):
+        raise ctypes.WinError(ctypes.get_last_error())
+    return rect.left, rect.top, rect.right, rect.bottom
 
 
-def check_runtime_feature_wiring() -> None:
-    settings = (ROOT / "sakura_core/window/EnhancementToolbarSettings.h").read_text(encoding="utf-8-sig")
-    edit_window = (ROOT / "sakura_core/window/CEditWnd.cpp").read_text(encoding="utf-8-sig")
-    settings_io = (ROOT / "sakura_core/env/CShareData_IO.cpp").read_text(encoding="utf-8-sig")
-    layout = (ROOT / "sakura_core/doc/layout/CLayoutMgr.cpp").read_text(encoding="utf-8-sig")
-    rainbow_layout = (ROOT / "sakura_core/doc/layout/CLayoutMgr_DoLayout.cpp").read_text(encoding="utf-8-sig")
-    view_scroll = (ROOT / "sakura_core/view/CEditView_Scroll.cpp").read_text(encoding="utf-8-sig")
-    commander = (ROOT / "sakura_core/cmd/CViewCommander_Edit.cpp").read_text(encoding="utf-8-sig")
-    syntax_service = (ROOT / "sakura_core/curl/CurlSyntaxCheckService.cpp").read_text(encoding="utf-8-sig")
-    assert "DEFAULT_ENABLED_MASK = KNOWN_ENABLED_MASK &" in settings
-    assert "~static_cast<std::uint32_t>(Group::CodeFolding)" in settings
-    assert 'L"EnhancementFeatures", L"EnabledMask"' in settings_io and "SetFeatureEnabled" in settings_io
-    assert 'L"EnhancementFeatures", L"DefaultsVersion"' in settings_io
-    assert "NeedsCodeFoldingDefaultMigration(enhancementFeatureDefaultsVersion)" in settings_io
-    assert "NeedsRainbowBracketDefaultMigration(enhancementFeatureDefaultsVersion)" in settings_io
-    assert "type.m_ColorInfoArr[COLORIDX_RAINBOW_BRACKET_ENABLE].m_bDisp = false" in settings_io
-    assert "if (enhancementtoolbar::NeedsCodeFoldingDefaultMigration(enhancementFeatureDefaultsVersion))" in settings_io
-    assert 'cProfile.SetProfileData(L"EnhancementFeatures", L"DefaultsVersion"' in settings_io
-    assert "HandleEnhancementToolbarNotify(pnmh, &toolbarNotifyResult)" in edit_window
-    assert "RefreshCurlSyntaxRealtime" in edit_window and "RefreshScrollBarMarkerFeature" in edit_window
-    assert "ToggleRealtimeFilter();" in edit_window and "ToggleCSVTableMode();" in edit_window
-    assert "enhancementtoolbar::IsEnabled(enhancementtoolbar::Group::CSVTable)" in edit_window
-    assert "ResetCodeFolds();" not in edit_window
-    assert "Group::CodeFolding" in layout
-    fold_support = layout.split("bool CLayoutMgr::IsCodeFoldSupported() const", 1)[1].split("\nbool CLayoutMgr::EnsureCodeFoldRegions()", 1)[0]
-    assert "m_pTypeConfig != nullptr" in fold_support and "m_pcDocLineMgr != nullptr" in fold_support
-    assert "m_szTypeName" not in fold_support and "m_szTypeExts" not in fold_support
-    assert "Group::RainbowBracket" in rainbow_layout and "Group::MarkerNavigation" in view_scroll
-    assert "Group::MultiCursor" in commander and "ClearExtraCursors" in edit_window
-    assert "IsRealtimePreferenceEnabled" in syntax_service and "SetFeatureEnabled" in syntax_service
-    assert "GetScrollBarMarkerConfiguredVisibility" in settings_io
+def click_menu_position(hwnd: int, menu: int, index: int) -> None:
+    left, top, right, bottom = menu_item_rect(hwnd, menu, index)
+    mouse.click(button="left", coords=((left + right) // 2, (top + bottom) // 2))
 
 
-def check_common_settings_page() -> None:
-    common = (ROOT / "sakura_core/prop/CPropCommon.cpp").read_text(encoding="utf-8-sig")
-    header = (ROOT / "sakura_core/prop/CPropCommon.h").read_text(encoding="utf-8-sig")
-    resources = (ROOT / "sakura_core/sakura_rc.rc").read_text(encoding="utf-16")
-    resource_ids = (ROOT / "src/main/resources/sakura_rc.h").read_text(encoding="utf-8-sig")
-    assert "CPropEnhancement::DlgProc_page" in common
-    assert "enhancementtoolbar::SetVisibilityMask(m_uEnhancementToolbarVisibilityMask);" in common
-    assert "m_uEnhancementToolbarVisibilityMask = enhancementtoolbar::GetVisibilityMask();" in common
-    assert "header->code == PSN_KILLACTIVE" in common and "DWLP_MSGRESULT, FALSE" in common
-    get_data = common.split("int CPropEnhancement::GetData", 1)[1].split("\n}", 1)[0]
-    assert "m_uEnhancementToolbarVisibilityMask = mask;" in get_data
-    assert "Group::MarkerNavigationButtons" in get_data
-    assert "m_uEnhancementFeatureEnabledMask = mask;" in get_data
-    assert "SetVisibilityMask" not in get_data
-    assert "class CPropEnhancement final" in header
-    assert "IDD_PROP_EXTENSION DIALOGEX" in resources
-    assert "STR_PROPCOMMON_EXTENSION" in resources
-    assert "#define IDD_PROP_EXTENSION" in resource_ids
-    assert "IDC_CHECK_EXT_TOOLBAR_MULTICURSOR" not in resources
-    toolbar_controls = ("CURL", "RAINBOW", "MARKER", "FILTER", "FOLD")
-    for control in toolbar_controls:
-        control_id = f"IDC_CHECK_EXT_TOOLBAR_{control}"
-        assert control_id in common and control_id in resources and control_id in resource_ids
-    definitions = {
-        name: int(value)
-        for name, value in re.findall(r"^#define\s+(\w+)\s+(\d+)\s*$", resource_ids, re.M)
+def menu_item_text(menu: int, index: int) -> str:
+    buffer = ctypes.create_unicode_buffer(512)
+    _GET_MENU_STRING(menu, index, buffer, len(buffer), win32con.MF_BYPOSITION)
+    return buffer.value
+
+
+def control_text(hwnd: int) -> str:
+    """Read child-control text across processes using the marshalled WM_GETTEXT."""
+    buffer = ctypes.create_unicode_buffer(4096)
+    _SEND_MESSAGE_W(hwnd, 0x000D, len(buffer), ctypes.cast(buffer, ctypes.c_void_p).value)
+    return buffer.value
+
+
+def process_exit_code(process: wintypes.HANDLE | None) -> int | None:
+    if not process:
+        return None
+    exit_code = wintypes.DWORD()
+    if not _GET_EXIT_CODE_PROCESS(process, ctypes.byref(exit_code)):
+        return None
+    return int(exit_code.value)
+
+
+def send_system_menu_command(hwnd: int, command_id: int) -> None:
+    """Dispatch the selected native system-menu command to the owning window."""
+    menu = win32gui.GetSystemMenu(hwnd, False)
+    if not any(win32gui.GetMenuItemID(menu, index) == command_id
+               for index in range(win32gui.GetMenuItemCount(menu))):
+        raise AssertionError(f"system menu command 0x{command_id:04x} was not found")
+    # WM_SYSCOMMAND is the message Windows sends after a system-menu item is
+    # chosen. Sending it directly avoids flaky coordinate automation in the
+    # native caption popup while exercising the application's real handler.
+    _SEND_MESSAGE_W(hwnd, 0x0112, command_id, 0)
+    win32api.keybd_event(win32con.VK_ESCAPE, 0, 0, 0)
+    win32api.keybd_event(win32con.VK_ESCAPE, 0, win32con.KEYEVENTF_KEYUP, 0)
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--exe", required=True, type=Path)
+    parser.add_argument("--output", required=True, type=Path)
+    args = parser.parse_args()
+
+    exe = args.exe.resolve()
+    output = args.output.resolve()
+    output.mkdir(parents=True, exist_ok=True)
+    sample = output / "gui-smoke.txt"
+    original_text = "\r\n".join(
+        [f"GUI_SMOKE_BASELINE line {line:02d}" for line in range(1, 9)]
+        + ["GUI_SMOKE_SELECTABLE_TOKEN line 09", "GUI-SMOKE-HYPHEN line 10"]
+        + [f"GUI_SMOKE_BASELINE line {line:02d}" for line in range(11, 26)]
+    ) + "\r\n"
+    original = original_text.encode("ascii")
+    sample.write_bytes(original)
+    evidence: dict[str, object] = {
+        "executable": str(exe),
+        "executable_bytes": exe.stat().st_size,
+        "python": sys.version,
+        "interactive_station": os.environ.get("SESSIONNAME", "unknown"),
+        "steps": [],
     }
-    controls = [f"IDC_CHECK_EXT_TOOLBAR_{name}" for name in toolbar_controls]
-    control_values = [definitions[name] for name in controls]
-    assert control_values == [1749, 1750, 1751, 1752, 1754]
-    assert len(set(control_values)) == len(control_values)
-    feature_controls = [f"IDC_CHECK_EXT_FEATURE_{name}" for name in (
-        "CURL", "RAINBOW", "MARKER", "FILTER", "CSV", "FOLD", "MULTICURSOR"
-    )]
-    feature_values = [definitions[name] for name in feature_controls]
-    assert feature_values == list(range(1756, 1763))
-    assert len(set(control_values + feature_values)) == 12
-    for name in feature_controls:
-        assert name in common and name in resources
-    assert definitions["_APS_NEXT_CONTROL_VALUE"] == 1763
-    settings_io = (ROOT / "sakura_core/env/CShareData_IO.cpp").read_text(encoding="utf-8-sig")
-    assert 'L"EnhancementFeatures", L"EnabledMask"' in settings_io
-    assert "enhancementtoolbar::SetEnabledMask" in settings_io
-    assert "enhancementtoolbar::GetEnabledMask" in settings_io
+    screen_width = win32api.GetSystemMetrics(0)
+    screen_height = win32api.GetSystemMetrics(1)
+    evidence["screen_resolution"] = [screen_width, screen_height]
+    steps: list[dict[str, object]] = evidence["steps"]  # type: ignore[assignment]
+    toolbar_label_failures: list[str] = []
 
+    def record(name: str, **values: object) -> None:
+        steps.append({"step": name, "result": "passed", **values})
 
-def main() -> None:
-    check_toolbar_wiring()
-    check_common_settings_page()
-    check_runtime_feature_wiring()
-    with tempfile.TemporaryDirectory(prefix="sakura-enhancement-toolbar-") as temp:
-        source = Path(temp) / "main.cpp"
-        executable = Path(temp) / "toolbar-settings-test"
-        source.write_text(r'''#include "window/EnhancementToolbarSettings.h"
-#include <cassert>
-#include <iostream>
-int main() {
-  using enhancementtoolbar::Group;
-  assert(enhancementtoolbar::GetVisibilityMask() == enhancementtoolbar::DEFAULT_VISIBILITY_MASK);
-  assert(enhancementtoolbar::IsVisible(Group::CurlSyntax));
-  assert(enhancementtoolbar::GetEnabledMask() == enhancementtoolbar::DEFAULT_ENABLED_MASK);
-  assert(enhancementtoolbar::IsEnabled(Group::CSVTable));
-  assert(enhancementtoolbar::IsEnabled(Group::RainbowBracket));
-  assert(!enhancementtoolbar::IsEnabled(Group::CodeFolding));
-  assert(enhancementtoolbar::NeedsCodeFoldingDefaultMigration(1));
-  assert(enhancementtoolbar::NeedsCodeFoldingDefaultMigration(3));
-  assert(!enhancementtoolbar::NeedsCodeFoldingDefaultMigration(4));
-  assert(enhancementtoolbar::NeedsRainbowBracketDefaultMigration(2));
-  assert(enhancementtoolbar::NeedsRainbowBracketDefaultMigration(3));
-  assert(enhancementtoolbar::NeedsRainbowBracketDefaultMigration(4));
-  assert(!enhancementtoolbar::NeedsRainbowBracketDefaultMigration(5));
-  assert(enhancementtoolbar::NeedsMarkerNavigationVisibilityMigration(0));
-  assert(!enhancementtoolbar::NeedsMarkerNavigationVisibilityMigration(1));
-  assert(enhancementtoolbar::DEFAULTS_VERSION == 5);
-  enhancementtoolbar::SetEnabledMask(0u);
-  assert(!enhancementtoolbar::IsEnabled(Group::CSVTable));
-  enhancementtoolbar::SetEnabledMask(0xffffffffu);
-  assert(enhancementtoolbar::GetEnabledMask() == enhancementtoolbar::KNOWN_ENABLED_MASK);
-  enhancementtoolbar::SetEnabledMask(0u);
-  assert(!enhancementtoolbar::IsEnabled(Group::CodeFolding));
-  enhancementtoolbar::SetVisible(Group::RealtimeFilter, false);
-  assert(!enhancementtoolbar::IsVisible(Group::RealtimeFilter));
-  assert(enhancementtoolbar::GetVisibilityMask() == 0xF7u);
-  enhancementtoolbar::SetVisible(Group::MarkerNavigationButtons, false);
-  assert(!enhancementtoolbar::IsVisible(Group::MarkerNavigationButtons));
-  assert(enhancementtoolbar::IsVisible(Group::MarkerNavigation));
-  enhancementtoolbar::SetVisibilityMask(0xffffffffu);
-  assert(enhancementtoolbar::GetVisibilityMask() == enhancementtoolbar::KNOWN_VISIBILITY_MASK);
-  enhancementtoolbar::SetVisibilityMask(0u);
-  assert(enhancementtoolbar::GetVisibilityMask() == 0u);
-  enhancementtoolbar::SetVisible(Group::CSVTable, true);
-  assert(enhancementtoolbar::IsVisible(Group::CSVTable));
-  std::cout << "enhancement toolbar and runtime feature settings boundaries passed\n";
-}
-''', encoding="utf-8")
-        subprocess.run([
-            "clang++", "-std=c++17", "-Wall", "-Wextra", "-Werror",
-            "-fsanitize=undefined", "-I", str(ROOT / "sakura_core"),
-            str(source), "-o", str(executable),
-        ], check=True)
-        subprocess.run([str(executable)], check=True)
+    def select_settings_control(settings, control_id: int, class_name: str):
+        # Common Settings has 19 pages. Select each page through the native
+        # PropertySheet API so this works for both General and Enhancement
+        # controls without relying on timing-sensitive Ctrl+Tab keystrokes.
+        locator = settings.child_window(control_id=control_id, class_name=class_name)
+        for page_index in range(19):
+            settings.send_message(0x465, page_index, 0)  # PSM_SETCURSEL
+            deadline = time.time() + 1
+            while time.time() < deadline:
+                if locator.exists(timeout=0.1):
+                    control = locator.wrapper_object()
+                    if control.is_visible():
+                        return control
+                time.sleep(0.05)
+        visible_controls = [
+            (child.control_id(), child.class_name(), child.window_text())
+            for child in settings.descendants()
+            if child.is_visible()
+        ]
+        raise AssertionError(
+            f"could not find settings control {control_id} on any of 19 pages; "
+            f"visible controls={visible_controls}"
+        )
+
+    def visible_child_by_class(window, class_name: str) -> bool:
+        return any(
+            child.class_name() == class_name and child.is_visible()
+            for child in window.descendants()
+        )
+
+    def visible_child_texts(window, class_name: str) -> list[str]:
+        return [
+            child.window_text()
+            for child in window.descendants()
+            if child.class_name() == class_name and child.is_visible()
+        ]
+
+    def status_bar_text(parent_hwnd: int) -> str:
+        # Bind by the stable native HWND. Application.top_window() can retain
+        # stale search criteria after property sheets and popup menus close.
+        status = (
+            Desktop(backend="win32")
+            .window(handle=parent_hwnd)
+            .child_window(class_name="msctls_statusbar32")
+            .wrapper_object()
+        )
+        return " | ".join(status.texts())
+
+    def toolbar_button(window, command_id: int):
+        for child in window.descendants():
+            if child.class_name() != "ToolbarWindow32" or not child.is_visible():
+                continue
+            count = int(child.send_message(0x418))  # TB_BUTTONCOUNT
+            if count <= 0:
+                continue
+            index = int(child.send_message(0x419, command_id))  # TB_COMMANDTOINDEX
+            if 0 <= index < count:
+                return child, index
+        return None
+
+    def toolbar_item_client_rect(toolbar, index: int) -> tuple[int, int, int, int]:
+        # TB_GETITEMRECT is a common-controls message (WM_USER+29), so Windows
+        # does not marshal its RECT pointer across processes. Allocate the
+        # output buffer in Sakura's process and copy the result back explicitly.
+        rect = wintypes.RECT()
+        _, process_id = win32process.GetWindowThreadProcessId(toolbar.handle)
+        process = _OPEN_PROCESS(0x0008 | 0x0010 | 0x0020 | 0x0400, False, process_id)
+        if not process:
+            raise ctypes.WinError(ctypes.get_last_error())
+        remote_rect = None
+        try:
+            remote_rect = _VIRTUAL_ALLOC_EX(process, None, ctypes.sizeof(rect), 0x3000, 0x04)
+            if not remote_rect:
+                raise ctypes.WinError(ctypes.get_last_error())
+            result = _SEND_MESSAGE_W(toolbar.handle, 0x041D, index, int(remote_rect))  # TB_GETITEMRECT
+            copied = ctypes.c_size_t()
+            if not result or not _READ_PROCESS_MEMORY(
+                    process, remote_rect, ctypes.byref(rect), ctypes.sizeof(rect), ctypes.byref(copied)):
+                raise AssertionError(
+                    f"TB_GETITEMRECT failed for toolbar button {index}: "
+                    f"message={result}, bytes_read={copied.value}"
+                )
+        finally:
+            if remote_rect:
+                _VIRTUAL_FREE_EX(process, remote_rect, 0, 0x8000)  # MEM_RELEASE
+            _CLOSE_HANDLE(process)
+        return (rect.left, rect.top, rect.right, rect.bottom)
+
+    def toolbar_button_screen_rect(toolbar, index: int) -> tuple[int, int, int, int]:
+        item = toolbar_item_client_rect(toolbar, index)
+        left, top, right, bottom = win32gui.GetWindowRect(toolbar.handle)
+        return (left + item[0], top + item[1], left + item[2], top + item[3])
+
+    def toolbar_state(toolbar, command_id: int) -> int:
+        return int(toolbar.send_message(0x412, command_id))  # TB_GETSTATE (WM_USER + 18)
+
+    def click_toolbar_button(toolbar, index: int) -> None:
+        item = toolbar_item_client_rect(toolbar, index)
+        left, top, right, bottom = win32gui.GetWindowRect(toolbar.handle)
+        x = left + (item[0] + item[2]) // 2
+        y = top + (item[1] + item[3]) // 2
+        mouse.click(button="left", coords=(x, y))
+
+    def right_click_toolbar_button(toolbar, index: int) -> tuple[int, int, int, int]:
+        item = toolbar_item_client_rect(toolbar, index)
+        left, top, right, bottom = win32gui.GetWindowRect(toolbar.handle)
+        rect = (left + item[0], top + item[1], left + item[2], top + item[3])
+        mouse.click(button="right", coords=((rect[0] + rect[2]) // 2, (rect[1] + rect[3]) // 2))
+        return rect
+
+    def marker_swatch_color(toolbar, index: int) -> tuple[int, int, int]:
+        rect = toolbar_item_client_rect(toolbar, index)
+        left, top, right, bottom = win32gui.GetWindowRect(toolbar.handle)
+        screen_rect = (left + rect[0], top + rect[1], left + rect[2], top + rect[3])
+        dpi = int(win32gui.GetDpiForWindow(toolbar.handle)) if hasattr(win32gui, "GetDpiForWindow") else 96
+        scale = dpi / 96.0
+        sample = (screen_rect[0] + round(13 * scale), (screen_rect[1] + screen_rect[3]) // 2)
+        return ImageGrab.grab().convert("RGB").getpixel(sample)
+
+    def toggle_toolbar_visibility_menu(toolbar, item_index: int) -> None:
+        # Right-click a stable toolbar separator and click the actual native
+        # menu item. Sending keys through the editor wrapper can miss a popup
+        # menu and make the visibility check report a false failure.
+        item = toolbar_item_client_rect(toolbar, 0)
+        owner = win32gui.GetWindowRect(toolbar.handle)
+        x = owner[0] + (item[0] + item[2]) // 2
+        y = owner[1] + (item[1] + item[3]) // 2
+        mouse.click(button="right", coords=(x, y))
+        deadline = time.time() + 3
+        popup = 0
+        while time.time() < deadline:
+            popup = win32gui.FindWindow("#32768", None)
+            if popup and win32gui.IsWindowVisible(popup):
+                break
+            time.sleep(0.05)
+        if not popup or not win32gui.IsWindowVisible(popup):
+            raise AssertionError("toolbar right-click did not open the visibility menu")
+        popup_menu = int(win32gui.SendMessage(popup, 0x01E1, 0, 0))  # MN_GETHMENU
+        if not popup_menu:
+            raise AssertionError("toolbar visibility popup did not expose its native menu handle")
+        item_text = menu_item_text(popup_menu, item_index)
+        popup_rect = win32gui.GetWindowRect(popup)
+        # TrackPopupMenu is called with the enhancement toolbar as its owner,
+        # so use that same HWND when asking Windows for the menu item bounds.
+        item_rect = menu_item_rect(toolbar.handle, popup_menu, item_index)
+        if not (popup_rect[0] <= item_rect[0] < item_rect[2] <= popup_rect[2] and
+                popup_rect[1] <= item_rect[1] < item_rect[3] <= popup_rect[3]):
+            raise AssertionError(
+                f"toolbar menu item rectangle is outside its popup: item={item_rect!r}, "
+                f"popup={popup_rect!r}, text={item_text!r}"
+            )
+        click_menu_position(toolbar.handle, popup_menu, item_index)
+        deadline = time.time() + 3
+        while time.time() < deadline and win32gui.IsWindowVisible(popup):
+            time.sleep(0.05)
+        window_exists = bool(win32gui.IsWindow(hwnd))
+        window_visible = bool(win32gui.IsWindowVisible(hwnd)) if window_exists else False
+        if not window_exists or not window_visible:
+            process_id = app.process if app is not None else 0
+            process_running = app.is_process_running() if app is not None else False
+            exit_code = process_exit_code(process_handle) if process_id and not process_running else None
+            process_windows: list[dict[str, object]] = []
+
+            def collect_process_windows(candidate: int, _: object) -> bool:
+                _, candidate_pid = win32process.GetWindowThreadProcessId(candidate)
+                if candidate_pid == process_id:
+                    process_windows.append({
+                        "hwnd": candidate,
+                        "visible": bool(win32gui.IsWindowVisible(candidate)),
+                        "title": win32gui.GetWindowText(candidate),
+                        "class": win32gui.GetClassName(candidate),
+                    })
+                return True
+
+            win32gui.EnumWindows(collect_process_windows, None)
+            raise AssertionError(
+                f"Sakura main window became unavailable after toolbar menu click: "
+                f"exists={window_exists}, visible={window_visible}, "
+                f"menu_index={item_index}, menu_text={item_text!r}, hwnd={hwnd}, "
+                f"process_id={process_id}, process_running={process_running}, exit_code={exit_code}, "
+                f"process_windows={process_windows!r}"
+            )
+
+    def toolbar_button_rectangles(toolbar, commands: list[int]) -> dict[int, tuple[int, int, int, int]]:
+        rectangles: dict[int, tuple[int, int, int, int]] = {}
+        for command_id in commands:
+            control = toolbar_button(window, command_id)
+            if control is None:
+                continue
+            _, index = control
+            rectangles[command_id] = toolbar_item_client_rect(toolbar, index)
+        return rectangles
+
+    def clipboard_text() -> str:
+        win32clipboard.OpenClipboard()
+        try:
+            if win32clipboard.IsClipboardFormatAvailable(win32con.CF_UNICODETEXT):
+                return str(win32clipboard.GetClipboardData(win32con.CF_UNICODETEXT))
+            if win32clipboard.IsClipboardFormatAvailable(win32con.CF_TEXT):
+                value = win32clipboard.GetClipboardData(win32con.CF_TEXT)
+                if isinstance(value, bytes):
+                    return value.decode("mbcs", errors="replace")
+                return str(value)
+            return ""
+        finally:
+            win32clipboard.CloseClipboard()
+
+    def wait_clipboard_text(expected: str, timeout: float = 3.0) -> str:
+        deadline = time.time() + timeout
+        value = ""
+        while time.time() < deadline:
+            try:
+                value = clipboard_text()
+            except Exception:
+                value = ""
+            if value == expected:
+                return value
+            time.sleep(0.05)
+        return value
+
+    def copy_entire_document(owner_hwnd: int, control) -> None:
+        # Ctrl+A is unreliable in the hosted editor, and an uncleared clipboard
+        # can make a stale copy look like a passing assertion.
+        control.set_focus()
+        win32gui.SendMessage(owner_hwnd, win32con.WM_COMMAND, 30401, 0)  # F_SELECTALL
+        win32clipboard.OpenClipboard()
+        try:
+            win32clipboard.EmptyClipboard()
+        finally:
+            win32clipboard.CloseClipboard()
+        win32gui.SendMessage(owner_hwnd, win32con.WM_COMMAND, 30602, 0)  # F_COPY
+
+    app: Application | None = None
+    process_handle: wintypes.HANDLE | None = None
+    try:
+        app = Application(backend="win32").start(
+            f'"{exe}" "{sample}"', timeout=30
+        )
+        process_handle = _OPEN_PROCESS(0x1000 | 0x00100000, False, app.process)
+        window = app.top_window()
+        window.wait("visible enabled", timeout=45)
+        deadline = time.time() + 10
+        while sample.name.casefold() not in window.window_text().casefold() and time.time() < deadline:
+            time.sleep(0.2)
+            window = app.top_window()
+        if sample.name.casefold() not in window.window_text().casefold():
+            raise AssertionError(f"Sakura did not open the requested document: {window.window_text()!r}")
+        window.set_focus()
+        if not window.is_visible() or not window.is_enabled():
+            raise AssertionError("main Sakura window is not visible and enabled")
+        # GetKeyState here reads the TEST thread, not Sakura's input queue.
+        # Retain session observations without claiming to inspect the editor.
+        # The keyboard_edit_and_save scenario below verifies actual typing.
+        control_session_down = bool(win32api.GetAsyncKeyState(win32con.VK_CONTROL) & 0x8000)
+        record("startup_control_session_observation", session_down=control_session_down,
+               editor_thread_state="not_measured")
+        hwnd = window.handle
+        evidence["window_title"] = window.window_text()
+        evidence["window_handle"] = hwnd
+        width = max(640, int(screen_width * 0.92))
+        height = max(480, int(screen_height * 0.92))
+        window.move_window(x=0, y=0, width=width, height=height, repaint=True)
+        time.sleep(1)
+        resized_image = window.capture_as_image()
+        resized_image.save(output / "01-resized.png")
+        window.maximize()
+        time.sleep(0.5)
+        launch_image = window.capture_as_image()
+        launch_image.save(output / "01-launch.png")
+        if launch_image.width < 640 or launch_image.height < 400:
+            raise AssertionError("captured Sakura window is unexpectedly small")
+        if launch_image.width < screen_width * 0.85 or launch_image.height < screen_height * 0.85:
+            raise AssertionError(
+                f"maximized window capture is smaller than the active screen: "
+                f"capture={launch_image.size}, screen={(screen_width, screen_height)}"
+            )
+        if max(ImageStat.Stat(launch_image.convert("RGB")).stddev) < 2:
+            raise AssertionError("Sakura window screenshot is blank or uniform")
+        record("launch_and_window_capture", width=launch_image.width, height=launch_image.height)
+
+        # Exercise the selected-state custom drawing before any other UI interaction.
+        # A fresh profile may start with enhancement commands hidden. Reveal the
+        # controls for this smoke test, then later verify the visibility menu
+        # toggles and restores them without persisting these test-only changes.
+        enhancement_toolbar = None
+        for child in window.descendants():
+            if child.class_name() != "ToolbarWindow32" or not child.is_visible():
+                continue
+            count = int(child.send_message(0x418))  # TB_BUTTONCOUNT
+            index = int(child.send_message(0x419, 0x7CFD))  # TB_COMMANDTOINDEX
+            if count > 0 and 0 <= index < count:
+                enhancement_toolbar = child
+                break
+        if enhancement_toolbar is None:
+            raise AssertionError("enhancement toolbar control was not created")
+        initial_hidden_state: dict[str, int] = {}
+        for command_id in (0x7CFF, 0x7CFD, 0x7CF5, 0x7CF6, 0x7D21):
+            before_state = int(_SEND_MESSAGE_W(enhancement_toolbar.handle, 0x0412, command_id, 0))
+            initial_hidden_state[f"0x{command_id:04x}"] = before_state
+            _SEND_MESSAGE_W(enhancement_toolbar.handle, 0x0404, command_id, 0)  # TB_HIDEBUTTON(FALSE)
+            after_state = int(_SEND_MESSAGE_W(enhancement_toolbar.handle, 0x0412, command_id, 0))
+            if after_state & 0x08:
+                raise AssertionError(
+                    f"could not reveal enhancement toolbar command 0x{command_id:04x}: "
+                    f"state before=0x{before_state:02x}, after=0x{after_state:02x}"
+                )
+        win32gui.RedrawWindow(
+            enhancement_toolbar.handle, None, None,
+            win32con.RDW_INVALIDATE | win32con.RDW_UPDATENOW,
+        )
+        time.sleep(0.25)
+        window.capture_as_image().save(output / "02-toolbar-after-show.png")
+        record("toolbar_controls_revealed_for_smoke", initial_hidden_state=initial_hidden_state)
+        rainbow_control = toolbar_button(window, 0x7CFD)  # RAINBOW_BRACKET_BUTTON
+        if rainbow_control is None:
+            raise AssertionError("rainbow-bracket toolbar button was not found by command ID")
+        rainbow_toolbar, rainbow_index = rainbow_control
+        rainbow_state_before = toolbar_state(rainbow_toolbar, 0x7CFD)
+        rainbow_was_checked = bool(rainbow_state_before & 0x01)
+        if rainbow_was_checked:
+            raise AssertionError("rainbow bracket coloring is enabled by default")
+        if not rainbow_was_checked:
+            click_toolbar_button(rainbow_toolbar, rainbow_index)
+        time.sleep(0.25)
+        rainbow_state_after = toolbar_state(rainbow_toolbar, 0x7CFD)
+        if not (rainbow_state_after & 0x01):
+            raise AssertionError(f"rainbow-bracket button did not enter checked state: 0x{rainbow_state_after:02x}")
+        item_box = toolbar_button_screen_rect(rainbow_toolbar, rainbow_index)
+        toolbar_left, toolbar_top, toolbar_right, toolbar_bottom = win32gui.GetWindowRect(rainbow_toolbar.handle)
+        mouse.move(coords=(toolbar_left - 12, toolbar_top - 12))
+        time.sleep(0.1)
+        screen_capture = ImageGrab.grab().convert("RGB")
+
+        def assert_centered_toolbar_label(command_id: int, image_name: str):
+            control = toolbar_button(window, command_id)
+            if control is None:
+                raise AssertionError(f"toolbar button 0x{command_id:04X} is not visible")
+            toolbar, button_index = control
+            box = toolbar_button_screen_rect(toolbar, button_index)
+            crop = screen_capture.crop(box)
+            crop.save(output / image_name)
+            dark = [
+                (x, y) for y in range(2, crop.height - 2) for x in range(3, crop.width - 3)
+                if max(crop.getpixel((x, y))) < 180
+            ]
+            if not dark:
+                raise AssertionError(f"toolbar button 0x{command_id:04X} label was not drawn")
+            black = [
+                (x, y) for y in range(2, crop.height - 2) for x in range(3, crop.width - 3)
+                if max(crop.getpixel((x, y))) <= 32
+            ]
+            if not black:
+                raise AssertionError(f"toolbar button 0x{command_id:04X} label is not black")
+            text_center = ((min(x for x, _ in dark) + max(x for x, _ in dark) + 1) / 2,
+                           (min(y for _, y in dark) + max(y for _, y in dark) + 1) / 2)
+            button_center = (crop.width / 2, crop.height / 2)
+            centered = (abs(text_center[0] - button_center[0]) <= 1.5 and
+                        abs(text_center[1] - button_center[1]) <= 1.5)
+            if not centered:
+                crop_png = BytesIO()
+                crop.save(crop_png, format="PNG")
+                print(
+                    "TOOLBAR_LABEL_CROP "
+                    f"command=0x{command_id:04X} box={box!r} crop={crop.size!r} "
+                    f"png_base64={base64.b64encode(crop_png.getvalue()).decode('ascii')}"
+                )
+                toolbar_label_failures.append(
+                    f"0x{command_id:04X}: text_center={text_center!r}, "
+                    f"button_center={button_center!r}"
+                )
+            return {"text_center": text_center, "button_center": button_center, "centered": centered}
+
+        other_centered_labels = {
+            "curl_syntax": assert_centered_toolbar_label(0x7CFF, "01-curl-syntax-button.png"),
+            "codefold": assert_centered_toolbar_label(0x7CF5, "01-codefold-button.png"),
+            "filter": assert_centered_toolbar_label(0x7CF6, "01-filter-button.png"),
+        }
+        record("toolbar_label_centering_pixels", labels=other_centered_labels)
+
+        def assert_label_stays_black_when_disabled(command_id: int) -> dict[str, int]:
+            control = toolbar_button(window, command_id)
+            if control is None:
+                raise AssertionError(f"toolbar button 0x{command_id:04X} is not visible")
+            toolbar, button_index = control
+            box = toolbar_button_screen_rect(toolbar, button_index)
+            was_enabled = bool(toolbar_state(toolbar, command_id) & 0x04)
+            pixel_counts: dict[str, int] = {}
+            try:
+                for enabled, state_name in ((True, "enabled"), (False, "disabled")):
+                    toolbar.send_message(0x401, command_id, int(enabled))  # TB_ENABLEBUTTON
+                    win32gui.RedrawWindow(toolbar.handle, None, None,
+                                          win32con.RDW_INVALIDATE | win32con.RDW_UPDATENOW)
+                    time.sleep(0.1)
+                    observed_state = toolbar_state(toolbar, command_id)
+                    crop = ImageGrab.grab(bbox=box).convert("RGB")
+                    black_text_pixels = sum(
+                        max(crop.getpixel((x, y))) <= 32
+                        for y in range(2, crop.height - 2)
+                        for x in range(3, crop.width - 3)
+                    )
+                    if black_text_pixels < 3:
+                        crop.save(output / f"toolbar-label-{command_id:04X}-{state_name}.png")
+                        toolbar_label_failures.append(
+                            f"toolbar label 0x{command_id:04X} is not black while {state_name}: "
+                            f"black pixels={black_text_pixels}, TB_GETSTATE=0x{observed_state:02x}"
+                        )
+                    pixel_counts[state_name] = black_text_pixels
+            finally:
+                toolbar.send_message(0x401, command_id, int(was_enabled))
+                win32gui.RedrawWindow(toolbar.handle, None, None,
+                                      win32con.RDW_INVALIDATE | win32con.RDW_UPDATENOW)
+            return pixel_counts
+
+        enabled_disabled_label_pixels = {
+            label: assert_label_stays_black_when_disabled(command_id)
+            for label, command_id in (
+                ("curl_syntax", 0x7CFF), ("rainbow_bracket", 0x7CFD),
+                ("codefold", 0x7CF5), ("filter", 0x7CF6),
+            )
+        }
+        record("toolbar_labels_black_when_enabled_and_disabled",
+               black_text_pixels=enabled_disabled_label_pixels)
+        if (item_box[0] < 0 or item_box[1] < 0 or
+                item_box[2] > screen_capture.width or item_box[3] > screen_capture.height):
+            raise AssertionError(
+                f"rainbow button screen rectangle is outside the captured display: "
+                f"box={item_box!r}, screen={screen_capture.size!r}, "
+                f"toolbar={(toolbar_left, toolbar_top, toolbar_right, toolbar_bottom)!r}"
+            )
+        item_capture = screen_capture.crop(item_box)
+        item_capture.save(output / "01-rainbow-selected-button.png")
+        center_pixel = item_capture.getpixel((4, item_capture.height // 2))
+        perimeter_pixels = [
+            item_capture.getpixel((x, y))
+            for x, y in (
+                *((x, 1) for x in range(1, item_capture.width - 1)),
+                *((x, item_capture.height - 2) for x in range(1, item_capture.width - 1)),
+                *((1, y) for y in range(1, item_capture.height - 1)),
+                *((item_capture.width - 2, y) for y in range(1, item_capture.height - 1)),
+            )
+        ]
+        if min(center_pixel) >= 248:
+            raise AssertionError(f"selected rainbow button still has the old white selected fill: {center_pixel!r}")
+        if not any(max(abs(edge[channel] - center_pixel[channel]) for channel in range(3)) >= 12
+                   for edge in perimeter_pixels):
+            raise AssertionError("selected rainbow button has no visible sunken bevel")
+        dark_pixels = [
+            (x, y)
+            for y in range(item_capture.height)
+            for x in range(item_capture.width)
+            if 3 <= x < item_capture.width - 3
+            and 2 <= y < item_capture.height - 2
+            and max(item_capture.getpixel((x, y))) < 120
+        ]
+        if not dark_pixels:
+            raise AssertionError("selected rainbow button label was not drawn")
+        text_left = min(x for x, _ in dark_pixels)
+        text_right = max(x for x, _ in dark_pixels)
+        text_center = (text_left + text_right + 1) / 2
+        text_top = min(y for _, y in dark_pixels)
+        text_bottom = max(y for _, y in dark_pixels)
+        text_center_y = (text_top + text_bottom + 1) / 2
+        button_center_x = item_capture.width / 2
+        button_center_y = item_capture.height / 2
+        toolbar_label_centered = (
+            abs(text_center - button_center_x) <= 1.5 and
+            abs(text_center_y - button_center_y) <= 1.5
+        )
+        evidence["rainbow_button_label_centering"] = {
+            "centered_by_pixel_bounds": toolbar_label_centered,
+            "text_center": [text_center, text_center_y],
+            "button_center": [button_center_x, button_center_y],
+        }
+        record("rainbow_button_label_centering_pixels",
+               text_center=[text_center, text_center_y],
+               button_center=[button_center_x, button_center_y],
+               centered_by_pixel_bounds=toolbar_label_centered)
+        if not rainbow_was_checked:
+            click_toolbar_button(rainbow_toolbar, rainbow_index)
+        record("rainbow_button_selected_custom_draw", image="01-rainbow-selected-button.png",
+               interior_rgb=list(center_pixel), bevel_samples=len(perimeter_pixels),
+               label_center=text_center, button_center=button_center_x,
+               centered_by_pixel_bounds=toolbar_label_centered, button_width=item_capture.width)
+        if not toolbar_label_centered:
+            toolbar_label_failures.append(
+                "括弧色 toolbar label is not centered in its button: "
+                f"text_center=({text_center:.1f},{text_center_y:.1f}), "
+                f"button_center=({button_center_x:.1f},{button_center_y:.1f})"
+            )
+
+        hover_commands = [0x7CFF, 0x7CFD, 0x7CF5, 0x7CF6]
+        for command in hover_commands:
+            control = toolbar_button(window, command)
+            if control is None:
+                raise AssertionError(f"hover target toolbar button 0x{command:04x} is missing")
+            hover_toolbar, hover_index = control
+            hover_rect = toolbar_button_screen_rect(hover_toolbar, hover_index)
+            mouse.move(coords=((hover_rect[0] + hover_rect[2]) // 2,
+                               (hover_rect[1] + hover_rect[3]) // 2))
+            time.sleep(0.3)
+            baseline_image = ImageGrab.grab(bbox=hover_rect).convert("RGB")
+            baseline_rectangles = toolbar_button_rectangles(hover_toolbar, [command])
+            for sample_index in range(8):
+                time.sleep(0.06)
+                current_image = ImageGrab.grab(bbox=hover_rect).convert("RGB")
+                if ImageChops.difference(baseline_image, current_image).getbbox():
+                    toolbar_label_failures.append(
+                        f"toolbar button 0x{command:04x} repainted inconsistently while hovered "
+                        f"at sample {sample_index + 1}"
+                    )
+                if toolbar_button_rectangles(hover_toolbar, [command]) != baseline_rectangles:
+                    toolbar_label_failures.append(f"toolbar button 0x{command:04x} moved while hovered")
+        record("centered_toolbar_buttons_stable_while_hovered",
+               command_ids=hover_commands, image_samples_per_button=8)
+
+        visibility_commands = [0x7CFF, 0x7CFD, 0x7CF5, 0x7CF6, 0x7D21]  # WORDMARKER_CLEAR_BUTTON
+        visibility_menu_indices = [0, 1, 2, 3, 7]  # Menu items 4 and 6 are separators.
+        visibility_before = {command: toolbar_state(rainbow_toolbar, command) & 0x08
+                             for command in visibility_commands}
+        toolbar_rectangles_before = toolbar_button_rectangles(rainbow_toolbar, visibility_commands)
+        # The editor refreshes toolbar states every 300 ms while active. Keep
+        # sampling across several timer ticks to catch layout oscillation that
+        # a single resize or visibility-toggle check would miss.
+        for sample_index in range(8):
+            time.sleep(0.35)
+            toolbar_rectangles_during_refresh = toolbar_button_rectangles(rainbow_toolbar, visibility_commands)
+            if toolbar_rectangles_during_refresh != toolbar_rectangles_before:
+                raise AssertionError(
+                    "enhancement toolbar buttons moved during periodic toolbar refresh: "
+                    f"sample={sample_index + 1}, before={toolbar_rectangles_before!r}, "
+                    f"after={toolbar_rectangles_during_refresh!r}"
+                )
+        record("toolbar_layout_stable_during_periodic_updates", samples=8,
+               rectangles=toolbar_rectangles_before)
+        for menu_index, command in zip(visibility_menu_indices, visibility_commands):
+            toggle_toolbar_visibility_menu(rainbow_toolbar, menu_index)
+            hidden_after_toggle = toolbar_state(rainbow_toolbar, command) & 0x08
+            if hidden_after_toggle == visibility_before[command]:
+                raise AssertionError(f"toolbar visibility menu did not toggle command 0x{command:04x}")
+            toggle_toolbar_visibility_menu(rainbow_toolbar, menu_index)
+            if (toolbar_state(rainbow_toolbar, command) & 0x08) != visibility_before[command]:
+                raise AssertionError(f"toolbar visibility menu did not restore command 0x{command:04x}")
+        toolbar_rectangles_after = toolbar_button_rectangles(rainbow_toolbar, visibility_commands)
+        if toolbar_rectangles_after != toolbar_rectangles_before:
+            raise AssertionError(
+                "enhancement toolbar buttons moved after hide/show cycles: "
+                f"before={toolbar_rectangles_before!r}, after={toolbar_rectangles_after!r}"
+            )
+        record("toolbar_visibility_menu_no_crash_or_jumping",
+               command_ids=visibility_commands, rectangles=toolbar_rectangles_after)
+
+        # Check the migrated feature default before titlebar checks can fail.
+        window.menu_select("Option->Common Settings")
+        settings = app.window(title="Common Setting")
+        settings.wait("visible enabled", timeout=15)
+        fold_feature = select_settings_control(settings, 1761, "Button")
+        settings.capture_as_image().save(output / "02-settings-extension.png")
+        if int(fold_feature.get_check_state()) != 0:
+            raise AssertionError("code folding is enabled by default; the feature checkbox must start unchecked")
+        settings.child_window(control_id=2).click()
+        settings.wait_not("visible", timeout=10)
+        record("code_folding_default_disabled", feature_checkbox_id=1761, checked=False)
+
+        # The filename area of the native title bar must expose the two copy
+        # commands while preserving the standard system menu.
+        titlebar_left, titlebar_top, _, _ = win32gui.GetWindowRect(hwnd)
+        mouse.click(button="right", coords=(titlebar_left + 120, titlebar_top + 12))
+        time.sleep(0.2)
+        system_menu = win32gui.GetSystemMenu(hwnd, False)
+        menu_labels = [
+            menu_item_text(system_menu, index)
+            for index in range(win32gui.GetMenuItemCount(system_menu))
+        ]
+        if not any("ファイル名をコピー" in label for label in menu_labels):
+            raise AssertionError(f"title-bar system menu is missing filename copy: {menu_labels!r}")
+        if not any("フルパスをコピー" in label for label in menu_labels):
+            raise AssertionError(f"title-bar system menu is missing full-path copy: {menu_labels!r}")
+        send_system_menu_command(hwnd, 0x1F00)
+        copied_filename = wait_clipboard_text(sample.name)
+        if copied_filename != sample.name:
+            raise AssertionError(f"filename copy returned {copied_filename!r}, expected {sample.name!r}")
+        mouse.click(button="right", coords=(titlebar_left + 120, titlebar_top + 12))
+        time.sleep(0.2)
+        send_system_menu_command(hwnd, 0x1F10)
+        copied_full_path = wait_clipboard_text(str(sample.resolve()))
+        if copied_full_path != str(sample.resolve()):
+            raise AssertionError(
+                f"full-path copy returned {copied_full_path!r}, expected {str(sample.resolve())!r}"
+            )
+        record("titlebar_filename_and_full_path_copy", filename=sample.name, full_path=str(sample.resolve()))
+
+        # Exercise the newly added common-settings page in the real editor.
+        # Ctrl+Tab follows the native property-sheet page order to its final tab.
+        window.menu_select("Option->Common Settings")
+        settings = app.window(title="Common Setting")
+        settings.wait("visible enabled", timeout=15)
+        curl_feature = select_settings_control(settings, 1756, "Button")
+        settings.capture_as_image().save(output / "02-settings-extension.png")
+        settings_control_ids = [1749, 1750, 1751, 1752, 1754, *range(1756, 1763)]
+        feature_controls = [
+            settings.child_window(control_id=control_id, class_name="Button").wrapper_object()
+            for control_id in settings_control_ids
+        ]
+        if not all(control.is_visible() for control in feature_controls):
+            raise AssertionError("the enhancement settings page is missing a remaining toolbar or feature checkbox")
+        fold_feature = settings.child_window(control_id=1761, class_name="Button").wrapper_object()
+        if int(fold_feature.get_check_state()) != 0:
+            raise AssertionError("code folding is enabled by default; the feature checkbox must start unchecked")
+        if settings.child_window(control_id=1753, class_name="Button").exists(timeout=0):
+            raise AssertionError("the obsolete CSV toolbar visibility checkbox is still present")
+        curl_enabled_before = int(curl_feature.get_check_state())
+        curl_feature.click_input()
+        deadline = time.time() + 2
+        curl_enabled_after_click = int(curl_feature.get_check_state())
+        while curl_enabled_after_click == curl_enabled_before and time.time() < deadline:
+            time.sleep(0.05)
+            curl_enabled_after_click = int(curl_feature.get_check_state())
+        if curl_enabled_after_click == curl_enabled_before:
+            raise AssertionError(
+                "the Curl feature setting checkbox did not toggle after a real mouse click: "
+                f"state={curl_enabled_before}, visible={curl_feature.is_visible()}, "
+                f"enabled={curl_feature.is_enabled()}, rect={curl_feature.rectangle()}"
+            )
+        settings.child_window(control_id=1).click()
+        settings.wait_not("visible", timeout=10)
+
+        window.menu_select("Option->Common Settings")
+        settings = app.window(title="Common Setting")
+        settings.wait("visible enabled", timeout=15)
+        curl_feature = select_settings_control(settings, 1756, "Button")
+        curl_enabled_saved = int(curl_feature.get_check_state())
+        if curl_enabled_saved == curl_enabled_before:
+            raise AssertionError("the Curl feature setting did not persist after reopening Common Settings")
+        curl_enabled_before_restore = int(curl_feature.get_check_state())
+        curl_feature.click_input()
+        deadline = time.time() + 2
+        curl_enabled_restored = int(curl_feature.get_check_state())
+        while curl_enabled_restored != curl_enabled_before and time.time() < deadline:
+            time.sleep(0.05)
+            curl_enabled_restored = int(curl_feature.get_check_state())
+        if curl_enabled_restored != curl_enabled_before:
+            raise AssertionError(
+                "could not restore the original Curl feature setting after a real mouse click: "
+                f"initial={curl_enabled_before}, saved_on_reopen={curl_enabled_saved}, "
+                f"before_restore={curl_enabled_before_restore}, after_restore={curl_enabled_restored}, "
+                f"visible={curl_feature.is_visible()}, enabled={curl_feature.is_enabled()}, "
+                f"rect={curl_feature.rectangle()}"
+            )
+        settings.child_window(control_id=1).click()
+        settings.wait_not("visible", timeout=10)
+        record("common_settings_enhancement_page_toggle_save_reopen_restore",
+               visible_control_ids=settings_control_ids,
+               curl_enabled_before=bool(curl_enabled_before),
+               curl_enabled_after_reopen=bool(curl_enabled_saved))
+
+        # Measure plain typing after toolbar and folding defaults have been
+        # captured so this check cannot block their visual evidence.
+        # Save/Undo through native commands so they cannot release a stuck Ctrl.
+        window.set_focus()
+        window.type_keys("x", vk_packet=False)
+        win32gui.SendMessage(hwnd, win32con.WM_COMMAND, 30121, 0)  # F_FILESAVE_QUIET
+        deadline = time.time() + 5
+        while sample.read_bytes() != b"x" + original and time.time() < deadline:
+            time.sleep(0.1)
+        if sample.read_bytes() != b"x" + original:
+            raise AssertionError("ordinary X after startup was not inserted at the initial caret; check stuck modifiers")
+        win32gui.SendMessage(hwnd, win32con.WM_COMMAND, 30210, 0)  # F_UNDO
+        win32gui.SendMessage(hwnd, win32con.WM_COMMAND, 30121, 0)
+        if sample.read_bytes() != original:
+            raise AssertionError("could not restore startup typing probe with Undo")
+        record("startup_plain_key_without_modifier_shortcuts", inserted="x", restored=True)
+
+        initial_editor_views: list[int] = []
+        def collect_initial_editor_view(view_hwnd: int, _context: object) -> bool:
+            if win32gui.GetClassName(view_hwnd).startswith("SakuraView") and win32gui.IsWindowVisible(view_hwnd):
+                initial_editor_views.append(view_hwnd)
+            return True
+
+        win32gui.EnumChildWindows(window.handle, collect_initial_editor_view, None)
+        if not initial_editor_views:
+            raise AssertionError("visible SakuraView editor control was not found before filtering")
+        initial_editor_view = max(
+            initial_editor_views,
+            key=lambda view_hwnd: (win32gui.GetWindowRect(view_hwnd)[2] - win32gui.GetWindowRect(view_hwnd)[0])
+            * (win32gui.GetWindowRect(view_hwnd)[3] - win32gui.GetWindowRect(view_hwnd)[1]),
+        )
+        editor_control = app.window(handle=initial_editor_view)
+
+        # Leave an unsaved edit in the original document before opening the filter.
+        # Ctrl+End and Ctrl+A are unreliable in Sakura's custom editor control
+        # under the hosted GUI runner. Use Sakura's native Select All command,
+        # then verify the replacement via a fresh clipboard copy.
+        expected_edited_document = original_text + "GUI_SMOKE_FILTER_SAVE"
+        editor_control.set_focus()
+        win32gui.SendMessage(window.handle, win32con.WM_COMMAND, 30401, 0)  # F_SELECTALL
+        win32clipboard.OpenClipboard()
+        try:
+            win32clipboard.EmptyClipboard()
+            win32clipboard.SetClipboardText(expected_edited_document, win32con.CF_UNICODETEXT)
+        finally:
+            win32clipboard.CloseClipboard()
+        win32gui.SendMessage(window.handle, win32con.WM_COMMAND, 30604, 0)  # F_PASTE
+        win32gui.SendMessage(window.handle, win32con.WM_COMMAND, 30401, 0)  # F_SELECTALL
+        win32clipboard.OpenClipboard()
+        try:
+            win32clipboard.EmptyClipboard()
+        finally:
+            win32clipboard.CloseClipboard()
+        win32gui.SendMessage(window.handle, win32con.WM_COMMAND, 30602, 0)  # F_COPY
+        edited_document = ""
+        clipboard_deadline = time.time() + 2
+        while not edited_document and time.time() < clipboard_deadline:
+            time.sleep(0.05)
+            edited_document = clipboard_text()
+        if edited_document != expected_edited_document:
+            raise AssertionError(
+                "could not establish the unsaved full-document edit before filtering: "
+                f"expected suffix='GUI_SMOKE_FILTER_SAVE', length={len(expected_edited_document)}, "
+                f"copied length={len(edited_document)}, copied suffix={edited_document[-80:]!r}"
+            )
+        filter_saved = edited_document.encode("ascii")
+        if sample.read_bytes() != original:
+            raise AssertionError("the filter Ctrl+S scenario was saved before the filter was opened")
+
+        window.click_input(coords=(30, 38))
+        time.sleep(0.2)
+        menu_image = window.capture_as_image()
+        menu_image.save(output / "02-file-menu.png")
+        menu_delta = ImageStat.Stat(
+            ImageChops.difference(
+                launch_image.convert("RGB").crop((0, 25, 450, 420)),
+                menu_image.convert("RGB").crop((0, 25, 450, 420)),
+            )
+        ).sum
+        if sum(menu_delta) < 5000:
+            raise AssertionError("File menu click did not visibly open a menu")
+        window.type_keys("{ESC}")
+        filter_control = toolbar_button(window, 0x7CF6)  # REALTIME_FILTER_BUTTON
+        if filter_control is None:
+            raise AssertionError("real-time filter toolbar button was not found by command ID")
+        filter_toolbar, filter_index = filter_control
+        filter_state_before = toolbar_state(filter_toolbar, 0x7CF6)
+        if not (filter_state_before & 0x04):
+            raise AssertionError(
+                f"real-time filter toolbar button is disabled: TB_GETSTATE=0x{filter_state_before:02x}"
+            )
+        click_toolbar_button(filter_toolbar, filter_index)
+        filter_state_after = toolbar_state(filter_toolbar, 0x7CF6)
+        filter_hwnd = win32gui.FindWindow("#32770", "フィルター")
+        if not filter_hwnd or not win32gui.IsWindowVisible(filter_hwnd):
+            raise AssertionError("toolbar did not open the modeless フィルター dialog")
+        search_hwnd = win32gui.FindWindow("#32770", "検索")
+        filter_rect = win32gui.GetWindowRect(filter_hwnd)
+        filter_size = (filter_rect[2] - filter_rect[0], filter_rect[3] - filter_rect[1])
+        if filter_size[0] > 620 or filter_size[1] > 230:
+            raise AssertionError(f"filter dialog is still much larger than the search dialog: {filter_size!r}")
+        if search_hwnd and win32gui.IsWindowVisible(search_hwnd):
+            search_rect = win32gui.GetWindowRect(search_hwnd)
+            search_size = (search_rect[2] - search_rect[0], search_rect[3] - search_rect[1])
+            if abs(filter_size[0] - search_size[0]) > 12 or abs(filter_size[1] - search_size[1]) > 12:
+                raise AssertionError(f"filter dialog {filter_size!r} does not match search dialog {search_size!r}")
+        filter_dialog = app.window(handle=filter_hwnd)
+        run_button = win32gui.GetDlgItem(filter_hwnd, 0x7CF1)
+        cancel_button = win32gui.GetDlgItem(filter_hwnd, 0x7CF0)
+        if not run_button or not cancel_button:
+            raise AssertionError("filter run/cancel controls were not created in the dialog")
+        if win32gui.GetWindowText(run_button) != "検索実行" or not win32gui.IsWindowVisible(run_button):
+            raise AssertionError("filter did not wait for an explicit Search click")
+        if win32gui.IsWindowVisible(cancel_button):
+            raise AssertionError("filter cancel control is visible while no scan is running")
+        run_rect = win32gui.GetWindowRect(run_button)
+        mouse.click(button="left", coords=((run_rect[0] + run_rect[2]) // 2, (run_rect[1] + run_rect[3]) // 2))
+        if win32gui.IsWindowVisible(cancel_button):
+            if win32gui.GetWindowText(cancel_button) != "処理を中止" or win32gui.IsWindowVisible(run_button):
+                raise AssertionError("running scan did not show only the cancel control")
+        elif win32gui.GetWindowText(run_button) != "検索実行":
+            raise AssertionError("filter run/cancel state is inconsistent")
+        filter_deadline = time.time() + 3
+        while time.time() < filter_deadline and win32gui.IsWindowVisible(cancel_button):
+            time.sleep(0.05)
+        if win32gui.IsWindowVisible(cancel_button) or not win32gui.IsWindowVisible(run_button):
+            raise AssertionError("empty filter search did not return to the idle Clear state")
+        filter_state_deadline = time.time() + 3
+        filter_state = toolbar_state(filter_toolbar, 0x7CF6)
+        while time.time() < filter_state_deadline and filter_state & 0x01:
+            time.sleep(0.05)
+            filter_state = toolbar_state(filter_toolbar, 0x7CF6)
+        if filter_state & 0x01:
+            raise AssertionError(
+                "empty filter search did not turn off the フィルター toolbar button: "
+                f"TB_GETSTATE={filter_state:#x}"
+            )
+        copy_entire_document(window.handle, window)
+        expected_empty_filter_document = filter_saved.decode("ascii")
+        copied_empty_filter_document = wait_clipboard_text(expected_empty_filter_document)
+        if copied_empty_filter_document != expected_empty_filter_document:
+            raise AssertionError(
+                "empty filter search did not restore the complete in-memory source document: "
+                f"expected length={len(expected_empty_filter_document)}, "
+                f"copied length={len(copied_empty_filter_document)}, "
+                f"copied suffix={copied_empty_filter_document[-80:]!r}"
+            )
+        window.set_focus()
+        record("empty_filter_search_equivalent_to_clear",
+               filter_button_checked=False, full_document_restored=True,
+               run_button_visible=True, cancel_button_visible=False)
+        filter_image = filter_dialog.capture_as_image()
+        filter_image.save(output / "03-filter-dialog.png")
+        filter_rect = win32gui.GetWindowRect(filter_hwnd)
+        filter_client = win32gui.GetClientRect(filter_hwnd)
+        dialog_origin = win32gui.ClientToScreen(filter_hwnd, (0, 0))
+        image_origin = (dialog_origin[0] - filter_rect[0], dialog_origin[1] - filter_rect[1])
+        panel_background_point = (image_origin[0] + filter_client[2] // 2,
+                                  image_origin[1] + filter_client[3] - 8)
+        panel_background = filter_image.getpixel(panel_background_point)[:3]
+        record("filter_dialog_background", rgb=panel_background)
+        layout_rows = {
+            "include": [0x7CE0, 0x7CE2],
+            "exclude": [0x7CE1, 0x7CE3],
+            "logic_context": [0x7CE9, 0x7CE4, 0x7CEE, 0x7CE7],
+            "options": [0x7CE5, 0x7CE6],
+            "autoscroll": [0x7CEF],
+            "status": [0x7CE8],
+            "actions": [0x7CF1, 0x7CEC, 0x7CF2, 0x7CED],
+        }
+        layout_evidence = {}
+        for row_name, control_ids in layout_rows.items():
+            rects = []
+            for control_id in control_ids:
+                control = win32gui.GetDlgItem(filter_hwnd, control_id)
+                if not control or not win32gui.IsWindowVisible(control):
+                    raise AssertionError(f"filter dialog control {control_id:#x} is missing or hidden")
+                left, top, right, bottom = win32gui.GetWindowRect(control)
+                left, top = win32gui.ScreenToClient(filter_hwnd, (left, top))
+                right, bottom = win32gui.ScreenToClient(filter_hwnd, (right, bottom))
+                rect = (left, top, right, bottom)
+                if left < 0 or top < 0 or right > filter_client[2] or bottom > filter_client[3] or right <= left or bottom <= top:
+                    raise AssertionError(f"filter dialog control has invalid geometry: {control_id:#x} {rect}; client={filter_client}; window={filter_rect}")
+                rects.append(rect)
+            layout_evidence[row_name] = [list(rect) for rect in rects]
+        record("realtime_filter_dialog_layout", client=list(filter_client), background_rgb=list(panel_background), rows=layout_evidence)
+        action_rects = layout_evidence["actions"]
+        for row_name in ("include", "exclude", "logic_context", "options"):
+            rects = layout_evidence[row_name]
+            if not all(rects[index][2] <= rects[index + 1][0] for index in range(len(rects) - 1)):
+                raise AssertionError(f"filter {row_name} controls overlap: {rects!r}")
+        if not all(rect[0] == action_rects[0][0] for rect in action_rects):
+            raise AssertionError("filter actions must share one right-aligned column")
+        if not all(action_rects[index][1] < action_rects[index + 1][1] for index in range(len(action_rects) - 1)):
+            raise AssertionError("filter actions must be ordered Search, Clear, Mark, Close from top to bottom")
+        if win32gui.GetWindowLong(filter_hwnd, win32con.GWL_EXSTYLE) & 0x00000080:
+            raise AssertionError("filter dialog still uses a small tool-window caption")
+        record("realtime_filter_dialog_matches_search_size", filter_size=list(filter_size),
+               search_size=list(search_size) if search_hwnd and win32gui.IsWindowVisible(search_hwnd) else None)
+        record("filter_export_buttons_removed", remaining_controls=[])
+        record("explicit_filter_search_button", idle_text="検索実行", active_text="処理を中止",
+               after_empty_text=win32gui.GetWindowText(run_button), scan_not_started=True,
+               cancel_hidden=not bool(win32gui.IsWindowVisible(cancel_button)))
+        filter_edit_hwnd = win32gui.GetDlgItem(filter_hwnd, 0x7CE2)
+        exclude_edit_hwnd = win32gui.GetDlgItem(filter_hwnd, 0x7CE3)
+        source_status = status_bar_text(window.handle)
+        if toolbar_state(filter_toolbar, 0x7CF6) & 0x01:
+            raise AssertionError("empty-keyword Clear behavior did not leave the filter button off")
+        if not filter_edit_hwnd or not win32gui.IsWindowVisible(filter_edit_hwnd):
+            raise AssertionError("filter dialog did not expose the include-query edit")
+        include_style = win32gui.GetWindowLong(filter_edit_hwnd, win32con.GWL_STYLE)
+        exclude_style = win32gui.GetWindowLong(exclude_edit_hwnd, win32con.GWL_STYLE)
+        expected_include_cue = "複数語句は , 区切りで入力"
+        expected_exclude_cue = "除外語句も「,」で区切って入力"
+        if include_style & 0x0004 or exclude_style & 0x0004:
+            raise AssertionError("filter keyword inputs must be single-line controls for cue banners")
+        filter_query_edit = filter_dialog.child_window(handle=filter_edit_hwnd)
+        cue_empty_text = filter_query_edit.window_text()
+        if cue_empty_text:
+            raise AssertionError(f"empty include edit unexpectedly contains text: {cue_empty_text!r}")
+        cue_empty_image = filter_dialog.capture_as_image()
+        cue_empty_image.save(output / "04-filter-keyword-cue.png")
+        window_rect = win32gui.GetWindowRect(filter_hwnd)
+        edit_rect = win32gui.GetWindowRect(filter_edit_hwnd)
+        cue_crop_box = (edit_rect[0] - window_rect[0] + 4, edit_rect[1] - window_rect[1] + 4,
+                        edit_rect[2] - window_rect[0] - 4, edit_rect[3] - window_rect[1] - 4)
+        cue_empty_crop = cue_empty_image.convert("RGB").crop(cue_crop_box)
+        filter_query_edit.click_input()
+        filter_query_edit.type_keys("GUI_SMOKE_SELECTABLE_TOKEN,line", with_spaces=True)
+        cue_typed_text = filter_query_edit.window_text()
+        if cue_typed_text != "GUI_SMOKE_SELECTABLE_TOKEN,line":
+            raise AssertionError(f"comma-separated keywords were not entered as expected: {cue_typed_text!r}")
+        filter_query_edit.type_keys("^a")
+        filter_query_edit.type_keys("^c")
+        copied_filter_query = wait_clipboard_text("GUI_SMOKE_SELECTABLE_TOKEN,line")
+        filter_query_edit.type_keys("^a")
+        filter_query_edit.type_keys("^v")
+        if filter_query_edit.window_text() != "GUI_SMOKE_SELECTABLE_TOKEN,line":
+            raise AssertionError("copy/paste did not work in the filter query before searching")
+        cue_typed_crop = filter_dialog.capture_as_image().convert("RGB").crop(cue_crop_box)
+        cue_visual_delta = sum(ImageStat.Stat(ImageChops.difference(cue_empty_crop, cue_typed_crop)).sum)
+        if cue_visual_delta < 1000:
+            raise AssertionError("typing into the filter edit did not visibly replace the empty cue banner")
+        record("filter_query_copy_paste_before_search", copied=copied_filter_query,
+               cue_hint=expected_include_cue,
+               exclude_hint=expected_exclude_cue, edit_is_single_line=True, typed_keywords=cue_typed_text,
+               empty_to_typed_pixel_delta=cue_visual_delta)
+        if "26 Ln" not in source_status:
+            raise AssertionError(
+                "the original 26-line editor was not visible after opening the filter toolbar: "
+                f"status={source_status!r}, screenshot={filter_image.size}"
+            )
+        source_view_before_filter = window.capture_as_image()
+        filter_query_edit.click_input()
+        # Both comma-separated terms occur in the same source line; with the
+        # default AND mode the expected result is exactly that one line.
+        if win32gui.GetWindowText(run_button) != "検索実行" or win32gui.IsWindowVisible(cancel_button):
+            raise AssertionError("editing filter conditions started a scan without an explicit click")
+        run_rect = win32gui.GetWindowRect(run_button)
+        mouse.click(button="left", coords=((run_rect[0] + run_rect[2]) // 2, (run_rect[1] + run_rect[3]) // 2))
+        if win32gui.IsWindowVisible(cancel_button):
+            if win32gui.GetWindowText(cancel_button) != "処理を中止" or win32gui.IsWindowVisible(run_button):
+                raise AssertionError("running scan did not show only the cancel control")
+        elif win32gui.GetWindowText(run_button) != "検索実行":
+            raise AssertionError("manual Search control state is inconsistent")
+        deadline = time.time() + 10
+        stats_texts: list[str] = []
+        while time.time() < deadline:
+            stats_texts = visible_child_texts(filter_dialog, "Static")
+            if (any("一致 1 行" in text and "表示 1 行" in text for text in stats_texts)
+                    and win32gui.GetWindowText(run_button) == "検索実行"
+                    and not win32gui.IsWindowVisible(cancel_button)
+                    and (toolbar_state(filter_toolbar, 0x7CF6) & 0x01)):
+                break
+            time.sleep(0.2)
+        else:
+            raise AssertionError(f"manual filter execution did not finish with one match: {stats_texts!r}")
+        source_view_after_filter = window.capture_as_image()
+        editor_top = min(source_view_before_filter.height - 1, 210)
+        editor_delta = sum(ImageStat.Stat(ImageChops.difference(
+            source_view_before_filter.convert("RGB").crop((0, editor_top, source_view_before_filter.width, source_view_before_filter.height)),
+            source_view_after_filter.convert("RGB").crop((0, editor_top, source_view_after_filter.width, source_view_after_filter.height)),
+        )).sum)
+        if editor_delta < 5000:
+            raise AssertionError("filter query did not visibly hide the nonmatching source lines")
+
+        logic_hwnd = win32gui.GetDlgItem(filter_hwnd, 0x7CE4)
+
+        def rerun_filter_and_wait(expected_count: int) -> list[str]:
+            filter_dialog.set_focus()
+            app.window(handle=run_button).click_input()
+            deadline = time.time() + 10
+            texts: list[str] = []
+            while time.time() < deadline:
+                texts = visible_child_texts(filter_dialog, "Static")
+                if (any(f"一致 {expected_count} 行" in text and f"表示 {expected_count} 行" in text for text in texts)
+                        and win32gui.GetWindowText(run_button) == "検索実行"
+                        and not win32gui.IsWindowVisible(cancel_button)):
+                    return texts
+                time.sleep(0.1)
+            raise AssertionError(
+                f"filter search did not finish with {expected_count} matches: {texts!r}; "
+                f"include={app.window(handle=filter_edit_hwnd).window_text()!r}; "
+                f"exclude={app.window(handle=exclude_edit_hwnd).window_text()!r}; "
+                f"logic={win32gui.SendMessage(logic_hwnd, win32con.CB_GETCURSEL, 0, 0)}; "
+                f"run_visible={win32gui.IsWindowVisible(run_button)}; "
+                f"run_enabled={win32gui.IsWindowEnabled(run_button)}; "
+                f"cancel_visible={win32gui.IsWindowVisible(cancel_button)}"
+            )
+
+        def set_filter_text(control: int, control_id: int, text: str) -> None:
+            # Exercise the same focused edit path a user uses after a search.
+            edit = app.window(handle=control)
+            edit.click_input()
+            win32gui.SendMessage(control, win32con.EM_SETSEL, 0, -1)
+            if text:
+                edit.type_keys(text, with_spaces=True)
+            else:
+                edit.type_keys("{BACKSPACE}")
+            actual = edit.window_text()
+            if actual != text:
+                raise AssertionError(
+                    f"filter control {control_id:#x} did not accept text {text!r}; "
+                    f"actual={actual!r} (length={len(actual)}), "
+                    f"enabled={bool(win32gui.IsWindowEnabled(control))}, "
+                    f"style=0x{win32gui.GetWindowLong(control, win32con.GWL_STYLE):08x}"
+                )
+            deadline = time.time() + 2
+            while time.time() < deadline:
+                stats = visible_child_texts(filter_dialog, "Static")
+                if any("条件を設定して" in item for item in stats):
+                    return
+                time.sleep(0.05)
+            raise AssertionError(
+                f"filter edit change did not invalidate the previous result for {control_id:#x}: "
+                f"{stats!r}"
+            )
+
+        # Verify OR matching, exclude-term precedence, then restore the AND
+        # query used by the editing and clipboard checks below.
+        set_filter_text(filter_edit_hwnd, 0x7CE2, "GUI_SMOKE_SELECTABLE_TOKEN,GUI_SMOKE_BASELINE")
+        win32gui.SendMessage(logic_hwnd, win32con.CB_SETCURSEL, 1, 0)
+        win32gui.SendMessage(filter_hwnd, win32con.WM_COMMAND,
+                             (win32con.CBN_SELCHANGE << 16) | 0x7CE4, logic_hwnd)
+        or_stats = rerun_filter_and_wait(24)
+        set_filter_text(exclude_edit_hwnd, 0x7CE3, "GUI_SMOKE_BASELINE")
+        excluded_stats = rerun_filter_and_wait(1)
+        set_filter_text(exclude_edit_hwnd, 0x7CE3, "")
+        set_filter_text(filter_edit_hwnd, 0x7CE2, "GUI_SMOKE_SELECTABLE_TOKEN,line")
+        win32gui.SendMessage(logic_hwnd, win32con.CB_SETCURSEL, 0, 0)
+        win32gui.SendMessage(filter_hwnd, win32con.WM_COMMAND,
+                             (win32con.CBN_SELCHANGE << 16) | 0x7CE4, logic_hwnd)
+        and_stats = rerun_filter_and_wait(1)
+        record("filter_and_or_exclusion_logic", or_stats=or_stats,
+               exclude_stats=excluded_stats, and_stats=and_stats)
+        mark_button = win32gui.GetDlgItem(filter_hwnd, 0x7CF2)
+        filter_dialog.child_window(handle=mark_button).click_input()
+        deadline = time.time() + 3
+        while time.time() < deadline:
+            mark_status = status_bar_text(window.handle)
+            if "該当行 1 行のマークを設定しました" in mark_status:
+                break
+            time.sleep(0.05)
+        else:
+            raise AssertionError(f"該当行マーク did not mark the filtered source line: {mark_status!r}")
+        filter_dialog.child_window(handle=mark_button).click_input()
+        deadline = time.time() + 3
+        while time.time() < deadline:
+            unmark_status = status_bar_text(window.handle)
+            if "該当行 1 行のマークを解除しました" in unmark_status:
+                break
+            time.sleep(0.05)
+        else:
+            raise AssertionError(f"該当行マーク could not be canceled: {unmark_status!r}")
+        record("filter_matching_line_bookmark_toggle", set_status=mark_status,
+               clear_status=unmark_status, matches=1)
+        # Closing the modeless criteria dialog leaves the filtered source view
+        # active and gives the editor the full window for normal text work.
+        close_dialog = win32gui.GetDlgItem(filter_hwnd, 0x7CED)
+        filter_dialog.child_window(handle=close_dialog).click_input()
+        deadline = time.time() + 3
+        while win32gui.IsWindowVisible(filter_hwnd) and time.time() < deadline:
+            time.sleep(0.05)
+        if win32gui.IsWindowVisible(filter_hwnd):
+            raise AssertionError("closing filter criteria did not return focus to the filtered editor")
+        filter_state_after_close = toolbar_state(filter_toolbar, 0x7CF6)
+        if not filter_state_after_close & 0x01:
+            raise AssertionError("filter toolbar turned off while filtered results were still applied")
+        click_toolbar_button(filter_toolbar, filter_index)
+        deadline = time.time() + 3
+        while not win32gui.IsWindowVisible(filter_hwnd) and time.time() < deadline:
+            time.sleep(0.05)
+        if not win32gui.IsWindowVisible(filter_hwnd):
+            raise AssertionError("toolbar click did not reopen the filter criteria dialog")
+        filter_state_after_reopen = toolbar_state(filter_toolbar, 0x7CF6)
+        if not filter_state_after_reopen & 0x01:
+            raise AssertionError("filter toolbar turned off when its criteria dialog reopened")
+        if (app.window(handle=filter_edit_hwnd).window_text() != "GUI_SMOKE_SELECTABLE_TOKEN,line"
+                or not any("一致 1 行" in text and "表示 1 行" in text
+                           for text in visible_child_texts(filter_dialog, "Static"))):
+            raise AssertionError("reopening the filter dialog changed its criteria or active result")
+        filter_rect = win32gui.GetWindowRect(filter_hwnd)
+        mouse.click(button="left", coords=(filter_rect[2] - 12, filter_rect[1] + 12))
+        deadline = time.time() + 3
+        while win32gui.IsWindowVisible(filter_hwnd) and time.time() < deadline:
+            time.sleep(0.05)
+        if win32gui.IsWindowVisible(filter_hwnd):
+            raise AssertionError("filter title-bar X did not close the criteria dialog")
+        if not toolbar_state(filter_toolbar, 0x7CF6) & 0x01:
+            raise AssertionError("filter toolbar turned off when title-bar X hid the dialog")
+        record("filter_toolbar_reopens_without_reset", preserved_query="GUI_SMOKE_SELECTABLE_TOKEN,line",
+               preserved_matches=1, filtered_editor_persists=True,
+               checked_after_close=bool(filter_state_after_close & 0x01),
+               checked_after_reopen=bool(filter_state_after_reopen & 0x01))
+        # Verify selection and copy against the filtered source view.
+        win32clipboard.OpenClipboard()
+        try:
+            win32clipboard.EmptyClipboard()
+        finally:
+            win32clipboard.CloseClipboard()
+        editor_views: list[int] = []
+        def collect_editor_view(hwnd: int, _context: object) -> bool:
+            if win32gui.GetClassName(hwnd).startswith("SakuraView") and win32gui.IsWindowVisible(hwnd):
+                editor_views.append(hwnd)
+            return True
+
+        win32gui.EnumChildWindows(window.handle, collect_editor_view, None)
+        if not editor_views:
+            raise AssertionError("visible SakuraView editor control was not found")
+        editor_view = max(
+            editor_views,
+            key=lambda hwnd: (win32gui.GetWindowRect(hwnd)[2] - win32gui.GetWindowRect(hwnd)[0])
+            * (win32gui.GetWindowRect(hwnd)[3] - win32gui.GetWindowRect(hwnd)[1]),
+        )
+        view_left, view_top, view_right, view_bottom = win32gui.GetWindowRect(editor_view)
+        # Focus the editor child and select the visible matching line through
+        # its own client coordinates, so the ruler cannot receive the click.
+        editor_control = app.window(handle=editor_view)
+        copy_screen_point = (view_left + 110, view_top + 36)
+        copy_view_point = (110, 36)
+        main_enabled = bool(win32gui.IsWindowEnabled(window.handle))
+        editor_enabled = bool(win32gui.IsWindowEnabled(editor_view))
+        if not main_enabled or not editor_enabled:
+            raise AssertionError(
+                "filtered editor was disabled after closing its criteria dialog: "
+                f"main_enabled={main_enabled}, editor_enabled={editor_enabled}, "
+                f"main={window.handle:#x}, view={editor_view:#x}"
+            )
+        editor_control.set_focus()
+        # Hidden lines are skipped by the editor's filtered layout. Start at
+        # the first visible match and copy its text using the normal shortcut.
+        editor_control.type_keys("^{HOME}")
+        editor_control.type_keys("+{END}")
+        editor_control.type_keys("^c")
+        copied_match = wait_clipboard_text("GUI_SMOKE_SELECTABLE_TOKEN line 09")
+        if copied_match != "GUI_SMOKE_SELECTABLE_TOKEN line 09":
+            raise AssertionError(
+                "could not select and copy source text in the filtered editor: "
+                f"clipboard={copied_match!r}, screen={copy_screen_point}, view_point={copy_view_point}, "
+                f"main_enabled={main_enabled}, editor_enabled={editor_enabled}, "
+                f"view={editor_view:#x}, class={win32gui.GetClassName(editor_view)!r}, "
+                f"rect={(view_left, view_top, view_right, view_bottom)}"
+            )
+        # Editing and pasting into the filtered source is allowed. The stale
+        # filter result is cleared, exposing all rows before the source changes.
+        editor_control.type_keys("^{HOME}")
+        editor_control.type_keys("{END}")
+        win32clipboard.OpenClipboard()
+        try:
+            win32clipboard.EmptyClipboard()
+            win32clipboard.SetClipboardText("\r\nGUI_SMOKE_SELECTABLE_TOKEN line 09", win32con.CF_UNICODETEXT)
+        finally:
+            win32clipboard.CloseClipboard()
+        editor_control.type_keys("^v")
+        pasted_source_text = edited_document.replace(
+            "GUI_SMOKE_SELECTABLE_TOKEN line 09\r\n",
+            "GUI_SMOKE_SELECTABLE_TOKEN line 09\r\nGUI_SMOKE_SELECTABLE_TOKEN line 09\r\n",
+            1,
+        )
+        editor_control.type_keys("+{HOME}")
+        editor_control.type_keys("^c")
+        copied_inserted_line = ""
+        clipboard_deadline = time.time() + 3
+        while time.time() < clipboard_deadline:
+            copied_inserted_line = clipboard_text()
+            if copied_inserted_line.rstrip("\r\n") == "GUI_SMOKE_SELECTABLE_TOKEN line 09":
+                break
+            time.sleep(0.05)
+        if copied_inserted_line.rstrip("\r\n") != "GUI_SMOKE_SELECTABLE_TOKEN line 09":
+            raise AssertionError(
+                "paste into the filtered source did not leave the inserted line selectable: "
+                f"clipboard={copied_inserted_line!r}"
+            )
+        filter_saved = pasted_source_text.encode("ascii")
+        # Select and copy one row again for the separate-document paste check.
+        editor_control.type_keys("^{HOME}")
+        editor_control.type_keys("{DOWN 8}")
+        editor_control.type_keys("{HOME}+{END}")
+        editor_control.type_keys("^c")
+        copied_match = wait_clipboard_text("GUI_SMOKE_SELECTABLE_TOKEN line 09")
+        if copied_match != "GUI_SMOKE_SELECTABLE_TOKEN line 09":
+            raise AssertionError(f"copy after editing in filter mode failed: {copied_match!r}")
+        # Paste the copied row into a separate document and ensure the source
+        # file remains untouched until Ctrl+S is explicitly invoked.
+        # Sakura opens a new document in a separate editor process. Dispatch
+        # the native command, then find that new top-level window globally;
+        # the Application object is attached only to the original process.
+        desktop = Desktop(backend="win32")
+        existing_windows = {
+            candidate.handle for candidate in desktop.windows()
+            if candidate.is_visible() and candidate.is_enabled()
+        }
+        win32gui.SendMessage(window.handle, win32con.WM_COMMAND, 30101, 0)  # F_FILENEW
+        deadline = time.time() + 10
+        new_window_handle = None
+        while time.time() < deadline:
+            for candidate in desktop.windows():
+                if (candidate.handle not in existing_windows and candidate.is_visible()
+                        and candidate.is_enabled()
+                        and candidate.class_name() == window.class_name()
+                        and sample.name.casefold() not in candidate.window_text().casefold()):
+                    new_window_handle = candidate.handle
+                    break
+            if new_window_handle is not None:
+                break
+            time.sleep(0.1)
+        if new_window_handle is None:
+            raise AssertionError("F_FILENEW did not open a separate Sakura editor window")
+        paste_window = desktop.window(handle=new_window_handle)
+        paste_window.set_focus()
+        new_editor_views: list[int] = []
+        def collect_new_editor_view(hwnd: int, _context: object) -> bool:
+            if win32gui.GetClassName(hwnd).startswith("SakuraView") and win32gui.IsWindowVisible(hwnd):
+                new_editor_views.append(hwnd)
+            return True
+
+        win32gui.EnumChildWindows(paste_window.handle, collect_new_editor_view, None)
+        if not new_editor_views:
+            raise AssertionError("new Sakura document did not expose a visible editor control")
+        new_editor_control = desktop.window(handle=new_editor_views[0])
+        new_editor_control.set_focus()
+        win32gui.SendMessage(paste_window.handle, win32con.WM_COMMAND, 30604, 0)  # F_PASTE
+        copy_entire_document(paste_window.handle, new_editor_control)
+        pasted_text = wait_clipboard_text(copied_match)
+        if pasted_text != copied_match:
+            raise AssertionError(f"pasting the filtered result into a new document failed: {pasted_text!r}")
+        paste_window.capture_as_image().save(output / "04-filter-copy-pasted-new-document.png")
+        if sample.read_bytes() != original:
+            raise AssertionError("copying a filtered result changed the original file")
+        window.set_focus()
+        click_toolbar_button(filter_toolbar, filter_index)
+        deadline = time.time() + 3
+        while not win32gui.IsWindowVisible(filter_hwnd) and time.time() < deadline:
+            time.sleep(0.05)
+        if not win32gui.IsWindowVisible(filter_hwnd):
+            raise AssertionError("filter toolbar did not reopen after opening a new document")
+        run_rect = win32gui.GetWindowRect(run_button)
+        mouse.click(button="left", coords=((run_rect[0] + run_rect[2]) // 2, (run_rect[1] + run_rect[3]) // 2))
+        deadline = time.time() + 10
+        refilter_stats: list[str] = []
+        while time.time() < deadline:
+            refilter_stats = visible_child_texts(filter_dialog, "Static")
+            if (any("一致 2 行" in text and "表示 2 行" in text for text in refilter_stats)
+                    and win32gui.GetWindowText(run_button) == "検索実行"
+                    and not win32gui.IsWindowVisible(cancel_button)):
+                break
+            time.sleep(0.2)
+        else:
+            raise AssertionError(f"filter rerun after copy/paste failed: {refilter_stats!r}")
+        record("filtered_source_edit_copy_paste_and_rerun", selected_and_copied=copied_match,
+               pasted_text=pasted_text, copy_paste_into_source=True,
+               rerun_matches_after_edit=2, original_file_unchanged=sample.read_bytes() == original)
+        filter_inputs = [
+            child for child in filter_dialog.descendants()
+            if child.class_name() == "Edit" and child.is_visible()
+            and child.window_text() == "GUI_SMOKE_SELECTABLE_TOKEN,line"
+        ]
+        if len(filter_inputs) != 1:
+            raise AssertionError(
+                "could not uniquely identify the live-filter query edit before testing Ctrl+S: "
+                f"visible edit texts={visible_child_texts(filter_dialog, 'Edit')!r}"
+            )
+        if sample.read_bytes() != original:
+            raise AssertionError("activating and using the live filter changed the source document")
+        filter_inputs[0].click_input()
+        time.sleep(0.1)
+        filter_inputs[0].type_keys("^s")
+        deadline = time.time() + 10
+        while sample.read_bytes() != filter_saved and time.time() < deadline:
+            time.sleep(0.2)
+        if sample.read_bytes() != filter_saved:
+            raise AssertionError(
+                "Ctrl+S while filtering did not save the complete original document: "
+                f"expected {filter_saved!r}, got {sample.read_bytes()!r}"
+            )
+        window.capture_as_image().save(output / "04-filter-results.png")
+        filter_control = toolbar_button(window, 0x7CF6)
+        if filter_control is None:
+            raise AssertionError("real-time filter toolbar button disappeared while filtering")
+        filter_toolbar, filter_index = filter_control
+        click_toolbar_button(filter_toolbar, filter_index)
+        if not win32gui.IsWindowVisible(filter_hwnd):
+            raise AssertionError("filter toolbar did not open the criteria dialog")
+        clear_button = win32gui.GetDlgItem(filter_hwnd, 0x7CEC)
+        filter_dialog.child_window(handle=clear_button).click_input()
+        deadline = time.time() + 3
+        while time.time() < deadline:
+            clear_stats = visible_child_texts(filter_dialog, "Static")
+            if any("条件を設定して" in text for text in clear_stats):
+                break
+            time.sleep(0.05)
+        else:
+            raise AssertionError(f"filter Clear did not restore the full source view: {clear_stats!r}")
+        if toolbar_state(filter_toolbar, 0x7CF6) & 0x01:
+            raise AssertionError("filter toolbar stayed checked after Clear restored the full source")
+        filter_dialog.child_window(handle=close_dialog).click_input()
+        if win32gui.IsWindowVisible(filter_hwnd):
+            raise AssertionError("filter criteria dialog did not close after clearing")
+        filter_off = window.capture_as_image()
+        filter_off.save(output / "05-filter-cleared-source.png")
+        window.click_input(coords=(100, 92))
+        window.type_keys("{HOME}+{END}")
+        window.type_keys("^c")
+        first_line = wait_clipboard_text("GUI_SMOKE_BASELINE line 01")
+        window.type_keys("^{END}")
+        window.type_keys("^v")
+        copy_entire_document(window.handle, editor_control)
+        restored_document = clipboard_text()
+        expected_after_closed_filter = filter_saved.decode("ascii") + first_line
+        if restored_document != expected_after_closed_filter:
+            raise AssertionError(
+                "copy/paste after closing the filter changed unexpected source text: "
+                f"expected {len(expected_after_closed_filter)} characters, copied {len(restored_document)}"
+            )
+        if first_line != "GUI_SMOKE_BASELINE line 01":
+            raise AssertionError(f"copy after closing filter returned unexpected text: {first_line!r}")
+        filter_saved = expected_after_closed_filter.encode("ascii")
+        window.type_keys("^s")
+        deadline = time.time() + 10
+        while sample.read_bytes() != filter_saved and time.time() < deadline:
+            time.sleep(0.1)
+        if sample.read_bytes() != filter_saved:
+            raise AssertionError("post-filter paste was not saved as part of the complete document")
+        if not window.is_visible():
+            raise AssertionError("menu/toolbar input left the main window unavailable")
+        record("source_view_filter_copy_paste_and_ctrl_s_save_full_document", expected_bytes=len(filter_saved),
+               editor_pixel_delta=editor_delta,
+               focused_filter_edit=filter_inputs[0].handle)
+
+        # Set custom word boundaries explicitly so this scenario is independent
+        # of runner profile defaults, and enable automatic same-word highlighting.
+        window.menu_select("Option->Common Settings")
+        settings = app.window(title="Common Setting")
+        settings.wait("visible enabled", timeout=15)
+        word_chars = select_settings_control(settings, 1742, "Edit")
+        auto_marker = select_settings_control(settings, 1741, "Button")
+        original_word_chars = word_chars.window_text()
+        original_auto_marker = int(auto_marker.get_check_state())
+        word_chars.set_edit_text("_-")
+        if original_auto_marker != 1:
+            auto_marker.click()
+        settings.child_window(control_id=1, class_name="Button").click()
+        settings.wait_not("visible", timeout=10)
+
+        # Exercise actual mouse input against the editor's client area.
+        # The earlier filtered-paste scenarios add a duplicate token row, so
+        # the original hyphenated sample remains on row 10.
+        window.double_click_input(coords=(90, 237))
+        window.type_keys("^c")
+        hyphen_word = clipboard_text()
+        if hyphen_word != "GUI-SMOKE-HYPHEN":
+            raise AssertionError(f"custom hyphen boundary split a word: {hyphen_word!r}")
+
+        window.double_click_input(coords=(90, 260))
+        window.type_keys("^c")
+        underscore_word = clipboard_text()
+        if underscore_word != "GUI_SMOKE_BASELINE":
+            raise AssertionError(f"custom underscore boundary split a word: {underscore_word!r}")
+        window.click_input(coords=(90, 260))
+        window.right_click_input(coords=(90, 260))
+        time.sleep(0.2)
+        window.capture_as_image().save(output / "06-context-menu.png")
+        window.type_keys("{ESC}")
+        window.double_click_input(coords=(90, 260))
+        window.drag_mouse_input(src=(60, 260), dst=(160, 260))
+        window.type_keys("^c")
+        selected_text = clipboard_text()
+        selection_image = window.capture_as_image()
+        selection_image.save(output / "07-mouse-selection.png")
+        if selected_text != "GUI_SMOKE_BASELINE":
+            raise AssertionError(f"mouse drag did not select the intended full word: {selected_text!r}")
+        deadline = time.time() + 3
+        mouse_selection_status = status_bar_text(hwnd)
+        while "合計 24 件" not in mouse_selection_status and time.time() < deadline:
+            time.sleep(0.05)
+            mouse_selection_status = status_bar_text(hwnd)
+        if "合計 24 件" not in mouse_selection_status:
+            raise AssertionError(f"mouse selection did not show the 24 matching occurrences: {mouse_selection_status!r}")
+        window.capture_as_image().save(output / "07-mouse-selection-occurrence-count.png")
+
+        # Select the current line with the keyboard and ensure the count follows
+        # keyboard-created selections too, including subsequent paint refreshes.
+        window.click_input(coords=(200, 260))
+        window.type_keys("{HOME}+{END}")
+        deadline = time.time() + 3
+        keyboard_selection_status = status_bar_text(hwnd)
+        while "合計 1 件" not in keyboard_selection_status and time.time() < deadline:
+            time.sleep(0.05)
+            keyboard_selection_status = status_bar_text(hwnd)
+        if "合計 1 件" not in keyboard_selection_status:
+            raise AssertionError(f"keyboard selection did not show its occurrence count: {keyboard_selection_status!r}")
+        window.capture_as_image().save(output / "07-keyboard-selection-occurrence-count.png")
+        marker_crop = selection_image.convert("RGB").crop((32, 90, 210, 108))
+        pale_sky_blue_marker_pixels = sum(
+            1 for red, green, blue in marker_crop.getdata()
+            if blue >= 240 and blue - red >= 40 and blue - green >= 15
+        )
+        if pale_sky_blue_marker_pixels < 12:
+            raise AssertionError(
+                "automatic same-word highlighting was not pale sky blue in the real editor screenshot: "
+                f"pale sky blue marker pixels={pale_sky_blue_marker_pixels}"
+            )
+
+        # Add the selected word through the actual editor context menu and
+        # verify that its fixed-marker toolbar button becomes visible at once.
+        window.double_click_input(coords=(90, 242))
+        window.type_keys("^c")
+        selected_for_fixed_marker = clipboard_text()
+        if selected_for_fixed_marker != "GUI-SMOKE-HYPHEN":
+            raise AssertionError(
+                f"context-menu marker setup selected unexpected text: {selected_for_fixed_marker!r}"
+            )
+        window.right_click_input(coords=(90, 242))
+        popup_deadline = time.time() + 3
+        popup = 0
+        while time.time() < popup_deadline:
+            popup = win32gui.FindWindow("#32768", None)
+            if popup and win32gui.IsWindowVisible(popup):
+                break
+            time.sleep(0.05)
+        if not popup or not win32gui.IsWindowVisible(popup):
+            raise AssertionError("right-clicking the selected word did not open the editor context menu")
+        popup_menu = int(win32gui.SendMessage(popup, 0x01E1, 0, 0))  # MN_GETHMENU
+        marker_menu_index = next((
+            index for index in range(win32gui.GetMenuItemCount(popup_menu))
+            if menu_item_text(popup_menu, index) == "選択語を固定マーカーに追加"
+        ), -1) if popup_menu else -1
+        if marker_menu_index < 0:
+            raise AssertionError("editor context menu did not contain the fixed-marker command")
+        root_marker_index = next((
+            index for index in range(win32gui.GetMenuItemCount(popup_menu))
+            if menu_item_text(popup_menu, index) == "マーカー"
+        ), -1) if popup_menu else -1
+        if root_marker_index < 0:
+            raise AssertionError("editor context menu did not contain the Marker submenu")
+        empty_marker_menu = win32gui.GetSubMenu(popup_menu, root_marker_index)
+        if not empty_marker_menu or win32gui.GetMenuItemCount(empty_marker_menu) == 0:
+            raise AssertionError("empty Marker submenu disappeared instead of showing its empty-state item")
+        add_command_state = win32gui.GetMenuState(popup_menu, 2060, win32con.MF_BYCOMMAND)
+        if add_command_state == -1 or add_command_state & win32con.MF_GRAYED:
+            raise AssertionError(
+                "the Marker add command is disabled in the editor context menu: "
+                f"state={add_command_state:#x}"
+            )
+        click_menu_position(window.handle, popup_menu, marker_menu_index)
+        marker_deadline = time.time() + 3
+        marker_control = toolbar_button(window, 0x7D00)
+        while time.time() < marker_deadline and (
+            marker_control is None or toolbar_state(marker_control[0], 0x7D00) & 0x08
+        ):
+            time.sleep(0.05)
+            marker_control = toolbar_button(window, 0x7D00)
+        if marker_control is None or toolbar_state(marker_control[0], 0x7D00) & 0x08:
+            raise AssertionError(
+                "adding a selected word from the right-click menu did not show its fixed Marker button"
+            )
+        marker_rect = marker_control[0].button(marker_control[1]).rectangle()
+        if marker_rect.right <= marker_rect.left or marker_rect.bottom <= marker_rect.top:
+            raise AssertionError("fixed Marker toolbar control has no visible rectangle after adding a word")
+        marker_toolbar_rect = marker_control[0].button(marker_control[1]).rectangle()
+        toolbar_left, toolbar_top, toolbar_right, toolbar_bottom = win32gui.GetWindowRect(marker_control[0].handle)
+        if (0 <= marker_toolbar_rect.left < marker_toolbar_rect.right <= toolbar_right - toolbar_left and
+                0 <= marker_toolbar_rect.top < marker_toolbar_rect.bottom <= toolbar_bottom - toolbar_top):
+            marker_box = (toolbar_left + marker_toolbar_rect.left, toolbar_top + marker_toolbar_rect.top,
+                          toolbar_left + marker_toolbar_rect.right, toolbar_top + marker_toolbar_rect.bottom)
+        else:
+            marker_box = (marker_toolbar_rect.left, marker_toolbar_rect.top,
+                          marker_toolbar_rect.right, marker_toolbar_rect.bottom)
+        marker_label_pixels = 0
+        marker_toolbar_image = ImageGrab.grab().convert("RGB")
+        marker_deadline = time.time() + 3
+        while time.time() < marker_deadline:
+            marker_toolbar_image = ImageGrab.grab().convert("RGB")
+            marker_crop = marker_toolbar_image.crop(marker_box)
+            marker_label_pixels = sum(
+                1 for red, green, blue in marker_crop.getdata()
+                if max(red, green, blue) < 180
+            )
+            if marker_label_pixels >= 8:
+                break
+            time.sleep(0.05)
+        marker_toolbar_image.crop(marker_box).save(output / "07-fixed-marker-toolbar-button.png")
+        if marker_label_pixels < 8:
+            raise AssertionError(
+                "the added fixed Marker toolbar button has no visible text or image: "
+                f"dark_pixels={marker_label_pixels}, rectangle={marker_box!r}"
+            )
+        record("context_menu_fixed_marker_appears_in_toolbar", marker_command="0x7D00",
+               selected_word=selected_for_fixed_marker, visible_dark_pixels=marker_label_pixels)
+
+        marker_color_before = marker_swatch_color(marker_control[0], marker_control[1])
+        marker_rect_before_color_change = right_click_toolbar_button(marker_control[0], marker_control[1])
+        marker_color_deadline = time.time() + 3
+        marker_color_after = marker_color_before
+        while time.time() < marker_color_deadline:
+            time.sleep(0.05)
+            marker_color_after = marker_swatch_color(marker_control[0], marker_control[1])
+            if marker_color_after != marker_color_before:
+                break
+        marker_rect_after_color_change = marker_control[0].button(marker_control[1]).rectangle()
+        toolbar_left, toolbar_top, toolbar_right, toolbar_bottom = win32gui.GetWindowRect(marker_control[0].handle)
+        if (0 <= marker_rect_after_color_change.left < marker_rect_after_color_change.right <= toolbar_right - toolbar_left and
+                0 <= marker_rect_after_color_change.top < marker_rect_after_color_change.bottom <= toolbar_bottom - toolbar_top):
+            marker_rect_after_color_change = (
+                toolbar_left + marker_rect_after_color_change.left,
+                toolbar_top + marker_rect_after_color_change.top,
+                toolbar_left + marker_rect_after_color_change.right,
+                toolbar_top + marker_rect_after_color_change.bottom,
+            )
+        else:
+            marker_rect_after_color_change = (
+                marker_rect_after_color_change.left, marker_rect_after_color_change.top,
+                marker_rect_after_color_change.right, marker_rect_after_color_change.bottom,
+            )
+        if marker_color_after == marker_color_before:
+            raise AssertionError(
+                "right-clicking a fixed Marker color label did not change its swatch: "
+                f"before={marker_color_before!r}, after={marker_color_after!r}"
+            )
+        if marker_rect_after_color_change != marker_rect_before_color_change:
+            raise AssertionError(
+                "fixed Marker toolbar button moved while changing its color: "
+                f"before={marker_rect_before_color_change!r}, after={marker_rect_after_color_change!r}"
+            )
+        record("right_click_marker_label_changes_color_without_moving_toolbar",
+               before_rgb=list(marker_color_before), after_rgb=list(marker_color_after),
+               button_rect=marker_rect_after_color_change)
+
+        # Adding an already registered word is idempotent; it must not remove
+        # the marker or make its submenu entries disappear.
+        window.right_click_input(coords=(90, 242))
+        popup_deadline = time.time() + 3
+        popup = 0
+        while time.time() < popup_deadline:
+            popup = win32gui.FindWindow("#32768", None)
+            if popup and win32gui.IsWindowVisible(popup):
+                break
+            time.sleep(0.05)
+        if not popup or not win32gui.IsWindowVisible(popup):
+            raise AssertionError("reopening the right-click menu after adding a Marker failed")
+        popup_menu = int(win32gui.SendMessage(popup, 0x01E1, 0, 0))
+        root_marker_index = next((
+            index for index in range(win32gui.GetMenuItemCount(popup_menu))
+            if menu_item_text(popup_menu, index) == "マーカー"
+        ), -1) if popup_menu else -1
+        marker_menu = win32gui.GetSubMenu(popup_menu, root_marker_index) if root_marker_index >= 0 else 0
+        marker_submenu_index = next((
+            index for index in range(win32gui.GetMenuItemCount(marker_menu))
+            if menu_item_text(marker_menu, index).startswith("色変更：GUI-SMOKE-HYPHEN")
+        ), -1) if marker_menu else -1
+        per_marker_menu = win32gui.GetSubMenu(marker_menu, marker_submenu_index) if marker_submenu_index >= 0 else 0
+        per_marker_items = [menu_item_text(per_marker_menu, index)
+                            for index in range(win32gui.GetMenuItemCount(per_marker_menu))] if per_marker_menu else []
+        if ("解除" not in per_marker_items or "次の色に変更" not in per_marker_items or
+                "色を選択..." not in per_marker_items):
+            raise AssertionError(
+                "Marker submenu actions disappeared after adding a word: "
+                f"items={per_marker_items!r}"
+            )
+        add_again_index = next((
+            index for index in range(win32gui.GetMenuItemCount(popup_menu))
+            if menu_item_text(popup_menu, index) == "選択語を固定マーカーに追加"
+        ), -1)
+        if add_again_index < 0:
+            raise AssertionError("the idempotent Marker add command disappeared from the context menu")
+        click_menu_position(window.handle, popup_menu, add_again_index)
+        time.sleep(0.3)
+        marker_control = toolbar_button(window, 0x7D00)
+        if marker_control is None or toolbar_state(marker_control[0], 0x7D00) & 0x08:
+            raise AssertionError("adding the same fixed Marker twice removed or hid its toolbar button")
+        window.type_keys("{ESC}")
+        record("fixed_marker_submenu_actions_remain_after_add", marker_word=selected_for_fixed_marker,
+               submenu_items=per_marker_items)
+
+        # Restore the runner's original values after proving the feature.
+        window.menu_select("Option->Common Settings")
+        settings = app.window(title="Common Setting")
+        settings.wait("visible enabled", timeout=15)
+        word_chars = select_settings_control(settings, 1742, "Edit")
+        auto_marker = select_settings_control(settings, 1741, "Button")
+        word_chars.set_edit_text(original_word_chars)
+        if int(auto_marker.get_check_state()) != original_auto_marker:
+            auto_marker.click()
+        settings.child_window(control_id=1, class_name="Button").click()
+        settings.wait_not("visible", timeout=10)
+        record(
+            "custom_word_boundaries_and_automatic_same_word_highlight",
+            configured_word_chars="_-",
+            hyphen_double_click=hyphen_word,
+            underscore_double_click=underscore_word,
+            dragged_text=selected_text,
+            pale_sky_blue_marker_pixels=pale_sky_blue_marker_pixels,
+            original_values_restored=True,
+        )
+
+        window.set_focus()
+        window.type_keys("^{END}")
+        window.type_keys("GUI_SMOKE_EDITED", with_spaces=True)
+        window.type_keys("^s")
+        deadline = time.time() + 10
+        edited = sample.read_bytes()
+        while b"GUI_SMOKE_EDITED" not in edited and time.time() < deadline:
+            time.sleep(0.2)
+            edited = sample.read_bytes()
+        if b"GUI_SMOKE_EDITED" not in edited:
+            raise AssertionError("keyboard input and Ctrl+S did not update the opened file")
+        if edited != filter_saved + b"GUI_SMOKE_EDITED":
+            raise AssertionError(f"keyboard edit changed unexpected source bytes: {edited!r}")
+        window.capture_as_image().save(output / "08-edited.png")
+        record("keyboard_edit_and_save", saved_bytes=len(edited))
+
+        undo_count = 0
+        undone = sample.read_bytes()
+        for _ in range(len(b"GUI_SMOKE_EDITED") + 2):
+            if undone == filter_saved:
+                break
+            previous = undone
+            window.type_keys("^z")
+            window.type_keys("^s")
+            time.sleep(0.15)
+            undone = sample.read_bytes()
+            undo_count += 1
+            if not undone.startswith(filter_saved) or len(undone) >= len(previous):
+                raise AssertionError(f"Ctrl+Z did not progressively undo the appended text: {undone!r}")
+        if undone != filter_saved:
+            raise AssertionError(f"bounded Ctrl+Z sequence did not restore original bytes: {undone!r}")
+        window.capture_as_image().save(output / "09-undo.png")
+        record("undo_and_save", undo_steps=undo_count)
+
+        for _ in range(undo_count):
+            previous = sample.read_bytes()
+            window.type_keys("^y")
+            window.type_keys("^s")
+            time.sleep(0.15)
+            redone = sample.read_bytes()
+            if not redone.startswith(previous) or len(redone) <= len(previous):
+                raise AssertionError(f"Ctrl+Y did not progressively redo the text: {redone!r}")
+        redone = sample.read_bytes()
+        if redone != filter_saved + b"GUI_SMOKE_EDITED":
+            raise AssertionError(f"bounded Ctrl+Y sequence did not restore the edited text: {redone!r}")
+        window.capture_as_image().save(output / "10-redo.png")
+        record("redo_and_save", redo_steps=undo_count)
+
+        window.close()
+        app.wait_for_process_exit(timeout=20)
+        record("close_application")
+
+        app = Application(backend="win32").start(
+            f'"{exe}" "{sample}"', timeout=30
+        )
+        window = app.top_window()
+        window.wait("visible enabled", timeout=45)
+        window.set_focus()
+        restarted = window.capture_as_image()
+        restarted.save(output / "11-restart.png")
+        if b"GUI_SMOKE_EDITED" not in sample.read_bytes():
+            raise AssertionError("saved document content was not preserved after restart")
+        record("restart_and_reopen_saved_document", screenshot_size=list(restarted.size))
+        window.close()
+        app.wait_for_process_exit(timeout=20)
+        record("close_after_restart")
+
+        curl_sample = output / "gui-smoke.curl"
+        curl_source = (
+            '{TextField value = "ok"}\r\n'
+            '{TextFeld value = "x"}\r\n'
+            "{call (value]}\r\n"
+        )
+        curl_sample.write_text(curl_source, encoding="ascii", newline="")
+        app = Application(backend="win32").start(
+            f'"{exe}" "{curl_sample}"', timeout=30
+        )
+        window = app.top_window()
+        window.wait("visible enabled", timeout=45)
+        deadline = time.time() + 10
+        while curl_sample.name.casefold() not in window.window_text().casefold() and time.time() < deadline:
+            time.sleep(0.2)
+            window = app.top_window()
+        if curl_sample.name.casefold() not in window.window_text().casefold():
+            raise AssertionError(f"Sakura did not open the Curl fixture: {window.window_text()!r}")
+        window.set_focus()
+        window.maximize()
+        time.sleep(0.5)
+        curl_open_image = window.capture_as_image()
+        curl_open_image.save(output / "12-curl-open.png")
+        curl_control = toolbar_button(window, 0x7CFF)
+        if curl_control is None:
+            raise AssertionError("Curl real-time syntax toolbar button was not found")
+        curl_toolbar, curl_index = curl_control
+        curl_state_before = toolbar_state(curl_toolbar, 0x7CFF)
+        if not curl_state_before & 0x01:
+            if not curl_state_before & 0x04:
+                raise AssertionError(f"Curl toolbar button is natively disabled: TB_GETSTATE=0x{curl_state_before:02x}")
+            click_toolbar_button(curl_toolbar, curl_index)
+        deadline = time.time() + 10
+        curl_state_after = toolbar_state(curl_toolbar, 0x7CFF)
+        while not curl_state_after & 0x01 and time.time() < deadline:
+            time.sleep(0.2)
+            curl_state_after = toolbar_state(curl_toolbar, 0x7CFF)
+        if not curl_state_after & 0x01:
+            raise AssertionError(
+                "Curl real-time syntax toolbar did not become checked after mouse click: "
+                f"TB_GETSTATE before=0x{curl_state_before:02x}, after=0x{curl_state_after:02x}, "
+                f"item_rect={curl_toolbar.button(curl_index).rectangle()}, "
+                f"toolbar_rect={win32gui.GetWindowRect(curl_toolbar.handle)}"
+            )
+        deadline = time.time() + 10
+        error_lists = [
+            child for child in window.descendants()
+            if child.class_name() == "SysListView32" and child.is_visible()
+        ]
+        while not error_lists and time.time() < deadline:
+            time.sleep(0.2)
+            error_lists = [
+                child for child in window.descendants()
+                if child.class_name() == "SysListView32" and child.is_visible()
+            ]
+        toolbar_error_rows = int(error_lists[0].send_message(0x1004)) if error_lists else 0
+        manual_error_rows = 0
+        if toolbar_error_rows == 0:
+            # Diagnostic only: distinguish a toolbar notification failure from
+            # a document/type/configuration problem without treating it as pass.
+            window.send_message(0x111, 31571, 0)  # WM_COMMAND / F_CURL_SYNTAX_RUN
+            deadline = time.time() + 10
+            while time.time() < deadline:
+                error_lists = [
+                    child for child in window.descendants()
+                    if child.class_name() == "SysListView32" and child.is_visible()
+                ]
+                if error_lists:
+                    manual_error_rows = int(error_lists[0].send_message(0x1004))
+                    break
+                time.sleep(0.2)
+        curl_syntax_image = window.capture_as_image()
+        curl_syntax_image.save(output / "13-curl-realtime-syntax.png")
+        if toolbar_error_rows < 2:
+            raise AssertionError(
+                "Curl real-time syntax did not show the expected two diagnostics: "
+                f"toolbar_rows={toolbar_error_rows}, manual_command_rows={manual_error_rows}, "
+                f"TB_GETSTATE before=0x{curl_state_before:02x}, after=0x{curl_state_after:02x}, "
+                f"toolbar_hwnd={curl_toolbar.handle}, toolbar_rect={win32gui.GetWindowRect(curl_toolbar.handle)}"
+            )
+        record("curl_live_syntax_diagnostic_list", toolbar_checked=bool(curl_state_after & 0x01),
+               diagnostic_rows=toolbar_error_rows)
+
+        rainbow_control = toolbar_button(window, 0x7CFD)
+        if rainbow_control is None:
+            raise AssertionError("rainbow bracket toolbar button was not present")
+        rainbow_toolbar, rainbow_index = rainbow_control
+        rainbow_state = toolbar_state(rainbow_toolbar, 0x7CFD)
+        if not rainbow_state & 0x01:
+            if not rainbow_state & 0x04:
+                raise AssertionError(f"Rainbow toolbar button is natively disabled: TB_GETSTATE=0x{rainbow_state:02x}")
+            click_toolbar_button(rainbow_toolbar, rainbow_index)
+            time.sleep(0.5)
+            rainbow_state = toolbar_state(rainbow_toolbar, 0x7CFD)
+        if not rainbow_state & 0x01:
+            raise AssertionError("rainbow bracket toolbar did not become checked after mouse click")
+        rainbow_image = window.capture_as_image()
+        rainbow_image.save(output / "14-rainbow-brackets.png")
+        bracket_pixels = [
+            rainbow_image.convert("RGB").crop(box).getdata()
+            for box in ((32, 90, 48, 108), (186, 90, 202, 108))
+        ]
+        saturated_bracket_pixels = sum(
+            1 for pixels in bracket_pixels for red, green, blue in pixels
+            if max(red, green, blue) - min(red, green, blue) >= 80
+        )
+        if saturated_bracket_pixels < 4:
+            raise AssertionError(
+                "rainbow bracket colors were not visible on the real Curl source screenshot: "
+                f"saturated pixels={saturated_bracket_pixels}"
+            )
+        record("rainbow_bracket_toolbar_and_color_pixels", toolbar_checked=bool(rainbow_state & 0x01),
+               saturated_bracket_pixels=saturated_bracket_pixels)
+        window.close()
+        app.wait_for_process_exit(timeout=20)
+        record("close_curl_test_application")
+
+        bracket_sample = output / "gui-smoke-bracket-box.cpp"
+        bracket_sample.write_bytes(b"()\r\n()\r\nx\r\n")
+        app = Application(backend="win32").start(f'"{exe}" "{bracket_sample}"', timeout=30)
+        window = app.top_window()
+        window.wait("visible enabled", timeout=45)
+        deadline = time.time() + 10
+        while bracket_sample.name.casefold() not in window.window_text().casefold() and time.time() < deadline:
+            time.sleep(0.2)
+            window = app.top_window()
+        if bracket_sample.name.casefold() not in window.window_text().casefold():
+            raise AssertionError(f"Sakura did not open the bracket-box fixture: {window.window_text()!r}")
+        window.set_focus()
+        window.maximize()
+        bracket_control = toolbar_button(window, 0x7CFD)
+        if bracket_control is None:
+            raise AssertionError("rainbow bracket toolbar button was not present for the paired-box test")
+        bracket_toolbar, bracket_index = bracket_control
+        if not (toolbar_state(bracket_toolbar, 0x7CFD) & 0x01):
+            click_toolbar_button(bracket_toolbar, bracket_index)
+        time.sleep(0.3)
+        window.click_input(coords=(44, 124))  # Move to a line with no brackets for the baseline.
+        window.type_keys("{HOME}")
+        time.sleep(0.2)
+        bracket_box_baseline = window.capture_as_image()
+        window.click_input(coords=(44, 92))  # First line's closing parenthesis.
+        time.sleep(0.3)
+        first_pair_image = window.capture_as_image()
+        window.click_input(coords=(44, 108))  # Second line's closing parenthesis.
+        time.sleep(0.3)
+        second_pair_image = window.capture_as_image()
+        first_pair_box = (28, 88, 46, 110)
+        second_pair_box = (28, 104, 46, 126)
+
+        def black_frame_pixels(image, box):
+            return sum(
+                1 for red, green, blue in image.convert("RGB").crop(box).getdata()
+                if max(red, green, blue) < 40
+            )
+
+        baseline_first_black = black_frame_pixels(bracket_box_baseline, first_pair_box)
+        baseline_second_black = black_frame_pixels(bracket_box_baseline, second_pair_box)
+        first_box_activation = black_frame_pixels(first_pair_image, first_pair_box) - baseline_first_black
+        second_box_activation = black_frame_pixels(second_pair_image, second_pair_box) - baseline_second_black
+        stale_first_box_pixels = black_frame_pixels(second_pair_image, first_pair_box) - baseline_first_black
+        if first_box_activation < 8 or second_box_activation < 8:
+            raise AssertionError(
+                "clicking each parenthesis did not visibly frame its matching half: "
+                f"new black border pixels: first={first_box_activation}, second={second_box_activation}"
+            )
+        stale_pixel_limit = max(3, int(first_box_activation * 0.15))
+        if stale_first_box_pixels > stale_pixel_limit:
+            raise AssertionError(
+                "the previous parenthesis frame remained after switching to another pair: "
+                f"old black border pixels={stale_first_box_pixels}, "
+                f"original active-frame pixels={first_box_activation}, "
+                f"allowed residual={stale_pixel_limit}"
+            )
+        record("only_latest_rainbow_bracket_pair_is_framed",
+               first_pair_frame_pixels=first_box_activation,
+               second_pair_frame_pixels=second_box_activation,
+               stale_first_frame_pixels=stale_first_box_pixels)
+        window.close()
+        app.wait_for_process_exit(timeout=20)
+        record("close_bracket_box_test_application")
+
+        fold_sample = output / "gui-smoke-fold.cpp"
+        fold_original = (
+            "int main() {\r\n"
+            "    int value = 1;\r\n"
+            "    if (value) {\r\n"
+            "        value = 2;\r\n"
+            "    }\r\n"
+            "    return value;\r\n"
+            "}\r\n"
+        ).encode("ascii")
+        fold_sample.write_bytes(fold_original)
+        app = Application(backend="win32").start(f'"{exe}" "{fold_sample}"', timeout=30)
+        window = app.top_window()
+        window.wait("visible enabled", timeout=45)
+        deadline = time.time() + 10
+        while fold_sample.name.casefold() not in window.window_text().casefold() and time.time() < deadline:
+            time.sleep(0.2)
+            window = app.top_window()
+        if fold_sample.name.casefold() not in window.window_text().casefold():
+            raise AssertionError(f"Sakura did not open the code-fold fixture: {window.window_text()!r}")
+        multicursor_control = toolbar_button(window, 0x7CDC)  # retired toolbar command ID
+        if multicursor_control is not None:
+            raise AssertionError("multi-cursor toolbar button should be removed")
+        record("multi_cursor_toolbar_button_removed")
+        # Folding is intentionally disabled by default; enable it explicitly
+        # here so this integration case tests folding with rainbow brackets.
+        window.set_focus()
+        time.sleep(0.3)
+        window.maximize()
+        window.click_input(coords=(90, 92))
+        fold_control = toolbar_button(window, 0x7CF5)  # CODEFOLD_BUTTON
+        if fold_control is None:
+            raise AssertionError("code-fold toolbar button was not found")
+        fold_toolbar, fold_index = fold_control
+        if not (toolbar_state(fold_toolbar, 0x7CF5) & 0x04):
+            raise AssertionError("折りたたみ toolbar action is disabled while folding is at its default-off state")
+        fold_initial = window.capture_as_image()
+        fold_initial.save(output / "15-fold-feature-before-toggle.png")
+        click_toolbar_button(fold_toolbar, fold_index)
+        time.sleep(0.3)
+        # Restore the same editor focus/caret position before comparing. The
+        # toolbar command temporarily takes focus, which changes caret paint.
+        window.click_input(coords=(90, 92))
+        time.sleep(0.2)
+        fold_first_click = window.capture_as_image()
+        fold_first_click.save(output / "15-fold-feature-after-toggle.png")
+        if not (toolbar_state(fold_toolbar, 0x7CF5) & 0x01):
+            raise AssertionError("折りたたみ toolbar button did not stay sunken after enabling folding")
+        final_line_box = (60, 170, 700, 240)
+        final_line_before = sum(
+            1 for pixel in fold_initial.convert("RGB").crop(final_line_box).getdata()
+            if max(pixel) < 128
+        )
+        final_line_after = sum(
+            1 for pixel in fold_first_click.convert("RGB").crop(final_line_box).getdata()
+            if max(pixel) < 128
+        )
+        if final_line_before < 8 or final_line_after < 8:
+            raise AssertionError(
+                "the 折りたたみ toolbar toggle hid the fixture's final source line: "
+                f"dark_pixels_before={final_line_before}, after={final_line_after}"
+            )
+        record("code_fold_toolbar_only_enables_feature", final_line_dark_pixels_before=final_line_before,
+               final_line_dark_pixels_after=final_line_after)
+        window.menu_select("Option->Common Settings")
+        settings = app.window(title="Common Setting")
+        settings.wait("visible enabled", timeout=15)
+        fold_feature = select_settings_control(settings, 1761, "Button")
+        if int(fold_feature.get_check_state()) != 1:
+            raise AssertionError("using 折りたたみ did not enable the code-fold feature")
+        settings.child_window(control_id=2).click_input()
+        settings.wait_not("visible", timeout=10)
+        time.sleep(0.3)
+
+        # Exercise the reported interaction directly: keep a matching outer
+        # brace active while folding its block. The closing brace remains
+        # visible after collapse, so its frame must move with that line and
+        # the old screen position must be cleared.
+        rainbow_control = toolbar_button(window, 0x7CFD)
+        if rainbow_control is None:
+            raise AssertionError("rainbow bracket toolbar button is missing for the fold interaction test")
+        rainbow_toolbar, rainbow_index = rainbow_control
+        if not (toolbar_state(rainbow_toolbar, 0x7CFD) & 0x01):
+            click_toolbar_button(rainbow_toolbar, rainbow_index)
+        window.click_input(coords=(120, 92))  # The outer opening brace in "int main() {".
+        time.sleep(0.3)
+        rainbow_pair_expanded = window.capture_as_image()
+        rainbow_pair_expanded.save(output / "15-rainbow-pair-before-fold.png")
+        # Scan the full text-column span for the matching character because
+        # the document margin can vary with the active line-number settings.
+        outer_close_expanded_box = (20, 176, 220, 216)
+        outer_close_expanded_pixels = black_frame_pixels(
+            rainbow_pair_expanded, outer_close_expanded_box)
+        if outer_close_expanded_pixels < 8:
+            raise AssertionError(
+                "the outer closing brace was not framed before folding: "
+                f"black pixels={outer_close_expanded_pixels}"
+            )
+        window.click_input(coords=(15, 92))
+        time.sleep(0.3)
+        rainbow_pair_folded = window.capture_as_image()
+        outer_close_folded_box = (20, 100, 220, 130)
+        outer_close_folded_pixels = black_frame_pixels(rainbow_pair_folded, outer_close_folded_box)
+        stale_outer_close_pixels = black_frame_pixels(rainbow_pair_folded, outer_close_expanded_box)
+        if outer_close_folded_pixels < 8 or stale_outer_close_pixels >= 8:
+            raise AssertionError(
+                "folding with rainbow brackets left the matching-pair frame at an old or duplicate position: "
+                f"visible_frame_pixels={outer_close_folded_pixels}, stale_frame_pixels={stale_outer_close_pixels}"
+            )
+        record("rainbow_bracket_pair_frame_tracks_closing_brace_during_fold",
+               expanded_frame_pixels=outer_close_expanded_pixels,
+               folded_frame_pixels=outer_close_folded_pixels,
+               stale_frame_pixels=stale_outer_close_pixels)
+        window.click_input(coords=(15, 92))
+        time.sleep(0.3)
+        click_toolbar_button(rainbow_toolbar, rainbow_index)
+        time.sleep(0.3)
+        fold_before = window.capture_as_image()
+        # The chevron sits in a wider two-column gutter; test the second column too.
+        window.click_input(coords=(15, 92))
+        time.sleep(0.3)
+        gutter_collapsed = window.capture_as_image()
+        gutter_change = sum(ImageStat.Stat(ImageChops.difference(
+            fold_before.convert("RGB").crop((0, 80, 700, 300)),
+            gutter_collapsed.convert("RGB").crop((0, 80, 700, 300)),
+        )).sum)
+        if gutter_change < 1000:
+            raise AssertionError(f"clicking the visible fold gutter did not collapse the block: {gutter_change}")
+        window.click_input(coords=(22, 92))
+        time.sleep(0.3)
+        gutter_expanded = window.capture_as_image()
+        gutter_restore_change = sum(ImageStat.Stat(ImageChops.difference(
+            fold_before.convert("RGB").crop((0, 80, 700, 300)),
+            gutter_expanded.convert("RGB").crop((0, 80, 700, 300)),
+        )).sum)
+        if gutter_restore_change > gutter_change:
+            raise AssertionError("clicking the right edge of the fold gutter did not restore the block")
+        if fold_sample.read_bytes() != fold_original:
+            raise AssertionError("gutter folding changed the source file")
+        window.click_input(coords=(15, 92))  # collapse the same block for selection regressions
+        time.sleep(0.5)
+        fold_collapsed = window.capture_as_image()
+        fold_collapsed.save(output / "16-codefold-collapsed.png")
+        fold_change = sum(ImageStat.Stat(ImageChops.difference(
+            fold_before.convert("RGB").crop((25, 80, 700, 300)),
+            fold_collapsed.convert("RGB").crop((25, 80, 700, 300)),
+        )).sum)
+        if fold_change < 1000:
+            raise AssertionError(f"code-fold toolbar action did not visibly change the editor: {fold_change}")
+        if fold_sample.read_bytes() != fold_original:
+            raise AssertionError("collapsing a block changed the saved source text")
+        # Only compare the area where the hidden body lines would be drawn.
+        # Selection highlighting/caret changes on the visible header or closing
+        # line must not be mistaken for the fold opening.
+        hidden_content_box = (25, 124, 700, 300)
+        fold_hidden_expand_delta = sum(ImageStat.Stat(ImageChops.difference(
+            fold_collapsed.convert("RGB").crop(hidden_content_box),
+            gutter_expanded.convert("RGB").crop(hidden_content_box),
+        )).sum)
+        if fold_hidden_expand_delta < 1000:
+            raise AssertionError("GUI fixture does not expose a measurable hidden fold body")
+
+        def assert_hidden_body_stays_collapsed(image, action):
+            delta = sum(ImageStat.Stat(ImageChops.difference(
+                fold_collapsed.convert("RGB").crop(hidden_content_box),
+                image.convert("RGB").crop(hidden_content_box),
+            )).sum)
+            if delta >= fold_hidden_expand_delta * 0.5:
+                raise AssertionError(
+                    f"{action} expanded the collapsed block's hidden body: "
+                    f"hidden-content delta={delta}, expand delta={fold_hidden_expand_delta}"
+                )
+            return delta
+
+        # A partial drag selection must leave the hidden block collapsed too.
+        window.drag_mouse_input(src=(60, 92), dst=(160, 92))
+        time.sleep(0.3)
+        fold_after_mouse_selection = window.capture_as_image()
+        mouse_selection_fold_delta = assert_hidden_body_stays_collapsed(
+            fold_after_mouse_selection, "partial mouse selection on the header line")
+        # Also select the visible closing delimiter. It belongs to the parser's
+        # inclusive logical fold range, so passive coordinate conversion must
+        # not expand the block just because the selection ends on this row.
+        window.click_input(coords=(15, 92))  # expand from the header row
+        window.click_input(coords=(15, 92))  # restore the collapsed baseline
+        time.sleep(0.3)
+        fold_collapsed_closing_line = window.capture_as_image()
+        window.drag_mouse_input(src=(46, 108), dst=(90, 108))
+        time.sleep(0.3)
+        fold_after_closing_line_selection = window.capture_as_image()
+        closing_line_selection_delta = assert_hidden_body_stays_collapsed(
+            fold_after_closing_line_selection, "partial mouse selection on the visible closing line")
+        record("mouse_selection_preserves_code_folds", header_pixel_delta=mouse_selection_fold_delta,
+               closing_line_pixel_delta=closing_line_selection_delta)
+        # Selecting the complete logical document must preserve collapsed
+        # regions. Deselect at the EOF, then compare against the collapsed view.
+        window.set_focus()
+        win32gui.SendMessage(window.handle, win32con.WM_COMMAND, 30401, 0)  # F_SELECTALL
+        time.sleep(0.2)
+        fold_after_select_all = window.capture_as_image()
+        select_all_fold_delta = assert_hidden_body_stays_collapsed(
+            fold_after_select_all, "selecting the whole document")
+        record("select_all_preserves_code_folds", pixel_delta=select_all_fold_delta)
+        # The rich-copy command must traverse hidden logical rows between the
+        # selected visible endpoints, just like plain text copy. Check the
+        # registered CF_HTML payload because the regular clipboard format alone
+        # cannot prove that syntax-colored copy retained the folded body.
+        win32gui.SendMessage(window.handle, win32con.WM_COMMAND, 30613, 0)  # F_COPY_COLOR_HTML
+        html_format = win32clipboard.RegisterClipboardFormat("HTML Format")
+        if not win32clipboard.IsClipboardFormatAvailable(html_format):
+            raise AssertionError("folded HTML copy did not publish the HTML Format clipboard payload")
+        win32clipboard.OpenClipboard()
+        try:
+            html_clipboard_data = win32clipboard.GetClipboardData(html_format)
+        finally:
+            win32clipboard.CloseClipboard()
+        if isinstance(html_clipboard_data, bytes):
+            html_clipboard_text = html_clipboard_data.decode("utf-8", errors="replace")
+        else:
+            html_clipboard_text = str(html_clipboard_data)
+        html_clipboard_plain_text = html.unescape(re.sub(r"<[^>]*>", "", html_clipboard_text))
+        for required_line in ("int main()", "value = 2;", "return value;"):
+            if required_line not in html_clipboard_plain_text:
+                raise AssertionError(
+                    f"folded HTML copy omitted source line {required_line!r}: "
+                    f"payload length={len(html_clipboard_text)}, "
+                    f"plain preview={html_clipboard_plain_text[:600]!r}"
+                )
+        record("folded_selection_html_copy_includes_hidden_source", payload_bytes=len(html_clipboard_text),
+               checked_lines=["int main()", "value = 2;", "return value;"])
+        rainbow_control = toolbar_button(window, 0x7CFD)
+        if rainbow_control is None:
+            raise AssertionError("rainbow bracket toolbar button was not present beside the fold control")
+        rainbow_toolbar, rainbow_index = rainbow_control
+        if toolbar_state(rainbow_toolbar, 0x7CFD) & 0x01:
+            click_toolbar_button(rainbow_toolbar, rainbow_index)
+        click_toolbar_button(rainbow_toolbar, rainbow_index)
+        time.sleep(0.3)
+        folded_with_rainbow = window.capture_as_image()
+        interaction_change = sum(ImageStat.Stat(ImageChops.difference(
+            fold_collapsed.convert("RGB").crop((25, 80, 700, 300)),
+            folded_with_rainbow.convert("RGB").crop((25, 80, 700, 300)),
+        )).sum)
+        if interaction_change >= fold_change:
+            raise AssertionError(
+                "enabling rainbow brackets expanded or substantially changed the folded block: "
+                f"fold delta={fold_change}, interaction delta={interaction_change}"
+            )
+        window.click_input(coords=(15, 92))
+        time.sleep(0.3)
+        fold_expanded = window.capture_as_image()
+        fold_expanded.save(output / "17-codefold-expanded.png")
+        fold_expand_change_with_rainbow = sum(ImageStat.Stat(ImageChops.difference(
+            folded_with_rainbow.convert("RGB").crop((25, 80, 700, 300)),
+            fold_expanded.convert("RGB").crop((25, 80, 700, 300)),
+        )).sum)
+        if fold_expand_change_with_rainbow < 1000:
+            raise AssertionError(
+            "clicking the fold gutter did not visibly restore the block while rainbow brackets were enabled: "
+                f"delta={fold_expand_change_with_rainbow}"
+            )
+        click_toolbar_button(rainbow_toolbar, rainbow_index)
+        window.menu_select("Option->Common Settings")
+        settings = app.window(title="Common Setting")
+        settings.wait("visible enabled", timeout=15)
+        fold_feature = select_settings_control(settings, 1761, "Button")
+        if int(fold_feature.get_check_state()) != 0:
+            fold_feature.click_input()
+        if int(fold_feature.get_check_state()) != 0:
+            raise AssertionError("could not restore code folding to its disabled default after interaction test")
+        settings.child_window(control_id=1).click()
+        settings.wait_not("visible", timeout=10)
+        record("code_fold_collapse_expand_and_source_preservation",
+               collapsed_pixel_delta=fold_change,
+               expanded_while_rainbow_pixel_delta=fold_expand_change_with_rainbow,
+               folded_with_rainbow_pixel_delta=interaction_change, expanded_while_rainbow_enabled=True,
+               wide_gutter_edge_click=True)
+        window.close()
+        app.wait_for_process_exit(timeout=20)
+
+        csv_sample = output / "gui-smoke.csv"
+        csv_original = b"Name,Value\r\nalpha,1\r\nbeta,2\r\n"
+        csv_sample.write_bytes(csv_original)
+        app = Application(backend="win32").start(f'"{exe}" "{csv_sample}"', timeout=30)
+        window = app.top_window()
+        window.wait("visible enabled", timeout=45)
+        deadline = time.time() + 10
+        while csv_sample.name.casefold() not in window.window_text().casefold() and time.time() < deadline:
+            time.sleep(0.2)
+            window = app.top_window()
+        if csv_sample.name.casefold() not in window.window_text().casefold():
+            raise AssertionError(f"Sakura did not open the CSV fixture: {window.window_text()!r}")
+        window.maximize()
+        csv_command_ids = [31996, 31994, 31995, 31993, 31992, 31991]
+        if any(toolbar_button(window, command_id) is not None for command_id in csv_command_ids):
+            raise AssertionError("one or more CSV commands are still shown as enhancement-toolbar buttons")
+        main_menu = win32gui.GetMenu(window.handle)
+        top_level_labels = [
+            menu_item_text(main_menu, index)
+            .replace("&", "").strip().removesuffix("(V)").removesuffix("(H)")
+            for index in range(win32gui.GetMenuItemCount(main_menu))
+        ]
+        if "CSV" not in top_level_labels or top_level_labels.index("CSV") != top_level_labels.index("Help") + 1:
+            raise AssertionError(f"CSV top-level menu is not immediately to the right of Help: {top_level_labels!r}")
+        csv_top_index = top_level_labels.index("CSV")
+        csv_menu = win32gui.GetSubMenu(main_menu, csv_top_index)
+        if not csv_menu:
+            raise AssertionError("CSV top-level menu has no native popup handle")
+        click_menu_position(window.handle, main_menu, csv_top_index)
+        deadline = time.time() + 5
+        while win32gui.GetMenuItemCount(csv_menu) != 1 and time.time() < deadline:
+            time.sleep(0.05)
+        csv_ids = [win32gui.GetMenuItemID(csv_menu, index)
+                   for index in range(win32gui.GetMenuItemCount(csv_menu))]
+        if csv_ids != [31991]:
+            raise AssertionError(f"CSV menu should contain only the tabbed operations entry: {csv_ids!r}")
+        csv_item_rect = menu_item_rect(window.handle, csv_menu, 0)
+        ImageGrab.grab().convert("RGB").crop((csv_item_rect[0] - 8, csv_item_rect[1] - 4,
+            csv_item_rect[2] + 8, csv_item_rect[3] + 4)).save(output / "18-csv-menu-open.png")
+        click_menu_position(window.handle, csv_menu, 0)
+        deadline = time.time() + 10
+        dialog_hwnd = 0
+        while time.time() < deadline:
+            dialog_hwnd = win32gui.FindWindow("SakuraCsvOperationsWindow", "CSV 操作")
+            if dialog_hwnd and win32gui.IsWindowVisible(dialog_hwnd):
+                break
+            time.sleep(0.1)
+        if not dialog_hwnd:
+            raise AssertionError("CSV menu did not open the modeless operations window")
+        csv_dialog = app.window(handle=dialog_hwnd)
+        csv_tabs = csv_dialog.child_window(class_name="SysTabControl32").wrapper_object()
+        if int(csv_tabs.send_message(0x1304)) != 6:  # TCM_GETITEMCOUNT
+            raise AssertionError("CSV operations window does not contain all six operation tabs")
+        csv_dialog.capture_as_image().save(output / "19-csv-operations-tabs.png")
+        toggle_button = csv_dialog.child_window(title="CSV テーブル表示を切り替える", class_name="Button")
+        toggle_button.click_input()
+        deadline = time.time() + 10
+        csv_tables = []
+        csv_row_count = 0
+        csv_column_count = 0
+        while time.time() < deadline:
+            csv_tables = [child for child in window.descendants()
+                          if child.class_name() == "SysListView32" and child.is_visible()]
+            if csv_tables:
+                csv_row_count = int(csv_tables[0].send_message(0x1004))  # LVM_GETITEMCOUNT
+                csv_header = int(csv_tables[0].send_message(0x101F))  # LVM_GETHEADER
+                csv_column_count = int(win32gui.SendMessage(csv_header, 0x1200, 0, 0)) if csv_header else 0
+                if csv_row_count == 3 and csv_column_count == 3:
+                    break
+            time.sleep(0.2)
+        if not csv_tables or csv_row_count != 3 or csv_column_count != 3:
+            raise AssertionError(
+                "CSV table did not display three source rows and the row-number plus two data columns: "
+                f"rows={csv_row_count}, columns={csv_column_count}"
+            )
+        csv_dialog.capture_as_image().save(output / "20-csv-table.png")
+        if csv_sample.read_bytes() != csv_original:
+            raise AssertionError("opening the CSV table rewrote the source document")
+
+        csv_tabs.select(3)  # フィルター
+        csv_dialog.child_window(control_id=0x7D2C, class_name="ComboBox").select(1)
+        csv_dialog.child_window(control_id=0x7D2E, class_name="ComboBox").select(0)
+        csv_dialog.child_window(control_id=0x7D30, class_name="Edit").set_edit_text("2")
+        csv_dialog.child_window(control_id=0x7D33, class_name="Button").click_input()
+        deadline = time.time() + 10
+        while time.time() < deadline and int(csv_tables[0].send_message(0x1004)) != 1:
+            time.sleep(0.1)
+        if int(csv_tables[0].send_message(0x1004)) != 1:
+            raise AssertionError("CSV filter tab did not apply the selected column condition")
+        csv_dialog.child_window(control_id=0x7D35, class_name="Button").click_input()
+        deadline = time.time() + 10
+        while time.time() < deadline and int(csv_tables[0].send_message(0x1004)) != 3:
+            time.sleep(0.1)
+        if int(csv_tables[0].send_message(0x1004)) != 3:
+            raise AssertionError("CSV filter clear-all did not restore all rows")
+
+        csv_tabs.select(4)  # 並べ替え
+        csv_dialog.child_window(control_id=0x7D38, class_name="ComboBox").select(1)
+        csv_dialog.child_window(control_id=0x7D3A, class_name="ComboBox").select(1)  # 数値順
+        csv_dialog.child_window(control_id=0x7D3C, class_name="ComboBox").select(0)  # 昇順
+        csv_dialog.child_window(control_id=0x7D3D, class_name="Button").click_input()
+        deadline = time.time() + 10
+        while time.time() < deadline and int(csv_tables[0].send_message(0x1004)) != 3:
+            time.sleep(0.1)
+        if int(csv_tables[0].send_message(0x1004)) != 3:
+            raise AssertionError("CSV sort tab did not retain all rows")
+
+        csv_tabs.select(2)  # 形式チェック
+        csv_dialog.child_window(title="CSV 形式チェックを実行／結果を閉じる", class_name="Button").click_input()
+        deadline = time.time() + 10
+        visible_lists = []
+        while time.time() < deadline:
+            visible_lists = [child for child in window.descendants()
+                             if child.class_name() == "SysListView32" and child.is_visible()]
+            if len(visible_lists) >= 2:
+                break
+            time.sleep(0.2)
+        if len(visible_lists) < 2:
+            raise AssertionError("CSV validation tab did not show its result list")
+        csv_dialog.capture_as_image().save(output / "21-csv-validation-tab.png")
+        csv_dialog.resize(width=720, height=560)
+        window.set_focus()
+        if not win32gui.IsWindowVisible(dialog_hwnd):
+            raise AssertionError("CSV operations window was modal or disappeared when focus returned to the editor")
+        csv_tabs.select(0)
+        toggle_button.click_input()
+        deadline = time.time() + 5
+        list_views_after_toggle = csv_tables
+        while time.time() < deadline:
+            list_views_after_toggle = [child for child in window.descendants()
+                                       if child.class_name() == "SysListView32" and child.is_visible()]
+            if len(list_views_after_toggle) < len(csv_tables):
+                break
+            time.sleep(0.1)
+        if len(list_views_after_toggle) >= len(csv_tables):
+            raise AssertionError("CSV table toggle did not restore the text editor")
+        if csv_sample.read_bytes() != csv_original:
+            raise AssertionError("leaving CSV table mode rewrote the source document")
+        record("csv_tabbed_modeless_operations_and_table_toggle",
+               tabs=6, rows=csv_row_count, columns=csv_column_count,
+               modeless=True, resizable=True, source_preserved=True)
+
+        window.close()
+        app.wait_for_process_exit(timeout=20)
+
+        multicursor_sample = output / "gui-smoke-multicursor.txt"
+        multicursor_original = b"alpha alpha alpha\r\n"
+        multicursor_sample.write_bytes(multicursor_original)
+        app = Application(backend="win32").start(f'"{exe}" "{multicursor_sample}"', timeout=30)
+        window = app.top_window()
+        window.wait("visible enabled", timeout=45)
+        deadline = time.time() + 10
+        while multicursor_sample.name.casefold() not in window.window_text().casefold() and time.time() < deadline:
+            time.sleep(0.2)
+            window = app.top_window()
+        if multicursor_sample.name.casefold() not in window.window_text().casefold():
+            raise AssertionError(f"Sakura did not open the multi-cursor fixture: {window.window_text()!r}")
+        window.maximize()
+        window.double_click_input(coords=(64, 92))
+        time.sleep(0.2)
+
+        def run_multicursor_command(command_id: int) -> None:
+            win32clipboard.OpenClipboard()
+            try:
+                win32clipboard.EmptyClipboard()
+            finally:
+                win32clipboard.CloseClipboard()
+            win32gui.SendMessage(window.handle, win32con.WM_COMMAND, command_id, 0)
+
+        run_multicursor_command(30602)  # F_COPY: verify the seed selection
+        if wait_clipboard_text("alpha") != "alpha":
+            raise AssertionError("multi-cursor fixture did not select the seed word")
+        run_multicursor_command(31590)  # F_MULTICURSOR_SELECT_NEXT
+        run_multicursor_command(30602)  # F_COPY
+        next_occurrence_copy = wait_clipboard_text("alpha\r\nalpha")
+        if next_occurrence_copy.replace("\r\n", "\n").splitlines() != ["alpha", "alpha"]:
+            raise AssertionError(f"select-next did not copy exactly two word selections: {next_occurrence_copy!r}")
+        run_multicursor_command(31591)  # F_MULTICURSOR_SELECT_ALL
+        run_multicursor_command(30602)  # F_COPY
+        all_occurrences_copy = wait_clipboard_text("alpha\r\nalpha\r\nalpha")
+        if all_occurrences_copy.replace("\r\n", "\n").splitlines() != ["alpha", "alpha", "alpha"]:
+            raise AssertionError(f"select-all did not copy all three word selections: {all_occurrences_copy!r}")
+        run_multicursor_command(31589)  # F_MULTICURSOR_CLEAR
+        run_multicursor_command(30602)  # F_COPY
+        if wait_clipboard_text("alpha") != "alpha":
+            raise AssertionError("clearing extra cursors did not preserve the primary word selection")
+        if multicursor_sample.read_bytes() != multicursor_original:
+            raise AssertionError("multi-cursor selection and copy commands changed source text")
+        record("multi_cursor_next_select_all_clear_and_copy",
+               next_occurrences=2, all_occurrences=3, clear_preserved_primary=True,
+               source_preserved=True)
+        window.close()
+        app.wait_for_process_exit(timeout=20)
+
+        reload_sample = output / "gui-smoke-filter-reload.log"
+        reload_sample.write_bytes(
+            b"BASELINE row\r\nAPPEND_HIT old\r\nNO_MATCH row\r\n"
+        )
+        app = Application(backend="win32").start(f'"{exe}" "{reload_sample}"', timeout=30)
+        window = app.top_window()
+        window.wait("visible enabled", timeout=45)
+        deadline = time.time() + 10
+        while reload_sample.name.casefold() not in window.window_text().casefold() and time.time() < deadline:
+            time.sleep(0.2)
+            window = app.top_window()
+        if reload_sample.name.casefold() not in window.window_text().casefold():
+            raise AssertionError(f"Sakura did not open the external-reload fixture: {window.window_text()!r}")
+        window.maximize()
+        window.set_focus()
+        filter_control = toolbar_button(window, 0x7CF6)
+        if filter_control is None:
+            raise AssertionError("real-time filter toolbar button is missing in external-reload fixture")
+        filter_toolbar, filter_index = filter_control
+        click_toolbar_button(filter_toolbar, filter_index)
+        filter_hwnd = win32gui.FindWindow("#32770", "フィルター")
+        if not filter_hwnd or not win32gui.IsWindowVisible(filter_hwnd):
+            raise AssertionError("filter criteria dialog did not open for external-reload fixture")
+        filter_dialog = app.window(handle=filter_hwnd)
+        include_hwnd = win32gui.GetDlgItem(filter_hwnd, 0x7CE2)
+        run_hwnd = win32gui.GetDlgItem(filter_hwnd, 0x7CF1)
+        cancel_hwnd = win32gui.GetDlgItem(filter_hwnd, 0x7CF0)
+        if not include_hwnd or not run_hwnd or not cancel_hwnd:
+            raise AssertionError("filter controls are missing in external-reload fixture")
+        win32gui.SendMessage(include_hwnd, win32con.WM_SETTEXT, 0, "APPEND_HIT")
+
+        def run_reload_filter_and_wait(expected_count: int) -> list[str]:
+            win32gui.SendMessage(run_hwnd, win32con.BM_CLICK, 0, 0)
+            deadline = time.time() + 20
+            texts: list[str] = []
+            while time.time() < deadline:
+                texts = visible_child_texts(filter_dialog, "Static")
+                if (any(f"一致 {expected_count} 行" in text and
+                        f"表示 {expected_count} 行" in text for text in texts)
+                        and win32gui.IsWindowVisible(run_hwnd)
+                        and not win32gui.IsWindowVisible(cancel_hwnd)):
+                    return texts
+                time.sleep(0.1)
+            raise AssertionError(
+                f"external-reload filter did not finish with {expected_count} matches: {texts!r}"
+            )
+
+        initial_reload_stats = run_reload_filter_and_wait(1)
+        initial_reload_keyword = control_text(include_hwnd)
+        if initial_reload_keyword != "APPEND_HIT":
+            raise AssertionError(
+                "filter query was lost before external reload began: "
+                f"expected='APPEND_HIT', actual={initial_reload_keyword!r}"
+            )
+
+        def find_reload_prompt() -> int | None:
+            dialogs: list[int] = []
+
+            def collect(hwnd: int, _context: object) -> bool:
+                if win32gui.IsWindowVisible(hwnd):
+                    try:
+                        reload_button = win32gui.GetDlgItem(hwnd, 1417)
+                    except Exception:
+                        reload_button = 0
+                    if reload_button:
+                        dialogs.append(hwnd)
+                return True
+
+            win32gui.EnumWindows(collect, None)
+            return dialogs[0] if dialogs else None
+
+        def externally_replace_file(text: bytes, timestamp_offset: int) -> None:
+            nonlocal include_hwnd, run_hwnd, cancel_hwnd
+            before_reload_keyword = control_text(include_hwnd)
+            if before_reload_keyword != "APPEND_HIT":
+                raise AssertionError(
+                    "filter query changed before external file replacement: "
+                    f"expected='APPEND_HIT', actual={before_reload_keyword!r}"
+                )
+            reload_sample.write_bytes(text)
+            future_time = time.time() + timestamp_offset
+            os.utime(reload_sample, (future_time, future_time))
+            window.set_focus()
+            deadline = time.time() + 20
+            prompt = find_reload_prompt()
+            while prompt is None and time.time() < deadline:
+                time.sleep(0.2)
+                prompt = find_reload_prompt()
+            if prompt is None:
+                raise AssertionError("external file change did not show the native reload confirmation dialog")
+            pre_reload_keyword = control_text(include_hwnd)
+            if pre_reload_keyword != "APPEND_HIT":
+                raise AssertionError(
+                    "filter query was lost before accepting external reload: "
+                    f"expected='APPEND_HIT', actual={pre_reload_keyword!r}"
+                )
+            win32gui.SendMessage(win32gui.GetDlgItem(prompt, 1417), win32con.BM_CLICK, 0, 0)
+            deadline = time.time() + 20
+            while win32gui.IsWindow(prompt) and time.time() < deadline:
+                time.sleep(0.1)
+            if win32gui.IsWindow(prompt):
+                raise AssertionError("native reload confirmation dialog did not close after 再読込")
+            deadline = time.time() + 20
+            while "文書を読み込み中" in " ".join(visible_child_texts(filter_dialog, "Static")) and time.time() < deadline:
+                time.sleep(0.1)
+            if not win32gui.IsWindowVisible(filter_hwnd):
+                raise AssertionError("external reload unexpectedly closed the filter criteria dialog")
+            include_hwnd = win32gui.GetDlgItem(filter_hwnd, 0x7CE2)
+            run_hwnd = win32gui.GetDlgItem(filter_hwnd, 0x7CF1)
+            cancel_hwnd = win32gui.GetDlgItem(filter_hwnd, 0x7CF0)
+            current_keyword = control_text(include_hwnd) if include_hwnd else "<missing>"
+            if current_keyword != "APPEND_HIT":
+                raise AssertionError(
+                    "external reload did not preserve the active filter keyword: "
+                    f"expected='APPEND_HIT', actual={current_keyword!r}, "
+                    f"dialog={filter_hwnd:#x}, include={include_hwnd!r}"
+                )
+
+        externally_replace_file(
+            b"BASELINE row\r\nAPPEND_HIT old\r\nNO_MATCH row\r\nAPPEND_HIT appended\r\n", 5
+        )
+        appended_reload_stats = run_reload_filter_and_wait(2)
+        externally_replace_file(
+            b"NO_MATCH changed\r\nNO_MATCH old changed\r\nNO_MATCH row\r\nAPPEND_HIT appended\r\n", 15
+        )
+        changed_prefix_stats = run_reload_filter_and_wait(1)
+        externally_replace_file(b"NO_MATCH truncated\r\n", 25)
+        truncated_reload_stats = run_reload_filter_and_wait(0)
+        if reload_sample.read_bytes() != b"NO_MATCH truncated\r\n":
+            raise AssertionError("external filter reload changed the file contents")
+        record("realtime_filter_external_append_changed_prefix_and_truncation",
+               initial=initial_reload_stats, after_append=appended_reload_stats,
+               after_old_prefix_change=changed_prefix_stats, after_truncation=truncated_reload_stats,
+               filter_condition_preserved=True, source_bytes_preserved=True)
+        window.close()
+        app.wait_for_process_exit(timeout=20)
+        if toolbar_label_failures:
+            steps.append({"step": "toolbar_labels_centered", "result": "failed",
+                          "failures": toolbar_label_failures})
+            raise AssertionError("toolbar labels are off-center: " + "; ".join(toolbar_label_failures))
+        evidence["status"] = "passed"
+        return 0
+    except Exception as exc:  # retain failure evidence from the real runner
+        evidence["status"] = "failed"
+        evidence["error"] = f"{type(exc).__name__}: {exc}"
+        if app is not None:
+            try:
+                window = app.top_window()
+                evidence["failure_window_title"] = window.window_text()
+                window.capture_as_image().save(output / "failure-window.png")
+            except Exception as capture_exc:
+                evidence["failure_capture_error"] = str(capture_exc)
+        raise
+    finally:
+        (output / "ui-smoke.json").write_text(
+            json.dumps(evidence, ensure_ascii=False, indent=2), encoding="utf-8"
+        )
+        if process_handle:
+            _CLOSE_HANDLE(process_handle)
+        if app is not None:
+            try:
+                app.kill()
+            except Exception:
+                pass
 
 
 if __name__ == "__main__":
-    main()
+    raise SystemExit(main())
