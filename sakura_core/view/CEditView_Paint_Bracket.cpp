@@ -475,7 +475,7 @@ void CEditView::DrawBracketPair( bool bDraw )
 			}
 		}
 	}
-	if( bDraw && !rainbowPairBoxFound && !m_bRainbowBracketPairBoxEraseInProgress ) invalidateRainbowPairBox();
+	if( bDraw && !rainbowPairBoxFound ) invalidateRainbowPairBox();
 	if( bCaretChange ){
 		GetCaret().ShowCaret_( GetHwnd() );	// キャレットが一瞬消えるのを防止
 	}
