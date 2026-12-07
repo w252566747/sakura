@@ -14,6 +14,15 @@
 #include "window/EnhancementToolbarSettings.h"
 #include <algorithm>
 
+namespace {
+RECT GetRainbowBracketPairBoxDirtyRect( const RECT& box )
+{
+	RECT dirtyRect = box;
+	::InflateRect( &dirtyRect, DpiScaleX(2), DpiScaleY(2) );
+	return dirtyRect;
+}
+}
+
 // -- -- -- -- -- -- -- -- -- -- -- -- -- -- -- -- -- -- -- -- //
 //                           括弧                              //
 // -- -- -- -- -- -- -- -- -- -- -- -- -- -- -- -- -- -- -- -- //
@@ -29,8 +38,8 @@ void CEditView::SetBracketPairPos( bool flag )
 	// 03/03/06 ai すべて置換、すべて置換後のUndo&Redoがかなり遅い問題に対応
 	if( m_bDoing_UndoRedo || !GetDrawSwitch() ){
 		if( m_bRainbowBracketPairBoxDrawn ){
-			const RECT oldBox = m_rcRainbowBracketPairBox;
-			::InvalidateRect( GetHwnd(), &oldBox, FALSE );
+			const RECT dirtyRect = GetRainbowBracketPairBoxDirtyRect( m_rcRainbowBracketPairBox );
+			::InvalidateRect( GetHwnd(), &dirtyRect, FALSE );
 			m_bRainbowBracketPairBoxDrawn = false;
 		}
 		return;
@@ -175,9 +184,9 @@ void CEditView::DrawBracketPair( bool bDraw )
 	};
 	auto invalidateRainbowPairBox = [this]() {
 		if( !m_bRainbowBracketPairBoxDrawn ) return;
-		const RECT oldBox = m_rcRainbowBracketPairBox;
+		const RECT dirtyRect = GetRainbowBracketPairBoxDirtyRect( m_rcRainbowBracketPairBox );
 		m_bRainbowBracketPairBoxDrawn = false;
-		::InvalidateRect( GetHwnd(), &oldBox, FALSE );
+		::InvalidateRect( GetHwnd(), &dirtyRect, FALSE );
 	};
 
 	// Outside a paint pass, ask the normal paint pipeline to erase the old box.
@@ -426,13 +435,15 @@ void CEditView::DrawBracketPair( bool bDraw )
 									if( ::IntersectRect( &intersection, &m_rcBracketPairPaintArea, &box ) ){
 										m_bRainbowBracketPairBoxDrawn = drawRainbowPairBox( box );
 									}else{
-										::InvalidateRect( GetHwnd(), &box, FALSE );
+										const RECT dirtyRect = GetRainbowBracketPairBoxDirtyRect( box );
+										::InvalidateRect( GetHwnd(), &dirtyRect, FALSE );
 										m_bRainbowBracketPairBoxDrawn = false;
 									}
 								}else if( boxChanged || !m_bRainbowBracketPairBoxDrawn ){
 									// Invalidate old and new regions outside WM_PAINT. The frame is
 									// drawn only after the text repaint has erased stale pixels.
-									::InvalidateRect( GetHwnd(), &box, FALSE );
+									const RECT dirtyRect = GetRainbowBracketPairBoxDirtyRect( box );
+										::InvalidateRect( GetHwnd(), &dirtyRect, FALSE );
 									m_bRainbowBracketPairBoxDrawn = false;
 								}
 							}

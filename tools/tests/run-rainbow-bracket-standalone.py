@@ -60,7 +60,10 @@ def check_ui_and_persistence_wiring() -> None:
     assert box_draw.index("drawRainbowPairBox( box )") < box_draw.index("}else if( boxChanged || !m_bRainbowBracketPairBoxDrawn )")
     assert "drawn only after the text repaint has erased stale pixels" in box_draw
     assert "rectContains( m_rcBracketPairPaintArea, m_rcRainbowBracketPairBox )" in bracket_view
-    assert "InvalidateRect( GetHwnd(), &oldBox, FALSE )" in bracket_view
+    assert "InvalidateRect( GetHwnd(), &dirtyRect, FALSE )" in bracket_view
+    assert "GetRainbowBracketPairBoxDirtyRect" in bracket_view
+    assert "InflateRect( &dirtyRect, DpiScaleX(2), DpiScaleY(2) )" in bracket_view
+    assert bracket_view.count("GetRainbowBracketPairBoxDirtyRect( box )") >= 2
     assert "drawRainbowPairBox( box )" in bracket_view
     assert "m_bBracketPairPaintInProgress = true;" in paint
     redraw_all = paint.split("void CEditView::RedrawAll()", 1)[1].split("\n}", 1)[0]
