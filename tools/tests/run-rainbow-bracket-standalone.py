@@ -50,12 +50,15 @@ def check_ui_and_persistence_wiring() -> None:
     assert "DrawEdge(dc, &edgeRect, latched || pressed ? EDGE_SUNKEN : EDGE_RAISED, BF_RECT)" in toolbar
     assert "void CEditView::DrawBracketPair( bool bDraw )" in bracket_view
     assert "HDC hdc = ::GetDC( GetHwnd() )" in bracket_view
-    assert "m_bRainbowBracketPairBoxEraseInProgress" in bracket_view
-    assert "RDW_INVALIDATE | RDW_UPDATENOW | RDW_NOCHILDREN" in bracket_view
-    assert "!m_bBracketPairPaintInProgress && !m_bRainbowBracketPairBoxEraseInProgress" in bracket_view
+    assert "m_bRainbowBracketPairBoxEraseInProgress" not in bracket_view
     assert "m_aRainbowBracketPairBoxesPendingErase" not in bracket_view
     assert "m_aRainbowBracketPairBoxesPendingErase" not in (ROOT / "sakura_core/view/CEditView.h").read_text(encoding="utf-8-sig")
-    assert "if( !m_bRainbowBracketPairBoxEraseInProgress )" in bracket_view
+    assert "RDW_INVALIDATE | RDW_UPDATENOW | RDW_NOCHILDREN" not in bracket_view
+    box_draw = bracket_view.split("if( m_bBracketPairPaintInProgress )", 1)[1].split(
+        "const bool caretOpens", 1
+    )[0]
+    assert box_draw.index("drawRainbowPairBox( box )") < box_draw.index("}else if( boxChanged || !m_bRainbowBracketPairBoxDrawn )")
+    assert "drawn only after the text repaint has erased stale pixels" in box_draw
     assert "rectContains( m_rcBracketPairPaintArea, m_rcRainbowBracketPairBox )" in bracket_view
     assert "InvalidateRect( GetHwnd(), &oldBox, FALSE )" in bracket_view
     assert "drawRainbowPairBox( box )" in bracket_view

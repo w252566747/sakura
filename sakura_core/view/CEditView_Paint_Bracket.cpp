@@ -178,12 +178,6 @@ void CEditView::DrawBracketPair( bool bDraw )
 		const RECT oldBox = m_rcRainbowBracketPairBox;
 		m_bRainbowBracketPairBoxDrawn = false;
 		::InvalidateRect( GetHwnd(), &oldBox, FALSE );
-		if( !m_bBracketPairPaintInProgress && !m_bRainbowBracketPairBoxEraseInProgress ){
-			m_bRainbowBracketPairBoxEraseInProgress = true;
-			::RedrawWindow( GetHwnd(), &oldBox, nullptr,
-				RDW_INVALIDATE | RDW_UPDATENOW | RDW_NOCHILDREN );
-			m_bRainbowBracketPairBoxEraseInProgress = false;
-		}
 	};
 
 	// Outside a paint pass, ask the normal paint pipeline to erase the old box.
@@ -428,15 +422,16 @@ void CEditView::DrawBracketPair( bool bDraw )
 									m_rcRainbowBracketPairBox = box;
 								}
 								RECT intersection{};
-								if( !m_bRainbowBracketPairBoxEraseInProgress ){
-									if( !m_bBracketPairPaintInProgress ||
-										::IntersectRect( &intersection, &m_rcBracketPairPaintArea, &box ) ){
+								if( m_bBracketPairPaintInProgress ){
+									if( ::IntersectRect( &intersection, &m_rcBracketPairPaintArea, &box ) ){
 										m_bRainbowBracketPairBoxDrawn = drawRainbowPairBox( box );
 									}else{
 										::InvalidateRect( GetHwnd(), &box, FALSE );
 										m_bRainbowBracketPairBoxDrawn = false;
 									}
-								}else{
+								}else if( boxChanged || !m_bRainbowBracketPairBoxDrawn ){
+									// Invalidate old and new regions outside WM_PAINT. The frame is
+									// drawn only after the text repaint has erased stale pixels.
 									::InvalidateRect( GetHwnd(), &box, FALSE );
 									m_bRainbowBracketPairBoxDrawn = false;
 								}
