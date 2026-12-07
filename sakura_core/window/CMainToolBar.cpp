@@ -249,6 +249,9 @@ void DrawCenteredEnhancementToolbarLabels(HWND toolbar)
 			const LRESULT length = ::SendMessageW(toolbar, TB_GETBUTTONTEXTW, command,
 				reinterpret_cast<LPARAM>(label));
 			if (length <= 0 || length >= static_cast<LRESULT>(_countof(label))) continue;
+			// The native item bounds leave a two-pixel visual bias in the
+			// toolbar's text-only buttons; compensate at the current DPI scale.
+			::OffsetRect(&itemRect, DpiScaleX(2), 0);
 			::DrawTextW(dc, label, static_cast<int>(length), &itemRect,
 				DT_CENTER | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX);
 		}
