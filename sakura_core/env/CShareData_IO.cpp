@@ -2413,7 +2413,7 @@ void CShareData_IO::ShareData_IO_MainMenu( CDataProfile& cProfile )
 					const int expected[] = { F_CSV_TABLE_VIEW, F_CSV_OPTIONS, F_CSV_CHECK, F_CSV_FILTER, F_CSV_SORT, F_CSV_EDIT };
 					for (int child = 0; child < childCount; ++child) {
 						const CMainMenu& item = mainmenu.m_cMainMenuTbl[csvTopIndex + 1 + child];
-						if (item.m_nType != T_LEAF || item.m_nLevel != 1 || item.m_nFunc != expected[child]) {
+						if (item.m_nFunc != expected[child]) {
 							isGeneratedOldCSVMenu = false;
 							break;
 						}
