@@ -417,7 +417,7 @@ def main() -> int:
         pair_clicks = ((44, 92), (44, 124), (44, 156))
         # Include either bracket glyph in each line so the test stays valid if
         # the paired half is the left or right character.
-        pair_boxes = ((28, 88, 64, 110), (28, 120, 64, 142), (28, 152, 64, 174))
+        pair_boxes = ((28, 82, 64, 104), (28, 114, 64, 136), (28, 146, 64, 168))
 
         def black_frame_pixels(image, box):
             return sum(
