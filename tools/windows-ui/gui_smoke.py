@@ -1906,7 +1906,7 @@ def main() -> int:
         record("close_curl_test_application")
 
         bracket_sample = output / "gui-smoke-bracket-box.cpp"
-        bracket_sample.write_bytes(b"()\r\n()\r\nx\r\n")
+        bracket_sample.write_bytes(b"()\r\n\r\n()\r\nx\r\n")
         app = Application(backend="win32").start(f'"{exe}" "{bracket_sample}"', timeout=30)
         window = app.top_window()
         window.wait("visible enabled", timeout=45)
@@ -1925,18 +1925,18 @@ def main() -> int:
         if not (toolbar_state(bracket_toolbar, 0x7CFD) & 0x01):
             click_toolbar_button(bracket_toolbar, bracket_index)
         time.sleep(0.3)
-        window.click_input(coords=(44, 124))  # Move to a line with no brackets for the baseline.
+        window.click_input(coords=(44, 140))  # Move to a line with no brackets for the baseline.
         window.type_keys("{HOME}")
         time.sleep(0.2)
         bracket_box_baseline = window.capture_as_image()
         window.click_input(coords=(44, 92))  # First line's closing parenthesis.
         time.sleep(0.3)
         first_pair_image = window.capture_as_image()
-        window.click_input(coords=(44, 108))  # Second line's closing parenthesis.
+        window.click_input(coords=(44, 124))  # Third line's closing parenthesis, separated from the first pair.
         time.sleep(0.3)
         second_pair_image = window.capture_as_image()
         first_pair_box = (28, 88, 46, 110)
-        second_pair_box = (28, 104, 46, 126)
+        second_pair_box = (28, 120, 46, 142)
 
         def black_frame_pixels(image, box):
             return sum(
