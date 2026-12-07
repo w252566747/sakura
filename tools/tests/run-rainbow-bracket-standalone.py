@@ -48,22 +48,23 @@ def check_ui_and_persistence_wiring() -> None:
     assert "m_bRainbowBracketPairBoxDrawn" in bracket_view
     assert "FillRect(dc, &backgroundRect, brush)" in toolbar
     assert "DrawEdge(dc, &edgeRect, latched || pressed ? EDGE_SUNKEN : EDGE_RAISED, BF_RECT)" in toolbar
-    assert "void CEditView::DrawBracketPair( bool bDraw, HDC hdcPaint )" in bracket_view
-    assert "drawRainbowPairBox( hdcPaint, box )" in bracket_view
-    assert "HDC hdc = ::GetDC( GetHwnd() )" not in bracket_view
-    assert "m_bRainbowBracketPairBoxEraseInProgress" not in bracket_view
+    assert "void CEditView::DrawBracketPair( bool bDraw )" in bracket_view
+    assert "HDC hdc = ::GetDC( GetHwnd() )" in bracket_view
+    assert "m_bRainbowBracketPairBoxEraseInProgress" in bracket_view
+    assert "RDW_INVALIDATE | RDW_UPDATENOW | RDW_NOCHILDREN" in bracket_view
+    assert "!m_bBracketPairPaintInProgress && !m_bRainbowBracketPairBoxEraseInProgress" in bracket_view
     assert "m_aRainbowBracketPairBoxesPendingErase" not in bracket_view
     assert "m_aRainbowBracketPairBoxesPendingErase" not in (ROOT / "sakura_core/view/CEditView.h").read_text(encoding="utf-8-sig")
-    assert "if( hdcPaint && m_bBracketPairPaintInProgress &&" in bracket_view
+    assert "if( !m_bRainbowBracketPairBoxEraseInProgress )" in bracket_view
     assert "rectContains( m_rcBracketPairPaintArea, m_rcRainbowBracketPairBox )" in bracket_view
     assert "InvalidateRect( GetHwnd(), &oldBox, FALSE )" in bracket_view
-    assert "drawRainbowPairBox( hdcPaint, box )" in bracket_view
+    assert "drawRainbowPairBox( box )" in bracket_view
     assert "m_bBracketPairPaintInProgress = true;" in paint
     redraw_all = paint.split("void CEditView::RedrawAll()", 1)[1].split("\n}", 1)[0]
     assert redraw_all.index("DrawBracketPair( false )") < redraw_all.index("OnPaint(")
     compatible_paint = paint.split("if( bDrawFromComptibleBmp", 1)[1].split("// To Here 2007.09.09 Moca", 1)[0]
     assert compatible_paint.index("DrawBracketPair( false )") < compatible_paint.index("::BitBlt(")
-    assert compatible_paint.index("::BitBlt(") < compatible_paint.index("DrawBracketPair( true, _hdc )")
+    assert compatible_paint.index("::BitBlt(") < compatible_paint.index("DrawBracketPair( true )")
     assert "m_rcRainbowBracketPairBox = box;" in bracket_view
     assert "ColorInfoIni{ STR_COLOR_RAINBOW_BRACKET_ENABLE,\t{ false," in type_defaults
     restore_pair = selection.split("if( !IsTextSelecting() ){", 1)[1].split(

@@ -135,16 +135,20 @@ void CEditView::SetBracketPairPos( bool flag )
 	@date 2002/09/18 ai
 	@date 2003/02/18 ai 再描画対応の為大改造
 */
-void CEditView::DrawBracketPair( bool bDraw, HDC hdcPaint )
+void CEditView::DrawBracketPair( bool bDraw )
 {
 	auto rectContains = [](const RECT& outer, const RECT& inner) {
 		return outer.left <= inner.left && outer.top <= inner.top &&
 			outer.right >= inner.right && outer.bottom >= inner.bottom;
 	};
-	auto drawRainbowPairBox = [this]( HDC hdc, const RECT& box ) {
+	auto drawRainbowPairBox = [this]( const RECT& box ) {
+		HDC hdc = ::GetDC( GetHwnd() );
 		if( !hdc ) return false;
 		const int saved = ::SaveDC( hdc );
-		if( !saved ) return false;
+		if( !saved ){
+			::ReleaseDC( GetHwnd(), hdc );
+			return false;
+		}
 		::IntersectClipRect( hdc, GetTextArea().GetAreaLeft(), GetTextArea().GetAreaTop(),
 			GetTextArea().GetAreaRight(), GetTextArea().GetAreaBottom() );
 		if( m_bBracketPairPaintInProgress ){
@@ -154,6 +158,7 @@ void CEditView::DrawBracketPair( bool bDraw, HDC hdcPaint )
 		HPEN pen = ::CreatePen( PS_SOLID, DpiScaleX(2), RGB(0, 0, 0) );
 		if( !pen ){
 			::RestoreDC( hdc, saved );
+			::ReleaseDC( GetHwnd(), hdc );
 			return false;
 		}
 		HGDIOBJ oldPen = ::SelectObject( hdc, pen );
@@ -165,6 +170,7 @@ void CEditView::DrawBracketPair( bool bDraw, HDC hdcPaint )
 		::SelectObject( hdc, oldPen );
 		::DeleteObject( pen );
 		::RestoreDC( hdc, saved );
+		::ReleaseDC( GetHwnd(), hdc );
 		return true;
 	};
 	auto invalidateRainbowPairBox = [this]() {
@@ -172,6 +178,12 @@ void CEditView::DrawBracketPair( bool bDraw, HDC hdcPaint )
 		const RECT oldBox = m_rcRainbowBracketPairBox;
 		m_bRainbowBracketPairBoxDrawn = false;
 		::InvalidateRect( GetHwnd(), &oldBox, FALSE );
+		if( !m_bBracketPairPaintInProgress && !m_bRainbowBracketPairBoxEraseInProgress ){
+			m_bRainbowBracketPairBoxEraseInProgress = true;
+			::RedrawWindow( GetHwnd(), &oldBox, nullptr,
+				RDW_INVALIDATE | RDW_UPDATENOW | RDW_NOCHILDREN );
+			m_bRainbowBracketPairBoxEraseInProgress = false;
+		}
 	};
 
 	// Outside a paint pass, ask the normal paint pipeline to erase the old box.
@@ -416,9 +428,14 @@ void CEditView::DrawBracketPair( bool bDraw, HDC hdcPaint )
 									m_rcRainbowBracketPairBox = box;
 								}
 								RECT intersection{};
-								if( hdcPaint && m_bBracketPairPaintInProgress &&
-									::IntersectRect( &intersection, &m_rcBracketPairPaintArea, &box ) ){
-									m_bRainbowBracketPairBoxDrawn = drawRainbowPairBox( hdcPaint, box );
+								if( !m_bRainbowBracketPairBoxEraseInProgress ){
+									if( !m_bBracketPairPaintInProgress ||
+										::IntersectRect( &intersection, &m_rcBracketPairPaintArea, &box ) ){
+										m_bRainbowBracketPairBoxDrawn = drawRainbowPairBox( box );
+									}else{
+										::InvalidateRect( GetHwnd(), &box, FALSE );
+										m_bRainbowBracketPairBoxDrawn = false;
+									}
 								}else{
 									::InvalidateRect( GetHwnd(), &box, FALSE );
 									m_bRainbowBracketPairBoxDrawn = false;
@@ -463,7 +480,7 @@ void CEditView::DrawBracketPair( bool bDraw, HDC hdcPaint )
 			}
 		}
 	}
-	if( bDraw && !rainbowPairBoxFound ) invalidateRainbowPairBox();
+	if( bDraw && !rainbowPairBoxFound && !m_bRainbowBracketPairBoxEraseInProgress ) invalidateRainbowPairBox();
 	if( bCaretChange ){
 		GetCaret().ShowCaret_( GetHwnd() );	// キャレットが一瞬消えるのを防止
 	}

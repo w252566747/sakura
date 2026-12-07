@@ -502,7 +502,7 @@ public:
 						const wchar_t* upChar, const wchar_t* dnChar, int* mode );	//	対括弧の前方検索	// modeの追加 02/09/19 ai
 	bool  SearchBracketBackward( CLogicPoint ptPos, CLayoutPoint* pptLayoutNew,
 						const wchar_t* dnChar, const wchar_t* upChar, int* mode );	//	対括弧の後方検索	// modeの追加 02/09/19 ai
-	void DrawBracketPair(bool bDraw, HDC hdcPaint = nullptr);								/* 対括弧の強調表示 02/09/18 ai */
+	void DrawBracketPair(bool bDraw);								/* 対括弧の強調表示 02/09/18 ai */
 	bool IsBracket(const wchar_t *pLine, CLogicInt x, CLogicInt size);					/* 括弧判定 03/01/09 ai */
 
 	// -- -- -- -- -- -- -- -- -- -- -- -- -- -- -- -- -- -- -- -- //
@@ -771,6 +771,7 @@ public:
 	CLogicPoint		m_ptBracketPairPos_PHY;		// 対括弧の位置 (改行単位行先頭からのバイト数(0開始), 改行単位行の行番号(0開始))
 	RECT			m_rcRainbowBracketPairBox{};
 	bool			m_bRainbowBracketPairBoxDrawn = false;
+	bool			m_bRainbowBracketPairBoxEraseInProgress = false;
 	bool			m_bBracketPairPaintInProgress = false;
 	RECT			m_rcBracketPairPaintArea{};
 	int				m_nCurrentRainbowBracketLevel = -1;
