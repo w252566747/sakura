@@ -205,6 +205,13 @@ void CEditView::DrawBracketPair( bool bDraw )
 	const bool rainbowPairEnabled = rainbowEnabled && rainbowOptions.m_bBoldFont;
 	const bool rainbowGuideEnabled = rainbowEnabled && rainbowOptions.m_bUnderLine;
 	const bool highlightPair = nativePairEnabled || rainbowPairEnabled;
+	// Caret transitions can leave a GDI frame behind after a partial/reentrant
+	// paint. Repaint the full editor client once outside WM_PAINT so stale frames
+	// from any previous pair are erased before the newly resolved pair is drawn.
+	if( !bDraw && rainbowEnabled && !m_bBracketPairPaintInProgress ){
+		::InvalidateRect( GetHwnd(), nullptr, FALSE );
+		m_bRainbowBracketPairBoxDrawn = false;
+	}
 	if( !highlightPair && !rainbowEnabled ){
 		invalidateRainbowPairBox();
 		return;
