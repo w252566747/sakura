@@ -377,6 +377,12 @@ LRESULT CALLBACK CSVOperationsWindowProc(HWND window, UINT message, WPARAM wPara
 			if (child) ::SendMessageW(child, WM_SETFONT,
 				reinterpret_cast<WPARAM>(::GetStockObject(DEFAULT_GUI_FONT)), FALSE);
 			if (child && IsCSVOperationsComboControl(control.id)) {
+				// Apply the client edge after control creation and force a
+				// non-client recalculation so the closed field keeps its outline.
+				const LONG_PTR currentExtendedStyle = ::GetWindowLongPtrW(child, GWL_EXSTYLE);
+				::SetWindowLongPtrW(child, GWL_EXSTYLE, currentExtendedStyle | WS_EX_CLIENTEDGE);
+				::SetWindowPos(child, nullptr, 0, 0, 0, 0,
+					SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_FRAMECHANGED);
 				::SendMessageW(child, CB_SETEXTENDEDUI, TRUE, 0);
 				HWND edit = ::FindWindowExW(child, nullptr, L"Edit", nullptr);
 				if (!edit) edit = ::GetWindow(child, GW_CHILD);
