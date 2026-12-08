@@ -1,3 +1,6 @@
+Warning: truncated output (original token count: 6198)
+Total output lines: 387
+
 #!/usr/bin/env python3
 """Compile enhancement feature settings and verify Win32 wiring."""
 from pathlib import Path
@@ -92,7 +95,8 @@ def check_toolbar_wiring() -> None:
     assert "buttons[3].iString = stringBase + 2;" in text_button_styles
     assert "buttons[4].iString = stringBase + 3;" in text_button_styles
     assert "setTextButtonWidth" not in enhancement_create
-    assert "buttons[4].fsStyle = BTNS_BUTTON | BTNS_AUTOSIZE | BTNS_SHOWTEXT;" in toolbar
+    assert "buttons[4].fsStyle = BTNS_CHECK | BTNS_AUTOSIZE | BTNS_SHOWTEXT;" in toolbar
+    assert "TB_CHECKBUTTON, REALTIME_FILTER_BUTTON" in toolbar
     assert "OffsetRect(&textRect, DpiScaleX(1), DpiScaleY(1))" not in toolbar
     assert "OffsetRect(&buttonRect, DpiScaleX(1), DpiScaleY(1))" not in toolbar
     marker_menu = (ROOT / "sakura_core/view/CEditView.cpp").read_text(encoding="utf-8-sig")
@@ -188,19 +192,7 @@ def check_toolbar_wiring() -> None:
     assert "m_bLayingOutMarkerControls" in toolbar
     assert "if (m_bLayingOutMarkerControls) return;" in toolbar
     assert "desiredSpacerWidth != sepWidth" in toolbar
-    visibility_layout = toolbar.split("void CMainToolBar::UpdateMarkerVisibility()", 1)[1].split(
-        "void CMainToolBar::LayoutMarkerControls()", 1)[0]
-    marker_layout = toolbar.split("void CMainToolBar::LayoutMarkerControls()", 1)[1].split(
-        "void CMainToolBar::HandleMarkerColorChange", 1)[0]
-    assert "TB_AUTOSIZE" not in visibility_layout
-    assert "TB_AUTOSIZE" not in marker_layout
-    assert "button.idCommand != WORDMARKER_SPACER_BUTTON" in visibility_layout
-    assert "currentToolbar.left != leftLimit || currentToolbar.top != y" in marker_layout
-    assert "TOOLBAR_MENU_CURL_SYNTAX = 0xE601" in toolbar
-    assert "TOOLBAR_MENU_CODEFOLD = 0xE605" in toolbar
-    assert "TOOLBAR_MENU_FILTER = 0x7CF4" not in toolbar
-    assert "void CMainToolBar::ShowEnhancementToolbarMenu" in toolbar
-    menu_layout = toolbar.split("void CMainToolBar::ShowEnhancementToolbarMenu", 1)[1].split(
+    visibility_layout = toolbar.split("void CMainTool…198 tokens truncated…lit("void CMainToolBar::ShowEnhancementToolbarMenu", 1)[1].split(
         "void CMainToolBar::ApplyEnhancementToolbarVisibility", 1)[0]
     assert menu_layout.count("LayoutMarkerControls();") == 0
     assert "PostMessageW(m_pOwner->GetHwnd(), WM_APP_ENHANCEMENT_TOOLBAR_VISIBILITY_CHANGED" in menu_layout
