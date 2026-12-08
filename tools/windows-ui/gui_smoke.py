@@ -2355,6 +2355,14 @@ def main() -> int:
         def assert_csv_control_frame(control_hwnd: int, label: str) -> None:
             if not control_hwnd:
                 raise AssertionError(f"CSV {label} control was not created")
+            if " label" in label:
+                class_name = win32gui.GetClassName(control_hwnd)
+                style = win32gui.GetWindowLong(control_hwnd, -16)  # GWL_STYLE
+                if class_name.lower() != "edit" or not style & 0x0800 or style & 0x00010000:
+                    raise AssertionError(
+                        f"CSV {label} must use a framed read-only edit without a tab stop: "
+                        f"class={class_name}, style=0x{style:X}"
+                    )
             win32api.SetCursorPos((win32api.GetSystemMetrics(0) - 8, win32api.GetSystemMetrics(1) - 8))
             time.sleep(0.1)
             rect = win32gui.GetWindowRect(control_hwnd)
