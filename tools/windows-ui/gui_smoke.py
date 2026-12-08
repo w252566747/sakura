@@ -2380,7 +2380,10 @@ def main() -> int:
                 differences.append(sum(abs(a - b) for a, b in zip(frame.getpixel((right - 2, y)),
                                                                     frame.getpixel((right - 4, y)))))
             frame_pixels = sum(1 for difference in differences if difference >= 36)
-            if frame_pixels < 12:
+            # Read-only EDIT labels use a subtle one-pixel WS_BORDER, unlike
+            # the stronger 3D edge drawn around a standard dropdown combo.
+            minimum_frame_pixels = 8 if " label" in label else 12
+            if frame_pixels < minimum_frame_pixels:
                 raise AssertionError(
                     f"CSV {label} does not show a visible frame: pixels={frame_pixels}, rect={rect}"
                 )
