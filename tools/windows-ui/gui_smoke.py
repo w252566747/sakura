@@ -2351,6 +2351,31 @@ def main() -> int:
                 "CSV delimiter combo did not select its default value on the dialog's first open: "
                 f"selection={initial_delimiter_selection}"
             )
+
+        def assert_csv_combo_text_visible(control_id: int, label: str) -> None:
+            combo_hwnd = win32gui.GetDlgItem(dialog_hwnd, control_id)
+            if not combo_hwnd:
+                raise AssertionError(f"CSV {label} combo was not created")
+            selection = int(win32gui.SendMessage(combo_hwnd, 0x0147, 0, 0))  # CB_GETCURSEL
+            count = int(win32gui.SendMessage(combo_hwnd, 0x0146, 0, 0))  # CB_GETCOUNT
+            if selection < 0 or selection >= count:
+                raise AssertionError(f"CSV {label} combo has no selected item: {selection=}, {count=}")
+            text = ctypes.create_unicode_buffer(256)
+            if win32gui.SendMessage(combo_hwnd, 0x0148, selection, ctypes.addressof(text)) == -1:
+                raise AssertionError(f"CSV {label} combo selected item text could not be read")
+            win32api.SetCursorPos((win32api.GetSystemMetrics(0) - 8, win32api.GetSystemMetrics(1) - 8))
+            time.sleep(0.2)
+            left, top, right, bottom = win32gui.GetWindowRect(combo_hwnd)
+            crop = ImageGrab.grab().convert("RGB").crop((left + 5, top + 2, right - 22, bottom - 2))
+            crop.save(output / f"19b-csv-{label}-idle.png")
+            dark_pixels = sum(1 for red, green, blue in crop.getdata()
+                              if red < 150 and green < 150 and blue < 150)
+            if dark_pixels < 12:
+                raise AssertionError(
+                    f"CSV {label} selected text is invisible with the pointer away: "
+                    f"text={text.value!r}, dark_pixels={dark_pixels}"
+                )
+
         toggle_button = csv_dialog.child_window(control_id=0x7D21, class_name="Button")
         toggle_button.click_input()
         deadline = time.time() + 10
@@ -2406,6 +2431,8 @@ def main() -> int:
             )
 
         csv_tabs.select(3)  # フィルター
+        for control_id, label in ((0x7D2C, "filter-column"), (0x7D2E, "filter-operator"), (0x7D32, "filter-logic")):
+            assert_csv_combo_text_visible(control_id, label)
         filter_column_combo = csv_dialog.child_window(control_id=0x7D2C, class_name="ComboBox").wrapper_object()
         win32gui.SendMessage(filter_column_combo.handle, 0x014F, 1, 0)  # CB_SHOWDROPDOWN
         win32api.SetCursorPos((screen_width - 8, screen_height - 8))
@@ -2429,6 +2456,8 @@ def main() -> int:
             raise AssertionError("CSV filter clear-all did not restore all rows")
 
         csv_tabs.select(4)  # 並べ替え
+        for control_id, label in ((0x7D38, "sort-column"), (0x7D3A, "sort-kind"), (0x7D3C, "sort-direction")):
+            assert_csv_combo_text_visible(control_id, label)
         csv_dialog.child_window(control_id=0x7D38, class_name="ComboBox").select(1)
         csv_dialog.child_window(control_id=0x7D3A, class_name="ComboBox").select(1)  # 数値順
         csv_dialog.child_window(control_id=0x7D3C, class_name="ComboBox").select(0)  # 昇順

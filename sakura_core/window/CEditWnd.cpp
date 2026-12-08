@@ -326,6 +326,7 @@ LRESULT CALLBACK CSVOperationsWindowProc(HWND window, UINT message, WPARAM wPara
 			WS_CHILD | WS_VISIBLE | WS_CLIPSIBLINGS | WS_TABSTOP,
 			0, 0, 0, 0, window, reinterpret_cast<HMENU>(CSV_OP_TABS), instance, nullptr);
 		if (!tabs) return -1;
+		::SendMessageW(tabs, WM_SETFONT, reinterpret_cast<WPARAM>(::GetStockObject(DEFAULT_GUI_FONT)), TRUE);
 		const wchar_t* tabLabels[] = { L"テーブル", L"表示設定", L"形式チェック", L"フィルター", L"並べ替え", L"行・列編集" };
 		for (int index = 0; index < static_cast<int>(std::size(tabLabels)); ++index) {
 			TCITEMW item{};

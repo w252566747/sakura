@@ -13,6 +13,7 @@ def main() -> None:
     assert "if (message == WM_CTLCOLORLISTBOX)" in dialog_source
     assert "message == WM_CTLCOLORSTATIC && lParam != 0" in dialog_source
     assert "IsCSVOperationsComboControl(controlId)" in dialog_source
+    assert "SendMessageW(tabs, WM_SETFONT" in dialog_source
     delimiter_initialization = dialog_source.split("const wchar_t* delimiterLabels[]", 1)[1].split(
         "const wchar_t* operators[]", 1
     )[0]
