@@ -2342,8 +2342,10 @@ def main() -> int:
         if int(csv_tabs.send_message(0x1304)) != 6:  # TCM_GETITEMCOUNT
             raise AssertionError("CSV operations window does not contain all six operation tabs")
         csv_dialog.capture_as_image().save(output / "19-csv-operations-tabs.png")
-        initial_delimiter_combo = csv_dialog.child_window(control_id=0x7D24, class_name="ComboBox").wrapper_object()
-        initial_delimiter_selection = int(win32gui.SendMessage(initial_delimiter_combo.handle, 0x0147, 0, 0))
+        initial_delimiter_combo = win32gui.GetDlgItem(dialog_hwnd, 0x7D24)
+        if not initial_delimiter_combo:
+            raise AssertionError("CSV delimiter combo was not created with the operations dialog")
+        initial_delimiter_selection = int(win32gui.SendMessage(initial_delimiter_combo, 0x0147, 0, 0))
         if initial_delimiter_selection != 0:
             raise AssertionError(
                 "CSV delimiter combo did not select its default value on the dialog's first open: "
