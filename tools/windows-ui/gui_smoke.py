@@ -680,7 +680,9 @@ def main() -> int:
             )
         item_capture = screen_capture.crop(item_box)
         item_capture.save(output / "01-rainbow-selected-button.png")
-        # Sample the actual interior, away from the outer highlight edge.
+        # Sample the actual interior, away from the button's outer highlight
+        # edge. The old x=4 sample could hit the white bevel and falsely report
+        # that the whole checked button was still white.
         center_pixel = item_capture.getpixel((item_capture.width // 2, item_capture.height // 2))
         perimeter_pixels = [
             item_capture.getpixel((x, y))

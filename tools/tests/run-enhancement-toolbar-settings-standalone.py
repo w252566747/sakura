@@ -30,7 +30,6 @@ def check_toolbar_wiring() -> None:
     assert "*result = CDRF_NOTIFYITEMDRAW | CDRF_NOTIFYPOSTPAINT;" in toolbar
     assert "void DrawNativeDisabledEnhancementLabel(HWND toolbar" in toolbar
     assert "customDraw->nmcd.dwDrawStage == CDDS_POSTPAINT" in toolbar
-    assert "DrawNativeDisabledEnhancementLabel(m_hwndEnhancementToolBar, customDraw, command);" in toolbar
     assert "WS_CHILD | WS_CLIPSIBLINGS | TBSTYLE_LIST | TBSTYLE_TOOLTIPS" in toolbar
     for label in ("構文チェック", "括弧色", "折りたたみ", "フィルター"):
         assert f'L"\\u2002{label}"' in toolbar
@@ -41,6 +40,7 @@ def check_toolbar_wiring() -> None:
     assert "DrawCenteredTextEnhancementButtons(hWnd);" not in toolbar
     notify_draw = toolbar.split("bool CMainToolBar::HandleEnhancementToolbarNotify", 1)[1].split(
         "CMainToolBar::CMainToolBar", 1)[0]
+    assert "DrawNativeDisabledEnhancementLabel(m_hwndEnhancementToolBar, customDraw, command);" in notify_draw
     assert "DrawCustomEnhancementButton(m_hwndEnhancementToolBar, &buttonDraw);" in notify_draw
     assert "*result = CDRF_SKIPDEFAULT;" in notify_draw
     assert "DrawCustomEnhancementButton(HWND toolbar, NMTBCUSTOMDRAW* customDraw)" in toolbar
@@ -99,7 +99,10 @@ def check_toolbar_wiring() -> None:
     for command in ("CODEFOLD_BUTTON", "CURL_SYNTAX_BUTTON", "RAINBOW_BRACKET_BUTTON",
                     "REALTIME_FILTER_BUTTON"):
         assert f"TB_PRESSBUTTON, {command}" in toolbar
-    custom_marker_draw = toolbar.split("void DrawCustomEnhancementButton", 1)[1].split(\n        "void DrawNativeDisabledEnhancementLabel", 1\n    )[0]\n    assert "OffsetRect(&textRect, DpiScaleX(1), DpiScaleY(1))" not in custom_marker_draw
+    custom_marker_draw = toolbar.split("void DrawCustomEnhancementButton", 1)[1].split(
+        "void DrawNativeDisabledEnhancementLabel", 1
+    )[0]
+    assert "OffsetRect(&textRect, DpiScaleX(1), DpiScaleY(1))" not in custom_marker_draw
     assert "OffsetRect(&buttonRect, DpiScaleX(1), DpiScaleY(1))" not in toolbar
     marker_menu = (ROOT / "sakura_core/view/CEditView.cpp").read_text(encoding="utf-8-sig")
     assert 'L"色を選択..."' in marker_menu

@@ -48,8 +48,9 @@ def check_ui_and_persistence_wiring() -> None:
     assert "m_bRainbowBracketPairBoxDrawn" in bracket_view
     assert "void CEditView::DrawBracketPair( bool bDraw )" in bracket_view
     assert "HDC hdc = ::GetDC( GetHwnd() )" in bracket_view
-    assert "FillRect(dc, &backgroundRect, brush)" in toolbar
-    assert "DrawEdge(dc, &edgeRect, latched || pressed ? EDGE_SUNKEN : EDGE_RAISED, BF_RECT)" in toolbar
+    assert "FillRect(customDraw->nmcd.hdc, &backgroundRect, brush)" in toolbar
+    assert "DrawEdge(customDraw->nmcd.hdc, &edgeRect," in toolbar
+    assert "sunken ? EDGE_SUNKEN : EDGE_RAISED, BF_RECT" in toolbar
     assert "m_bRainbowBracketPairBoxEraseInProgress" not in bracket_view
     assert "m_aRainbowBracketPairBoxesPendingErase" not in bracket_view
     assert "m_aRainbowBracketPairBoxesPendingErase" not in (ROOT / "sakura_core/view/CEditView.h").read_text(encoding="utf-8-sig")

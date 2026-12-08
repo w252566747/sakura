@@ -211,7 +211,8 @@ void DrawCustomEnhancementButton(HWND toolbar, NMTBCUSTOMDRAW* customDraw)
 		if (saved) {
 			if (font) ::SelectObject(customDraw->nmcd.hdc, font);
 			::SetBkMode(customDraw->nmcd.hdc, TRANSPARENT);
-			::SetTextColor(customDraw->nmcd.hdc, GetToolbarTextColor());
+			::SetTextColor(customDraw->nmcd.hdc,
+				GetToolbarTextColor());
 			::DrawTextW(customDraw->nmcd.hdc, label.c_str(), static_cast<int>(label.size()), &textRect,
 				DT_CENTER | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX);
 			::RestoreDC(customDraw->nmcd.hdc, saved);
@@ -228,7 +229,7 @@ void DrawNativeDisabledEnhancementLabel(HWND toolbar, NMTBCUSTOMDRAW* customDraw
 
 	const LRESULT length = ::SendMessageW(toolbar, TB_GETBUTTONTEXTW, command, 0);
 	if (length <= 0 || length >= 256) return;
-	std::wstring label(static_cast<size_t>(length) + 1, L'\\0');
+	std::wstring label(static_cast<size_t>(length) + 1, L'\0');
 	const LRESULT copied = ::SendMessageW(toolbar, TB_GETBUTTONTEXTW, command,
 		reinterpret_cast<LPARAM>(label.data()));
 	if (copied <= 0) return;
@@ -285,7 +286,9 @@ bool CMainToolBar::HandleEnhancementToolbarNotify(NMHDR* header, LRESULT* result
 			}
 		}
 	}
-	if (customDraw->nmcd.dwDrawStage != CDDS_ITEMPREPAINT) return false;
+	const bool isNativeTextButton = command == CURL_SYNTAX_BUTTON ||
+		command == RAINBOW_BRACKET_BUTTON || command == CODEFOLD_BUTTON ||
+		command == REALTIME_FILTER_BUTTON;
 	if (!IsCustomDrawEnhancementButton(command)) return false;
 
 	NMTBCUSTOMDRAW buttonDraw = *customDraw;
@@ -1349,7 +1352,6 @@ void CMainToolBar::RefreshCurlSyntaxControl()
 		buttons[4].iBitmap = I_IMAGENONE;
 		buttons[4].idCommand = REALTIME_FILTER_BUTTON;
 		buttons[4].fsState = TBSTATE_ENABLED;
-		// Filter opens the condition dialog and remains momentary, unlike the other feature toggles.
 		buttons[4].fsStyle = BTNS_CHECK | BTNS_AUTOSIZE | BTNS_SHOWTEXT;
 		buttons[4].iString = stringBase + 3;
 		buttons[5].iBitmap = DpiScaleX(3);
