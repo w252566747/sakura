@@ -1311,18 +1311,23 @@ void CMainToolBar::RefreshCurlSyntaxControl()
 			MAKELONG(DpiScaleX(16), DpiScaleY(16)));
 		::SendMessage(m_hwndEnhancementToolBar, TB_SETBUTTONSIZE, 0,
 			MAKELONG(DpiScaleX(22), DpiScaleY(22)));
+		const LRESULT defaultPadding = ::SendMessage(m_hwndEnhancementToolBar, TB_GETPADDING, 0, 0);
+		const int currentHorizontalPadding = LOWORD(defaultPadding);
+		const int reducedHorizontalPadding = std::max(1, currentHorizontalPadding / 2);
+		::SendMessage(m_hwndEnhancementToolBar, TB_SETPADDING, 0,
+			MAKELONG(reducedHorizontalPadding, HIWORD(defaultPadding)));
 		::SendMessage(m_hwndEnhancementToolBar, TB_SETEXTENDEDSTYLE,
 			TBSTYLE_EX_MIXEDBUTTONS, TBSTYLE_EX_MIXEDBUTTONS);
 		::SetWindowSubclass(m_hwndEnhancementToolBar, &ToolBarWndProc, 3, reinterpret_cast<DWORD_PTR>(this));
 		DarkMode::setDarkWndSafe(m_hwndEnhancementToolBar);
 
-		std::wstring labels = L"\u2002構文チェック";
+		std::wstring labels = L"\u2009構文チェック";
 		labels.push_back(L'\0');
-		labels.append(L"\u2002括弧色");
+		labels.append(L"\u2009括弧色");
 		labels.push_back(L'\0');
-		labels.append(L"\u2002折りたたみ");
+		labels.append(L"\u2009折りたたみ");
 		labels.push_back(L'\0');
-		labels.append(L"\u2002フィルター");
+		labels.append(L"\u2009フィルター");
 		labels.push_back(L'\0');
 		labels.append(L"前へ");
 		labels.push_back(L'\0');
@@ -1798,7 +1803,8 @@ void CMainToolBar::HandleMarkerColorChange(UINT controlId)
 		}
 		if (color != 0) unavailable.push_back(static_cast<unsigned>(color));
 	}
-	const unsigned nextColor = markers.NextColor({}, unavailable);
+	const unsigned currentColor = markers.Entries()[markerIndex].color;
+	const unsigned nextColor = markers.NextColor({}, unavailable, currentColor, markerIndex);
 	if (nextColor != 0) markers.SetColor(markerIndex, nextColor);
 	m_pOwner->GetActiveView().Redraw();
 	RefreshMarkerControls();

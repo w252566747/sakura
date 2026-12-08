@@ -32,7 +32,8 @@ def check_toolbar_wiring() -> None:
     assert "customDraw->nmcd.dwDrawStage == CDDS_POSTPAINT" in toolbar
     assert "WS_CHILD | WS_CLIPSIBLINGS | TBSTYLE_LIST | TBSTYLE_TOOLTIPS" in toolbar
     for label in ("構文チェック", "括弧色", "折りたたみ", "フィルター"):
-        assert f'L"\\u2002{label}"' in toolbar
+        assert f'L"\\u2009{label}"' in toolbar
+    assert "TB_GETPADDING" in toolbar and "currentHorizontalPadding / 2" in toolbar
     assert "GetToolbarTextColor()" in toolbar
     assert "DrawCenteredTextEnhancementButtons" not in toolbar
     assert "void DrawCenteredEnhancementToolbarLabels(HWND toolbar)" not in toolbar
@@ -54,11 +55,13 @@ def check_toolbar_wiring() -> None:
     marker_color_handler = toolbar.split("void CMainToolBar::HandleMarkerColorChange(UINT controlId)", 1)[1].split(
         "void CMainToolBar::HandleMarkerControl(UINT controlId)", 1
     )[0]
-    assert "markers.NextColor({}, unavailable)" in marker_color_handler
+    assert "markers.NextColor({}, unavailable, currentColor, markerIndex)" in marker_color_handler
     assert "ChooseColorW" not in marker_color_handler
     marker_colors = (ROOT / "sakura_core/view/colors/CWordMarker.cpp").read_text(encoding="utf-8-sig")
     next_color = marker_colors.split("unsigned CWordMarker::NextColor", 1)[1].split("void CWordMarker::ClearFixed", 1)[0]
-    assert "alreadyUnavailable" in next_color
+    assert "size_t colorStart = 0" in next_color
+    assert "(colorStart + offset) % std::size(customColors)" in next_color
+    assert "isBlocked(color, EncodeCustomColor(color))" in next_color
     assert "return 0;" in next_color
     assert "COLORREF color = 0;" in marker_color_handler
     assert "if (nextColor != 0) markers.SetColor(markerIndex, nextColor);" in marker_color_handler
@@ -139,8 +142,8 @@ def check_toolbar_wiring() -> None:
     assert "buttons[3].fsStyle = BTNS_CHECK | BTNS_AUTOSIZE | BTNS_SHOWTEXT;" in toolbar
     assert "buttons[4].idCommand = REALTIME_FILTER_BUTTON" in toolbar
     assert "buttons[6].idCommand = WORDMARKER_PREVIOUS_BUTTON" in toolbar
-    assert toolbar.index('labels.append(L"\\u2002折りたたみ")') < toolbar.index('labels.append(L"\\u2002フィルター")')
-    assert toolbar.index('labels.append(L"\\u2002フィルター")') < toolbar.index('labels.append(L"前へ")')
+    assert toolbar.index('labels.append(L"\\u2009折りたたみ")') < toolbar.index('labels.append(L"\\u2009フィルター")')
+    assert toolbar.index('labels.append(L"\\u2009フィルター")') < toolbar.index('labels.append(L"前へ")')
     assert "MULTICURSOR_BUTTON" not in toolbar
     assert "ShowMultiCursorMenu" not in toolbar
     commander = (ROOT / "sakura_core/cmd/CViewCommander.cpp").read_text(encoding="utf-8-sig")

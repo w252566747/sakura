@@ -161,6 +161,22 @@ enum CSVOperationsControl : int {
 	CSV_OP_DELETE_COLUMN, CSV_OP_EDIT_STATUS,
 };
 
+bool IsCSVOperationsComboControl(int id) noexcept
+{
+	switch (id) {
+	case CSV_OP_DELIMITER:
+	case CSV_OP_FILTER_COLUMN:
+	case CSV_OP_FILTER_OPERATOR:
+	case CSV_OP_FILTER_LOGIC:
+	case CSV_OP_SORT_COLUMN:
+	case CSV_OP_SORT_KIND:
+	case CSV_OP_SORT_DIRECTION:
+		return true;
+	default:
+		return false;
+	}
+}
+
 struct CSVOperationsControlDefinition {
 	int id;
 	int page;
@@ -371,6 +387,24 @@ LRESULT CALLBACK CSVOperationsWindowProc(HWND window, UINT message, WPARAM wPara
 		::SetBkColor(dc, ::GetSysColor(COLOR_WINDOW));
 		::SetBkMode(dc, OPAQUE);
 		return reinterpret_cast<LRESULT>(::GetSysColorBrush(COLOR_WINDOW));
+	}
+	if (message == WM_CTLCOLORSTATIC && lParam != 0) {
+		HWND control = reinterpret_cast<HWND>(lParam);
+		int controlId = ::GetDlgCtrlID(control);
+		if (!IsCSVOperationsComboControl(controlId)) {
+			HWND combo = ::GetParent(control);
+			if (combo) controlId = ::GetDlgCtrlID(combo);
+		}
+		// CBS_DROPDOWNLIST paints its collapsed selection as a static control.
+		// Color this face explicitly as well as the opened list so the current
+		// selection remains readable when the pointer is elsewhere.
+		if (IsCSVOperationsComboControl(controlId)) {
+			HDC dc = reinterpret_cast<HDC>(wParam);
+			::SetTextColor(dc, ::GetSysColor(COLOR_WINDOWTEXT));
+			::SetBkColor(dc, ::GetSysColor(COLOR_WINDOW));
+			::SetBkMode(dc, OPAQUE);
+			return reinterpret_cast<LRESULT>(::GetSysColorBrush(COLOR_WINDOW));
+		}
 	}
 	if (message == WM_COMMAND && owner) {
 		owner->HandleCSVOperationsCommand(LOWORD(wParam));

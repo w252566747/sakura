@@ -11,6 +11,8 @@ ROOT = Path(__file__).resolve().parents[2]
 def main() -> None:
     dialog_source = (ROOT / "sakura_core/window/CEditWnd.cpp").read_text(encoding="utf-8-sig")
     assert "if (message == WM_CTLCOLORLISTBOX)" in dialog_source
+    assert "message == WM_CTLCOLORSTATIC && lParam != 0" in dialog_source
+    assert "IsCSVOperationsComboControl(controlId)" in dialog_source
     assert "SetTextColor(dc, ::GetSysColor(COLOR_WINDOWTEXT))" in dialog_source
     assert "SetBkColor(dc, ::GetSysColor(COLOR_WINDOW))" in dialog_source
     menu_source = (ROOT / "sakura_core/env/CShareData_IO.cpp").read_text(encoding="utf-8-sig")

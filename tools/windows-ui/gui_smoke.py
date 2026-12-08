@@ -2368,11 +2368,37 @@ def main() -> int:
         if csv_sample.read_bytes() != csv_original:
             raise AssertionError("opening the CSV table rewrote the source document")
 
+        csv_tabs.select(1)  # 表示設定
+        delimiter_combo = csv_dialog.child_window(control_id=0x7D24, class_name="ComboBox").wrapper_object()
+        delimiter_selection = int(win32gui.SendMessage(delimiter_combo.handle, 0x0147, 0, 0))  # CB_GETCURSEL
+        delimiter_count = int(win32gui.SendMessage(delimiter_combo.handle, 0x0146, 0, 0))  # CB_GETCOUNT
+        if delimiter_selection < 0 or delimiter_selection >= delimiter_count:
+            raise AssertionError("CSV delimiter combo has no selected option to display")
+        delimiter_text = ctypes.create_unicode_buffer(128)
+        if win32gui.SendMessage(delimiter_combo.handle, 0x0148, delimiter_selection,
+                                ctypes.addressof(delimiter_text)) == -1:  # CB_GETLBTEXT
+            raise AssertionError("CSV delimiter combo selected text could not be read")
+        screen_width = win32api.GetSystemMetrics(0)
+        screen_height = win32api.GetSystemMetrics(1)
+        win32api.SetCursorPos((screen_width - 8, screen_height - 8))
+        time.sleep(0.3)
+        delimiter_rect = delimiter_combo.rectangle()
+        delimiter_crop = ImageGrab.grab().convert("RGB").crop((
+            delimiter_rect.left + 5, delimiter_rect.top + 2,
+            delimiter_rect.right - 22, delimiter_rect.bottom - 2,
+        ))
+        delimiter_crop.save(output / "19a-csv-delimiter-idle.png")
+        visible_text_pixels = sum(1 for red, green, blue in delimiter_crop.getdata()
+                                  if red < 120 and green < 120 and blue < 120)
+        if visible_text_pixels < 12:
+            raise AssertionError(
+                "CSV delimiter selection text is not visible while the pointer is outside the combo: "
+                f"text={delimiter_text.value!r}, dark_pixels={visible_text_pixels}"
+            )
+
         csv_tabs.select(3)  # フィルター
         filter_column_combo = csv_dialog.child_window(control_id=0x7D2C, class_name="ComboBox").wrapper_object()
         win32gui.SendMessage(filter_column_combo.handle, 0x014F, 1, 0)  # CB_SHOWDROPDOWN
-        screen_width = win32api.GetSystemMetrics(0)
-        screen_height = win32api.GetSystemMetrics(1)
         win32api.SetCursorPos((screen_width - 8, screen_height - 8))
         time.sleep(0.3)
         ImageGrab.grab().save(output / "20a-csv-filter-dropdown-unhovered.png")

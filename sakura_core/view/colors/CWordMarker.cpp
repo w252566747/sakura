@@ -9,6 +9,7 @@
 #include <algorithm>
 #include <climits>
 #include <cwchar>
+#include <iterator>
 #include <utility>
 
 CWordMarker& CWordMarker::Instance()
@@ -54,34 +55,62 @@ bool CWordMarker::ToggleEnabled(size_t index) noexcept
 }
 
 unsigned CWordMarker::NextColor(const std::vector<unsigned>& palette,
-	const std::vector<unsigned>& unavailableColors) const noexcept
+	const std::vector<unsigned>& unavailableColors, unsigned currentColor, size_t ignoredEntry) const noexcept
 {
+	auto isBlocked = [&](unsigned color, unsigned storedColor) {
+		const unsigned encoded = IsCustomColor(storedColor) ? storedColor : EncodeCustomColor(color);
+		const bool unavailable = std::find(unavailableColors.begin(), unavailableColors.end(), color) != unavailableColors.end() ||
+			std::find(unavailableColors.begin(), unavailableColors.end(), encoded) != unavailableColors.end();
+		if (unavailable) return true;
+		for (size_t index = 0; index < m_entries.size(); ++index) {
+			if (index == ignoredEntry) continue;
+			const unsigned assigned = m_entries[index].color;
+			if (assigned == storedColor ||
+				(IsCustomColor(assigned) && IsCustomColor(storedColor) && DecodeCustomColor(assigned) == color)) return true;
+		}
+		return false;
+	};
+	// Start just after the current choice. This makes repeated right-clicks move
+	// predictably through the whole palette instead of restarting at its first
+	// available entry; colors in use by other markers are skipped.
+	size_t paletteStart = 0;
 	for (size_t index = 0; index < palette.size(); ++index) {
-		const auto color = palette[index];
+		if (palette[index] == currentColor && currentColor != 0) {
+			paletteStart = (index + 1) % palette.size();
+			break;
+		}
+	}
+	for (size_t offset = 0; offset < palette.size(); ++offset) {
+		const size_t index = (paletteStart + offset) % palette.size();
+		const unsigned color = palette[index];
 		// Relative color zero maps to COLORIDX_SEARCH (yellow), reserved for Find.
-		if (color == 0) continue;
-		if (std::find(palette.begin(), palette.begin() + index, color) != palette.begin() + index) continue;
-		if (std::none_of(m_entries.begin(), m_entries.end(), [color](const Entry& entry) { return entry.color == color; })) return color;
+		if (color == 0 || std::find(palette.begin(), palette.begin() + index, color) != palette.begin() + index) continue;
+		if (!isBlocked(color, color)) return color;
 	}
 	// Continue with distinct pastel colors once the user's configured Sakura
 	// search palette is exhausted. These values are stored in the existing INI
 	// color field and do not require a shared-memory layout change.
 	static constexpr unsigned customColors[] = {
-		0x00d7f2ff, 0x00c8e7ff, 0x00d8dcff, 0x00e9d7ff, 0x00f5d5ff, 0x00f7d9e8,
-		0x00d7e8f3, 0x00d7f3e8, 0x00e6f3d7, 0x00f4edcf, 0x00f6dfcf, 0x00e5e0d8,
-		0x00c9d9e8, 0x00d6d2ee, 0x00edcee4, 0x00e6cfcf, 0x00cfe8dc, 0x00e4edc8,
-		0x00f0e4c8, 0x00d3e3f5, 0x00e5d9f5, 0x00f2d9f0, 0x00f0d7d7, 0x00d7eee8,
-		0x00e2edda, 0x00f3eccf, 0x00f1dfd3, 0x00d4e1e4, 0x00ded8e8, 0x00e8dce0,
-		0x00cfe2ef, 0x00e5edda
+		0x00a6d8ff, 0x00a6f0c9, 0x00e4b3ff, 0x00ffd1a6, 0x00a6efff, 0x00f2c1d9,
+		0x00b9e9a6, 0x00b6c7ff, 0x00ffe6a6, 0x00a6c5e8, 0x00f5aaa6, 0x00a6e4d8,
+		0x00d3b4e8, 0x00cce0a6, 0x00e8c6a6, 0x00a6d5d0, 0x00d4d0ff, 0x00ffc2d1,
+		0x00c1edb0, 0x00f3d2a6, 0x00a6b9e8, 0x00f0b9e8, 0x00a6e3b2, 0x00d9e9a6,
+		0x00b3d2f2, 0x00f1c0b0, 0x00a6eadf, 0x00cbb2f0, 0x00e8dfa6, 0x00b4e6c2,
+		0x00f0b4ca, 0x00b0cee8
 	};
-	for (const unsigned color : customColors) {
-		const unsigned encoded = EncodeCustomColor(color);
-		const bool alreadyAssigned = std::any_of(m_entries.begin(), m_entries.end(), [color, encoded](const Entry& entry) {
-			return entry.color == encoded || (IsCustomColor(entry.color) && DecodeCustomColor(entry.color) == color);
-		});
-		const bool alreadyUnavailable = std::find(unavailableColors.begin(), unavailableColors.end(), color) != unavailableColors.end() ||
-			std::find(unavailableColors.begin(), unavailableColors.end(), encoded) != unavailableColors.end();
-		if (!alreadyAssigned && !alreadyUnavailable) return encoded;
+	size_t colorStart = 0;
+	if (IsCustomColor(currentColor)) {
+		const unsigned decodedCurrent = DecodeCustomColor(currentColor);
+		for (size_t index = 0; index < std::size(customColors); ++index) {
+			if (customColors[index] == decodedCurrent) {
+				colorStart = (index + 1) % std::size(customColors);
+				break;
+			}
+		}
+	}
+	for (size_t offset = 0; offset < std::size(customColors); ++offset) {
+		const unsigned color = customColors[(colorStart + offset) % std::size(customColors)];
+		if (!isBlocked(color, EncodeCustomColor(color))) return EncodeCustomColor(color);
 	}
 	// A full marker set can consume the complete palette. In that case keep the
 	// current assignment rather than silently duplicating another label's color.

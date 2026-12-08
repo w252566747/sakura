@@ -28,7 +28,8 @@ public:
 	bool SetColor(size_t index, unsigned color) noexcept;
 	bool ToggleEnabled(size_t index) noexcept;
 	unsigned NextColor(const std::vector<unsigned>& palette,
-		const std::vector<unsigned>& unavailableColors = {}) const noexcept;
+		const std::vector<unsigned>& unavailableColors = {}, unsigned currentColor = 0,
+		size_t ignoredEntry = static_cast<size_t>(-1)) const noexcept;
 	void ClearFixed() noexcept;
 	void SetAutomatic(const void* document, std::wstring word);
 	void ClearAutomatic(const void* document) noexcept;
