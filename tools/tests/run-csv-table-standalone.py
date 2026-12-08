@@ -11,10 +11,8 @@ ROOT = Path(__file__).resolve().parents[2]
 def main() -> None:
     dialog_source = (ROOT / "sakura_core/window/CEditWnd.cpp").read_text(encoding="utf-8-sig")
     assert "if (message == WM_CTLCOLORLISTBOX)" in dialog_source
-    assert dialog_source.count("CBS_OWNERDRAWFIXED | CBS_HASSTRINGS") == 7
-    assert "message == WM_MEASUREITEM && lParam != 0" in dialog_source
-    assert "message == WM_DRAWITEM && lParam != 0" in dialog_source
-    assert "SetTextColor(draw->hDC, foreground)" in dialog_source
+    assert dialog_source.count("CBS_DROPDOWN | CBS_AUTOHSCROLL | WS_VSCROLL") == 7
+    assert "EM_SETREADONLY, TRUE, 0" in dialog_source
     assert "SendMessageW(tabs, WM_SETFONT" in dialog_source
     delimiter_initialization = dialog_source.split("const wchar_t* delimiterLabels[]", 1)[1].split(
         "const wchar_t* operators[]", 1

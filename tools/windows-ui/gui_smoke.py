@@ -2356,6 +2356,14 @@ def main() -> int:
             combo_hwnd = win32gui.GetDlgItem(dialog_hwnd, control_id)
             if not combo_hwnd:
                 raise AssertionError(f"CSV {label} combo was not created")
+            combo_style = win32gui.GetWindowLong(combo_hwnd, -16)  # GWL_STYLE
+            if combo_style & 0xF != 0x2:  # CBS_DROPDOWN
+                raise AssertionError(f"CSV {label} combo does not use a standard dropdown edit: style=0x{combo_style:X}")
+            edit_hwnd = win32gui.FindWindowEx(combo_hwnd, 0, "Edit", None)
+            if not edit_hwnd:
+                edit_hwnd = win32gui.GetWindow(combo_hwnd, 5)  # GW_CHILD
+            if not edit_hwnd or win32gui.SendMessage(edit_hwnd, 0x00CF, 0, 0) != 1:  # EM_GETREADONLY
+                raise AssertionError(f"CSV {label} dropdown's edit face is not read-only")
             selection = int(win32gui.SendMessage(combo_hwnd, 0x0147, 0, 0))  # CB_GETCURSEL
             count = int(win32gui.SendMessage(combo_hwnd, 0x0146, 0, 0))  # CB_GETCOUNT
             if selection < 0 or selection >= count:
@@ -2373,7 +2381,9 @@ def main() -> int:
             if dark_pixels < 12:
                 raise AssertionError(
                     f"CSV {label} selected text is invisible with the pointer away: "
-                    f"text={text.value!r}, dark_pixels={dark_pixels}"
+                    f"text={text.value!r}, dark_pixels={dark_pixels}, "
+                    f"visible={win32gui.IsWindowVisible(combo_hwnd)}, style=0x{combo_style:X}, "
+                    f"rect={win32gui.GetWindowRect(combo_hwnd)}"
                 )
 
         toggle_button = csv_dialog.child_window(control_id=0x7D21, class_name="Button")
