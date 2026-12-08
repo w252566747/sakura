@@ -12,6 +12,7 @@ def main() -> None:
     dialog_source = (ROOT / "sakura_core/window/CEditWnd.cpp").read_text(encoding="utf-8-sig")
     assert "if (message == WM_CTLCOLORLISTBOX)" in dialog_source
     assert dialog_source.count("CBS_DROPDOWN | CBS_AUTOHSCROLL | WS_VSCROLL") == 7
+    assert "IsCSVOperationsComboControl(control.id) ? WS_EX_CLIENTEDGE : 0" in dialog_source
     assert dialog_source.count('L"EDIT", L"') >= 10
     assert dialog_source.count("ES_AUTOHSCROLL | ES_READONLY | WS_BORDER") == 10
     assert "IsCSVOperationsLabelControl(control.id) ? 0 : WS_TABSTOP" in dialog_source

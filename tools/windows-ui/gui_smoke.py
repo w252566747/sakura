@@ -2363,6 +2363,12 @@ def main() -> int:
                         f"CSV {label} must use a framed read-only edit without a tab stop: "
                         f"class={class_name}, style=0x{style:X}"
                     )
+            if " dropdown" in label:
+                extended_style = win32gui.GetWindowLong(control_hwnd, -20)  # GWL_EXSTYLE
+                if not extended_style & 0x00000200:  # WS_EX_CLIENTEDGE
+                    raise AssertionError(
+                        f"CSV {label} must use the search dialog's sunken frame: exstyle=0x{extended_style:X}"
+                    )
             win32api.SetCursorPos((win32api.GetSystemMetrics(0) - 8, win32api.GetSystemMetrics(1) - 8))
             time.sleep(0.1)
             rect = win32gui.GetWindowRect(control_hwnd)
