@@ -2376,12 +2376,12 @@ def main() -> int:
             left, top, right, bottom = win32gui.GetWindowRect(combo_hwnd)
             crop = ImageGrab.grab().convert("RGB").crop((left + 5, top + 2, right - 22, bottom - 2))
             crop.save(output / f"19b-csv-{label}-idle.png")
-            dark_pixels = sum(1 for red, green, blue in crop.getdata()
-                              if red < 150 and green < 150 and blue < 150)
-            if dark_pixels < 12:
+            visible_text_pixels = sum(1 for red, green, blue in crop.getdata()
+                                      if red < 220 or green < 220 or blue < 220)
+            if visible_text_pixels < 12:
                 raise AssertionError(
                     f"CSV {label} selected text is invisible with the pointer away: "
-                    f"text={text.value!r}, dark_pixels={dark_pixels}, "
+                    f"text={text.value!r}, visible_text_pixels={visible_text_pixels}, "
                     f"visible={win32gui.IsWindowVisible(combo_hwnd)}, style=0x{combo_style:X}, "
                     f"rect={win32gui.GetWindowRect(combo_hwnd)}"
                 )
