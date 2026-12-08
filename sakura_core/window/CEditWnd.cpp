@@ -344,6 +344,9 @@ LRESULT CALLBACK CSVOperationsWindowProc(HWND window, UINT message, WPARAM wPara
 		const wchar_t* delimiterLabels[] = { L"自動判定", L"カンマ (,)", L"タブ", L"セミコロン (;)", L"縦棒 (|)", L"その他" };
 		for (const auto* label : delimiterLabels)
 			::SendDlgItemMessageW(window, CSV_OP_DELIMITER, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(label));
+		// Give the dropdown a visible default before the owner refresh runs. The
+		// WM_CREATE refresh can arrive before the owner stores this window handle.
+		::SendDlgItemMessageW(window, CSV_OP_DELIMITER, CB_SETCURSEL, 0, 0);
 		const wchar_t* operators[] = { L"次を含む", L"次を含まない", L"完全一致", L"次で始まる", L"次で終わる",
 			L"正規表現", L"数値がより大きい", L"数値がより小さい", L"数値が等しい", L"空欄", L"空欄以外" };
 		for (const auto* label : operators)
