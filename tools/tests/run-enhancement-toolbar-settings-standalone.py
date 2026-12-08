@@ -96,6 +96,9 @@ def check_toolbar_wiring() -> None:
     assert "setTextButtonWidth" not in enhancement_create
     assert "buttons[4].fsStyle = BTNS_CHECK | BTNS_AUTOSIZE | BTNS_SHOWTEXT;" in toolbar
     assert "TB_CHECKBUTTON, REALTIME_FILTER_BUTTON" in toolbar
+    for command in ("CODEFOLD_BUTTON", "CURL_SYNTAX_BUTTON", "RAINBOW_BRACKET_BUTTON",
+                    "REALTIME_FILTER_BUTTON"):
+        assert f"TB_PRESSBUTTON, {command}" in toolbar
     assert "OffsetRect(&textRect, DpiScaleX(1), DpiScaleY(1))" not in toolbar
     assert "OffsetRect(&buttonRect, DpiScaleX(1), DpiScaleY(1))" not in toolbar
     marker_menu = (ROOT / "sakura_core/view/CEditView.cpp").read_text(encoding="utf-8-sig")

@@ -244,17 +244,6 @@ bool CMainToolBar::HandleEnhancementToolbarNotify(NMHDR* header, LRESULT* result
 			}
 		}
 	}
-	const bool isLatchedEnhancementButton = command == CURL_SYNTAX_BUTTON ||
-		command == RAINBOW_BRACKET_BUTTON || command == CODEFOLD_BUTTON ||
-		command == REALTIME_FILTER_BUTTON;
-	if (isLatchedEnhancementButton) {
-		const LRESULT state = ::SendMessage(m_hwndEnhancementToolBar, TB_GETSTATE, command, 0);
-		if (state != -1 && (state & TBSTATE_CHECKED) != 0) {
-			// Keep the native toolbar renderer, but request its native pressed
-			// bevel for checked feature toggles.
-			customDraw->nmcd.uItemState |= CDIS_SELECTED;
-		}
-	}
 	if (!IsCustomDrawEnhancementButton(command)) return false;
 
 	NMTBCUSTOMDRAW buttonDraw = *customDraw;
@@ -1364,17 +1353,23 @@ void CMainToolBar::RefreshCurlSyntaxControl()
 	::SendMessage(m_hwndEnhancementToolBar, TB_ENABLEBUTTON, CODEFOLD_BUTTON, document != nullptr);
 	::SendMessage(m_hwndEnhancementToolBar, TB_CHECKBUTTON, CODEFOLD_BUTTON,
 		MAKELONG(codeFoldFeatureEnabled, 0));
+	::SendMessage(m_hwndEnhancementToolBar, TB_PRESSBUTTON, CODEFOLD_BUTTON,
+		MAKELONG(codeFoldFeatureEnabled, 0));
 	::SendMessage(m_hwndEnhancementToolBar, TB_ENABLEBUTTON, CURL_SYNTAX_BUTTON, curlFeatureEnabled);
 	if (!m_bCurlSyntaxControlInitialized || supported != m_bCurlSyntaxSupported || enabled != m_bCurlSyntaxEnabled) {
 		m_bCurlSyntaxControlInitialized = true;
 		m_bCurlSyntaxSupported = supported;
 		m_bCurlSyntaxEnabled = enabled;
 		::SendMessage(m_hwndEnhancementToolBar, TB_CHECKBUTTON, CURL_SYNTAX_BUTTON, MAKELONG(enabled, 0));
+		::SendMessage(m_hwndEnhancementToolBar, TB_PRESSBUTTON, CURL_SYNTAX_BUTTON, MAKELONG(enabled, 0));
 	}
 	::SendMessage(m_hwndEnhancementToolBar, TB_ENABLEBUTTON, RAINBOW_BRACKET_BUTTON, rainbowFeatureEnabled);
 	::SendMessage(m_hwndEnhancementToolBar, TB_CHECKBUTTON, RAINBOW_BRACKET_BUTTON, MAKELONG(rainbowEnabled, 0));
+	::SendMessage(m_hwndEnhancementToolBar, TB_PRESSBUTTON, RAINBOW_BRACKET_BUTTON, MAKELONG(rainbowEnabled, 0));
 	::SendMessage(m_hwndEnhancementToolBar, TB_ENABLEBUTTON, REALTIME_FILTER_BUTTON, filterFeatureEnabled);
 	::SendMessage(m_hwndEnhancementToolBar, TB_CHECKBUTTON, REALTIME_FILTER_BUTTON,
+		MAKELONG(m_pOwner->IsRealtimeFilterEnabled(), 0));
+	::SendMessage(m_hwndEnhancementToolBar, TB_PRESSBUTTON, REALTIME_FILTER_BUTTON,
 		MAKELONG(m_pOwner->IsRealtimeFilterEnabled(), 0));
 	for (const UINT command : { WORDMARKER_PREVIOUS_BUTTON, WORDMARKER_NEXT_BUTTON })
 		::SendMessage(m_hwndEnhancementToolBar, TB_ENABLEBUTTON, command, markerFeatureEnabled);
