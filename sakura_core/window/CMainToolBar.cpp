@@ -251,7 +251,7 @@ bool CMainToolBar::HandleEnhancementToolbarNotify(NMHDR* header, LRESULT* result
 		const LRESULT state = ::SendMessage(m_hwndEnhancementToolBar, TB_GETSTATE, command, 0);
 		if (state != -1 && (state & TBSTATE_ENABLED) == 0) {
 			customDraw->clrText = GetToolbarTextColor();
-			*result = TBCDRF_USECDCOLORS;
+			*result = CDRF_DODEFAULT | TBCDRF_USECDCOLORS | TBCDRF_NOETCHEDEFFECT;
 			return true;
 		}
 	}

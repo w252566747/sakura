@@ -45,7 +45,7 @@ def check_toolbar_wiring() -> None:
     assert "customDraw->nmcd.uItemState |= CDIS_SELECTED;" in notify_draw
     assert "DrawCustomEnhancementButton(m_hwndEnhancementToolBar, &buttonDraw);" in notify_draw
     assert "*result = CDRF_SKIPDEFAULT;" in notify_draw
-    assert "CDRF_DODEFAULT" not in notify_draw
+    assert "*result = CDRF_DODEFAULT | TBCDRF_USECDCOLORS | TBCDRF_NOETCHEDEFFECT;" in notify_draw
     assert "DrawCustomEnhancementButton(HWND toolbar, NMTBCUSTOMDRAW* customDraw)" in toolbar
     assert "centeredTextOnly" not in toolbar
     assert "DrawTextW(customDraw->nmcd.hdc" in toolbar
