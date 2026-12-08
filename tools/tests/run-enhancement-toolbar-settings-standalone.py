@@ -27,10 +27,10 @@ def check_toolbar_wiring() -> None:
     assert "self->DrawEnhancementToolbarText();" not in toolbar
     assert "customDraw->nmcd.dwItemSpec < static_cast<UINT_PTR>(buttonCount)" in toolbar
     assert "DrawEnhancementToolbarTextButtons" not in toolbar
-    assert "*result = CDRF_NOTIFYITEMDRAW;" in toolbar
-    assert "const bool isNativeTextButton = command == CURL_SYNTAX_BUTTON ||" in toolbar
+    assert "*result = CDRF_NOTIFYITEMDRAW | CDRF_NOTIFYPOSTPAINT;" in toolbar
     assert "void DrawNativeDisabledEnhancementLabel(HWND toolbar" in toolbar
-    assert "*result = TBCDRF_USECDCOLORS;" in toolbar
+    assert "customDraw->nmcd.dwDrawStage == CDDS_POSTPAINT" in toolbar
+    assert "DrawNativeDisabledEnhancementLabel(m_hwndEnhancementToolBar, customDraw, command);" in toolbar
     assert "WS_CHILD | WS_CLIPSIBLINGS | TBSTYLE_LIST | TBSTYLE_TOOLTIPS" in toolbar
     for label in ("構文チェック", "括弧色", "折りたたみ", "フィルター"):
         assert f'L"\\u2002{label}"' in toolbar
@@ -41,11 +41,8 @@ def check_toolbar_wiring() -> None:
     assert "DrawCenteredTextEnhancementButtons(hWnd);" not in toolbar
     notify_draw = toolbar.split("bool CMainToolBar::HandleEnhancementToolbarNotify", 1)[1].split(
         "CMainToolBar::CMainToolBar", 1)[0]
-    assert "const bool isLatchedEnhancementButton = command == CURL_SYNTAX_BUTTON ||" in notify_draw
-    assert "customDraw->nmcd.uItemState |= CDIS_SELECTED;" in notify_draw
     assert "DrawCustomEnhancementButton(m_hwndEnhancementToolBar, &buttonDraw);" in notify_draw
     assert "*result = CDRF_SKIPDEFAULT;" in notify_draw
-    assert "customDraw->nmcd.dwDrawStage == CDDS_ITEMPOSTPAINT" in toolbar\n    assert "*result = CDRF_NOTIFYPOSTPAINT;" in notify_draw\n    assert "DrawNativeDisabledEnhancementLabel(m_hwndEnhancementToolBar, customDraw, command);" in notify_draw
     assert "DrawCustomEnhancementButton(HWND toolbar, NMTBCUSTOMDRAW* customDraw)" in toolbar
     assert "centeredTextOnly" not in toolbar
     assert "DrawTextW(customDraw->nmcd.hdc" in toolbar

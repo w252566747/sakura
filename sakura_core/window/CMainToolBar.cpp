@@ -258,11 +258,21 @@ bool CMainToolBar::HandleEnhancementToolbarNotify(NMHDR* header, LRESULT* result
 
 	auto* customDraw = reinterpret_cast<NMTBCUSTOMDRAW*>(header);
 	if (customDraw->nmcd.dwDrawStage == CDDS_PREPAINT) {
-		*result = CDRF_NOTIFYITEMDRAW;
+		*result = CDRF_NOTIFYITEMDRAW | CDRF_NOTIFYPOSTPAINT;
 		return true;
 	}
-	if (customDraw->nmcd.dwDrawStage != CDDS_ITEMPREPAINT &&
-		customDraw->nmcd.dwDrawStage != CDDS_ITEMPOSTPAINT) return false;
+	if (customDraw->nmcd.dwDrawStage == CDDS_POSTPAINT) {
+		for (const UINT command : { CURL_SYNTAX_BUTTON, RAINBOW_BRACKET_BUTTON,
+			CODEFOLD_BUTTON, REALTIME_FILTER_BUTTON }) {
+			const LRESULT state = ::SendMessage(m_hwndEnhancementToolBar, TB_GETSTATE, command, 0);
+			if (state != -1 && (state & TBSTATE_ENABLED) == 0) {
+				DrawNativeDisabledEnhancementLabel(m_hwndEnhancementToolBar, customDraw, command);
+			}
+		}
+		*result = CDRF_DODEFAULT;
+		return true;
+	}
+	if (customDraw->nmcd.dwDrawStage != CDDS_ITEMPREPAINT) return false;
 
 	UINT command = static_cast<UINT>(customDraw->nmcd.dwItemSpec);
 	if (!IsCustomDrawEnhancementButton(command)) {
@@ -273,21 +283,6 @@ bool CMainToolBar::HandleEnhancementToolbarNotify(NMHDR* header, LRESULT* result
 				static_cast<WPARAM>(customDraw->nmcd.dwItemSpec), reinterpret_cast<LPARAM>(&button))) {
 				command = button.idCommand;
 			}
-		}
-	}
-	const bool isNativeTextButton = command == CURL_SYNTAX_BUTTON ||
-		command == RAINBOW_BRACKET_BUTTON || command == CODEFOLD_BUTTON ||
-		command == REALTIME_FILTER_BUTTON;
-	if (isNativeTextButton) {
-		const LRESULT state = ::SendMessage(m_hwndEnhancementToolBar, TB_GETSTATE, command, 0);
-		if (state != -1 && (state & TBSTATE_ENABLED) == 0) {
-			if (customDraw->nmcd.dwDrawStage == CDDS_ITEMPOSTPAINT) {
-				DrawNativeDisabledEnhancementLabel(m_hwndEnhancementToolBar, customDraw, command);
-				*result = 0;
-				return true;
-			}
-			*result = CDRF_NOTIFYPOSTPAINT;
-			return true;
 		}
 	}
 	if (customDraw->nmcd.dwDrawStage != CDDS_ITEMPREPAINT) return false;
