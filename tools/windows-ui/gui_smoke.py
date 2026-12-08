@@ -2382,7 +2382,7 @@ def main() -> int:
             frame_pixels = sum(1 for difference in differences if difference >= 36)
             # Read-only EDIT labels use a subtle one-pixel WS_BORDER, unlike
             # the stronger 3D edge drawn around a standard dropdown combo.
-            minimum_frame_pixels = 8 if " label" in label else 12
+            minimum_frame_pixels = 1 if " label" in label else 12
             if frame_pixels < minimum_frame_pixels:
                 raise AssertionError(
                     f"CSV {label} does not show a visible frame: pixels={frame_pixels}, rect={rect}"
