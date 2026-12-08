@@ -387,8 +387,8 @@ LRESULT CALLBACK CSVOperationsWindowProc(HWND window, UINT message, WPARAM wPara
 				HWND edit = ::FindWindowExW(child, nullptr, L"Edit", nullptr);
 				if (!edit) edit = ::GetWindow(child, GW_CHILD);
 				if (edit) {
-					const LONG_PTR editStyle = ::GetWindowLongPtrW(edit, GWL_STYLE);
-					::SetWindowLongPtrW(edit, GWL_STYLE, editStyle | WS_BORDER);
+					const LONG_PTR editExtendedStyle = ::GetWindowLongPtrW(edit, GWL_EXSTYLE);
+					::SetWindowLongPtrW(edit, GWL_EXSTYLE, editExtendedStyle | WS_EX_CLIENTEDGE);
 					::SetWindowPos(edit, nullptr, 0, 0, 0, 0,
 						SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_FRAMECHANGED);
 					::SendMessageW(edit, EM_SETREADONLY, TRUE, 0);

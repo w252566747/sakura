@@ -2373,9 +2373,11 @@ def main() -> int:
                 edit_hwnd = win32gui.FindWindowEx(control_hwnd, 0, "Edit", None)
                 if not edit_hwnd:
                     raise AssertionError(f"CSV {label} has no selection edit to frame")
-                edit_style = win32gui.GetWindowLong(edit_hwnd, -16)  # GWL_STYLE
-                if not edit_style & 0x00800000:  # WS_BORDER
-                    raise AssertionError(f"CSV {label} selection edit has no border: style=0x{edit_style:X}")
+                edit_extended_style = win32gui.GetWindowLong(edit_hwnd, -20)  # GWL_EXSTYLE
+                if not edit_extended_style & 0x00000200:  # WS_EX_CLIENTEDGE
+                    raise AssertionError(
+                        f"CSV {label} selection edit has no sunken frame: exstyle=0x{edit_extended_style:X}"
+                    )
                 frame_hwnd = edit_hwnd
             win32api.SetCursorPos((win32api.GetSystemMetrics(0) - 8, win32api.GetSystemMetrics(1) - 8))
             time.sleep(0.1)
@@ -2416,9 +2418,11 @@ def main() -> int:
                 edit_hwnd = win32gui.GetWindow(combo_hwnd, 5)  # GW_CHILD
             if not edit_hwnd or win32gui.SendMessage(edit_hwnd, 0x00CF, 0, 0) != 1:  # EM_GETREADONLY
                 raise AssertionError(f"CSV {label} dropdown's edit face is not read-only")
-            edit_style = win32gui.GetWindowLong(edit_hwnd, -16)  # GWL_STYLE
-            if not edit_style & 0x00800000:  # WS_BORDER
-                raise AssertionError(f"CSV {label} dropdown's edit face is unframed: style=0x{edit_style:X}")
+            edit_extended_style = win32gui.GetWindowLong(edit_hwnd, -20)  # GWL_EXSTYLE
+            if not edit_extended_style & 0x00000200:  # WS_EX_CLIENTEDGE
+                raise AssertionError(
+                    f"CSV {label} dropdown's edit face is unframed: exstyle=0x{edit_extended_style:X}"
+                )
             assert_csv_control_frame(combo_hwnd, label + " dropdown")
             selection = int(win32gui.SendMessage(combo_hwnd, 0x0147, 0, 0))  # CB_GETCURSEL
             count = int(win32gui.SendMessage(combo_hwnd, 0x0146, 0, 0))  # CB_GETCOUNT
