@@ -1,6 +1,3 @@
-Warning: truncated output (original token count: 20112)
-Total output lines: 1864
-
 ﻿/*! @file */
 /*
 	Copyright (C) 2007, kobake, ryoji
@@ -214,8 +211,7 @@ void DrawCustomEnhancementButton(HWND toolbar, NMTBCUSTOMDRAW* customDraw)
 		if (saved) {
 			if (font) ::SelectObject(customDraw->nmcd.hdc, font);
 			::SetBkMode(customDraw->nmcd.hdc, TRANSPARENT);
-			::SetTextColor(customDraw->nmcd.hdc,
-				GetToolbarTextColor());
+			::SetTextColor(customDraw->nmcd.hdc, GetToolbarTextColor());
 			::DrawTextW(customDraw->nmcd.hdc, label.c_str(), static_cast<int>(label.size()), &textRect,
 				DT_CENTER | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX);
 			::RestoreDC(customDraw->nmcd.hdc, saved);
@@ -766,7 +762,494 @@ void CMainToolBar::CreateToolBar( void )
 								rc.top + (rc.bottom - rc.top - rcCombo.Height()) / 2,
 								0,			//rcCombo.Width()のまま変えない
 								0,			//rcCombo.Height()のまま変えない
-								SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_NOOWNERZ…5112 tokens truncated…freshCurlSyntaxControl()
+								SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_NOOWNERZORDER | SWP_NOSENDCHANGING );
+						}
+						break;
+
+					default:
+						break;
+					}
+				}
+				break;
+
+			case TBSTYLE_BUTTON:	//ボタン
+			case TBSTYLE_SEP:		//セパレータ
+			default:
+				ApiWrap::Toolbar_AddButtons( m_hwndToolBar, 1, &tbb );
+				count++;
+				break;
+			}
+			//@@@ 2002.06.15 MIK end
+		}
+		ApiWrap::Toolbar_SetBitmapSize(m_hwndToolBar, cxSmIcon, cySmIcon);
+		if( GetDllShareData().m_Common.m_sToolBar.m_bToolBarIsFlat ){	/* フラットツールバーにする／しない */
+			lToolType = ::GetWindowLongPtr(m_hwndToolBar, GWL_STYLE);
+			lToolType |= (TBSTYLE_FLAT);
+			::SetWindowLongPtr(m_hwndToolBar, GWL_STYLE, lToolType);
+			::InvalidateRect(m_hwndToolBar, nullptr, TRUE);
+		}
+		delete []pTbbArr;// 2005/8/29 aroka
+	}
+
+	// 2006.06.17 ryoji
+	// ツールバーを Rebar に入れる
+	if( m_hwndReBar && m_hwndToolBar ){
+		// ツールバーの高さを取得する
+		DWORD dwBtnSize = ApiWrap::Toolbar_GetButtonSize( m_hwndToolBar );
+		DWORD dwRows = ApiWrap::Toolbar_GetRows( m_hwndToolBar );
+
+		// バンド情報を設定する
+		// 以前のプラットフォームに _WIN32_WINNT >= 0x0600 で定義される構造体のフルサイズを渡すと失敗する	// 2007.12.21 ryoji
+		rbBand.cbSize = CCSIZEOF_STRUCT( REBARBANDINFO, wID );
+		rbBand.fMask  = RBBIM_STYLE | RBBIM_CHILD | RBBIM_CHILDSIZE | RBBIM_SIZE;
+		rbBand.fStyle = RBBS_CHILDEDGE;
+		rbBand.hwndChild  = m_hwndToolBar;	// ツールバー
+		rbBand.cxMinChild = 0;
+		rbBand.cyMinChild = HIWORD(dwBtnSize) * dwRows;
+		rbBand.cx         = 250;
+
+		// バンドを追加する
+		ApiWrap::Rebar_InsertBand( m_hwndReBar, -1, &rbBand );
+		::ShowWindow( m_hwndToolBar, SW_SHOW );
+		DarkMode::setDarkWndSafe(m_hwndReBar);
+	}
+	// The editor window owns the unused area to the right of the native toolbar.
+	// The matching auxiliary toolbar occupies that area so Rebar clipping cannot hide it.
+	::SetWindowSubclass(m_pOwner->GetHwnd(), &ToolBarWndProc, 2, reinterpret_cast<DWORD_PTR>(this));
+
+	return;
+}
+
+void CMainToolBar::DestroyToolBar( void )
+{
+	if (m_pOwner && ::IsWindow(m_pOwner->GetHwnd())) {
+		::RemoveWindowSubclass(m_pOwner->GetHwnd(), &ToolBarWndProc, 2);
+	}
+	if (::IsWindow(m_hwndEnhancementToolBar)) {
+		::RemoveWindowSubclass(m_hwndEnhancementToolBar, &ToolBarWndProc, 3);
+		::DestroyWindow(m_hwndEnhancementToolBar);
+	}
+	m_hwndEnhancementToolBar = nullptr;
+	if (m_hEnhancementImageList) {
+		::ImageList_Destroy(m_hEnhancementImageList);
+		m_hEnhancementImageList = nullptr;
+	}
+	m_nEnhancementMarkerStart = -1;
+	m_bCurlSyntaxControlInitialized = false;
+	m_markerButtonWords.clear();
+	m_markerButtonBackColors.clear();
+	m_markerButtonEnabled.clear();
+	m_markerAutoWord.clear();
+	m_markerAutoButtonVisible = false;
+	if( m_hwndToolBar )
+	{
+		if( m_hwndSearchBox )
+		{
+			if( m_hFontSearchBox )
+			{
+				::DeleteObject( m_hFontSearchBox );
+				m_hFontSearchBox = nullptr;
+			}
+
+			::DestroyWindow( m_hwndSearchBox );
+			m_hwndSearchBox = nullptr;
+
+			m_pOwner->SetCurrentFocus(0);
+		}
+
+		::DestroyWindow( m_hwndToolBar );
+		m_hwndToolBar = nullptr;
+
+		//if( m_cTabWnd.m_pOwner->GetHwnd() ) ::UpdateWindow( m_cTabWnd.m_pOwner->GetHwnd() );
+	}
+
+	// 2006.06.17 ryoji Rebar を破棄する
+	if( m_hwndReBar )
+	{
+		::DestroyWindow( m_hwndReBar );
+		m_hwndReBar = nullptr;
+	}
+
+	if (m_hImageList)
+	{
+		ImageList_Destroy(m_hImageList);
+		m_hImageList = nullptr;
+	}
+	if (m_hDisabledImageList)
+	{
+		ImageList_Destroy(m_hDisabledImageList);
+		m_hDisabledImageList = nullptr;
+	}
+
+	return;
+}
+
+//! メッセージ処理。なんか処理したなら true を返す。
+bool CMainToolBar::EatMessage(MSG* msg)
+{
+	if( m_hwndSearchBox && ::IsDialogMessage( m_hwndSearchBox, msg ) ){	//検索コンボボックス
+		ProcSearchBox( msg );
+		return true;
+	}
+	return false;
+}
+
+/*! ツールバー更新用タイマーの処理
+	@date 2002.01.03 YAZAKI m_tbMyButtonなどをCShareDataからCMenuDrawerへ移動したことによる修正。
+	@date 2003.08.29 wmlhq, ryoji nTimerCountの導入
+	@date 2006.01.28 aroka OnTimerから分離
+	@date 2007.04.03 ryoji パラメータ無しにした
+	@date 2008.10.05 nasukoji ツールバー更新部分を外に出した
+	@date 2012.11.29 aroka OnTimerから分離したときのバグ修正
+*/
+void CMainToolBar::OnToolbarTimer( void )
+{
+	// 2012.11.29 aroka ここではカウントアップ不要
+	//m_pOwner->IncrementTimerCount(10);
+	UpdateToolbar();	// 2008.09.23 nasukoji	ツールバーの表示を更新する
+}
+
+/*!
+	@brief ツールバーの表示を更新する
+	
+	@note 他から呼べるようにOnToolbarTimer()より切り出した
+	
+	@date 2008.10.05 nasukoji
+*/
+void CMainToolBar::UpdateToolbar( void )
+{
+	// 印刷プレビュー中なら、何もしない。
+	if( m_pOwner->IsInPreviewMode() )return;
+	RefreshMarkerControls();
+	
+	// ツールバーの状態更新
+	if( m_hwndToolBar )
+	{
+		for( int i = 0; i < GetDllShareData().m_Common.m_sToolBar.m_nToolBarButtonNum; ++i )
+		{
+			TBBUTTON tbb = m_pOwner->GetMenuDrawer().getButton(
+				GetDllShareData().m_Common.m_sToolBar.m_nToolBarButtonIdxArr[i]
+			);
+			int state = ApiWrap::Toolbar_GetState( m_hwndToolBar, tbb.idCommand );
+			if( state != -1 )
+			{
+				WORD stateToSet = state & ~(TBSTATE_ENABLED | TBSTATE_CHECKED);
+				// 機能が利用可能か調べる
+				if( IsFuncEnable( m_pOwner->GetDocument(), &GetDllShareData(), (EFunctionCode)tbb.idCommand ) )
+				{
+					stateToSet |= TBSTATE_ENABLED;
+				}
+				// 機能がチェック状態か調べる
+				if( IsFuncChecked( m_pOwner->GetDocument(), &GetDllShareData(), (EFunctionCode)tbb.idCommand ) )
+				{
+					stateToSet |= TBSTATE_CHECKED;
+				}
+				if( state != stateToSet )
+				{
+					ApiWrap::Toolbar_SetState( m_hwndToolBar, tbb.idCommand, stateToSet );
+				}
+			}
+		}
+	}
+}
+
+void CMainToolBar::RefreshMarkerControls()
+{
+	if (!m_hwndToolBar || !::IsWindow(m_hwndToolBar)) return;
+	RefreshCurlSyntaxControl();
+	if (!::IsWindow(m_hwndEnhancementToolBar)) return;
+
+	auto& markers = CWordMarker::Instance();
+	const auto& entries = markers.Entries();
+	bool wordsChanged = entries.size() != m_markerButtonWords.size();
+	for (size_t i = 0; !wordsChanged && i < entries.size(); ++i) wordsChanged = entries[i].word != m_markerButtonWords[i];
+	const auto* automatic = markers.AutomaticWord(m_pOwner->GetActiveView().GetDocument());
+	const bool hasAutomatic = automatic && !automatic->empty();
+	static const std::wstring emptyWord;
+	const std::wstring& autoWord = hasAutomatic ? *automatic : emptyWord;
+	const auto& colors = m_pOwner->GetActiveView().GetDocument()->m_cDocType.GetDocumentAttribute().m_ColorInfoArr;
+	auto resolveColor = [&](unsigned preferred) {
+		if (CWordMarker::IsCustomColor(preferred)) {
+			return static_cast<COLORREF>(CWordMarker::DecodeCustomColor(preferred));
+		}
+		if (preferred > 0 && preferred <= static_cast<unsigned>(COLORIDX_SEARCHTAIL - COLORIDX_SEARCH)) {
+			const auto& attr = colors[COLORIDX_SEARCH + preferred].m_sColorAttr;
+			if (attr.m_cTEXT != attr.m_cBACK) return attr.m_cBACK;
+		}
+		for (int index = COLORIDX_SEARCH + 1; index <= COLORIDX_SEARCHTAIL; ++index) {
+			const auto& attr = colors[index].m_sColorAttr;
+			if (attr.m_cTEXT != attr.m_cBACK) return attr.m_cBACK;
+		}
+		return colors[COLORIDX_SELECT].m_sColorAttr.m_cBACK;
+	};
+	std::vector<COLORREF> markerColors;
+	std::vector<bool> markerEnabled;
+	std::vector<COLORREF> usedMarkerColors;
+	for (size_t i = 0; i < entries.size(); ++i) {
+		const auto& entry = entries[i];
+		COLORREF chosenColor = resolveColor(entry.color);
+		if (std::find(usedMarkerColors.begin(), usedMarkerColors.end(), chosenColor) != usedMarkerColors.end()) {
+			std::vector<unsigned> unavailable;
+			unavailable.reserve(usedMarkerColors.size());
+			for (const COLORREF color : usedMarkerColors) unavailable.push_back(static_cast<unsigned>(color));
+			const unsigned replacement = markers.NextColor({}, unavailable);
+			if (replacement != 0) {
+				markers.SetColor(i, replacement);
+				chosenColor = resolveColor(replacement);
+			}
+		}
+		usedMarkerColors.push_back(chosenColor);
+		// Disabled markers keep their chosen color, but show a neutral swatch while inactive.
+		markerColors.push_back(entry.enabled ? chosenColor : RGB(210, 210, 210));
+		markerEnabled.push_back(entry.enabled);
+	}
+	COLORREF autoColor = static_cast<COLORREF>(CWordMarker::AUTOMATIC_HIGHLIGHT_COLOR);
+	const int currentButtonCount = static_cast<int>(::SendMessage(m_hwndEnhancementToolBar, TB_BUTTONCOUNT, 0, 0));
+	const bool toolbarNeedsBuild = currentButtonCount <= m_nEnhancementMarkerStart;
+	const bool layoutChanged = toolbarNeedsBuild || wordsChanged || hasAutomatic != m_markerAutoButtonVisible || autoWord != m_markerAutoWord;
+	const bool colorsChanged = markerColors != m_markerButtonBackColors || autoColor != m_markerAutoColor;
+	const bool enabledChanged = markerEnabled != m_markerButtonEnabled;
+	::SendMessage(m_hwndEnhancementToolBar, TB_ENABLEBUTTON, WORDMARKER_PREVIOUS_BUTTON, hasAutomatic);
+	::SendMessage(m_hwndEnhancementToolBar, TB_ENABLEBUTTON, WORDMARKER_NEXT_BUTTON, hasAutomatic);
+	if (!layoutChanged) {
+		if (colorsChanged && m_hEnhancementImageList) {
+			const size_t visible = entries.size();
+			const int iconWidth = DpiScaleX(16);
+			const int iconHeight = DpiScaleY(16);
+			HIMAGELIST replacement = ::ImageList_Create(iconWidth, iconHeight, ILC_COLOR32,
+				std::max(2, static_cast<int>(visible + (hasAutomatic ? 1 : 0) + 2)), 1);
+			auto appendArrow = [&](bool left) {
+				const int functionId = left ? F_SEARCH_PREV : F_SEARCH_NEXT;
+				const int imageNo = m_pOwner->GetMenuDrawer().GetIconIdByFuncId(functionId);
+				HBITMAP bitmap = CreateNativeNavigationIconBitmap(m_pcIcons, imageNo, iconWidth, iconHeight);
+				if (!bitmap) return I_IMAGENONE;
+				const int index = replacement ? ::ImageList_Add(replacement, bitmap, nullptr) : I_IMAGENONE;
+				::DeleteObject(bitmap);
+				return index < 0 ? I_IMAGENONE : index;
+			};
+			const int previousArrowIndex = appendArrow(true);
+			const int nextArrowIndex = appendArrow(false);
+			std::vector<int> imageIndices;
+			auto appendSwatch = [&](COLORREF color) {
+				HBITMAP bitmap = CreateMarkerSwatchBitmap(color, DpiScaleX(16), DpiScaleY(16));
+				if (!bitmap) return I_IMAGENONE;
+				const int index = replacement ? ::ImageList_Add(replacement, bitmap, nullptr) : I_IMAGENONE;
+				::DeleteObject(bitmap);
+				return index < 0 ? I_IMAGENONE : index;
+			};
+			for (size_t i = 0; i < visible; ++i) imageIndices.push_back(appendSwatch(markerColors[i]));
+			const int autoImageIndex = hasAutomatic ? appendSwatch(autoColor) : I_IMAGENONE;
+			const size_t expectedImages = 2 + visible + (hasAutomatic ? 1 : 0);
+			if (replacement && previousArrowIndex == 0 && nextArrowIndex == 1 && imageIndices.size() == visible &&
+				std::all_of(imageIndices.begin(), imageIndices.end(), [](int index) { return index != I_IMAGENONE; }) &&
+				(!hasAutomatic || autoImageIndex != I_IMAGENONE) &&
+				static_cast<size_t>(::ImageList_GetImageCount(replacement)) == expectedImages) {
+				HIMAGELIST oldImageList = m_hEnhancementImageList;
+				::SendMessage(m_hwndEnhancementToolBar, TB_SETIMAGELIST, 0, reinterpret_cast<LPARAM>(replacement));
+				m_hEnhancementImageList = replacement;
+				TBBUTTONINFO previousInfo{};
+				previousInfo.cbSize = sizeof(previousInfo);
+				previousInfo.dwMask = TBIF_IMAGE;
+				previousInfo.iImage = previousArrowIndex;
+				::SendMessage(m_hwndEnhancementToolBar, TB_SETBUTTONINFO, WORDMARKER_PREVIOUS_BUTTON, reinterpret_cast<LPARAM>(&previousInfo));
+				TBBUTTONINFO nextInfo{};
+				nextInfo.cbSize = sizeof(nextInfo);
+				nextInfo.dwMask = TBIF_IMAGE;
+				nextInfo.iImage = nextArrowIndex;
+				::SendMessage(m_hwndEnhancementToolBar, TB_SETBUTTONINFO, WORDMARKER_NEXT_BUTTON, reinterpret_cast<LPARAM>(&nextInfo));
+				for (size_t i = 0; i < visible; ++i) {
+					TBBUTTONINFO info{};
+					info.cbSize = sizeof(info);
+					info.dwMask = TBIF_IMAGE;
+					info.iImage = imageIndices[i];
+					::SendMessage(m_hwndEnhancementToolBar, TB_SETBUTTONINFO,
+						WORDMARKER_BUTTON_BASE + static_cast<UINT>(i), reinterpret_cast<LPARAM>(&info));
+				}
+				if (hasAutomatic) {
+					TBBUTTONINFO info{};
+					info.cbSize = sizeof(info);
+					info.dwMask = TBIF_IMAGE;
+					info.iImage = autoImageIndex;
+					::SendMessage(m_hwndEnhancementToolBar, TB_SETBUTTONINFO,
+						WORDMARKER_AUTO_BUTTON, reinterpret_cast<LPARAM>(&info));
+				}
+				if (oldImageList) ::ImageList_Destroy(oldImageList);
+				::InvalidateRect(m_hwndEnhancementToolBar, nullptr, TRUE);
+			} else if (replacement) {
+				::ImageList_Destroy(replacement);
+			}
+		}
+		if (enabledChanged) {
+			const size_t visible = entries.size();
+			for (size_t i = 0; i < visible; ++i) {
+				::SendMessage(m_hwndEnhancementToolBar, TB_CHECKBUTTON,
+					WORDMARKER_BUTTON_BASE + static_cast<UINT>(i), MAKELONG(entries[i].enabled, 0));
+			}
+		}
+		m_markerButtonBackColors = markerColors;
+		m_markerButtonEnabled = markerEnabled;
+		m_markerAutoColor = autoColor;
+		m_markerAutoWord = autoWord;
+		m_markerAutoButtonVisible = hasAutomatic;
+		LayoutMarkerControls();
+		return;
+	}
+
+	const int markerStart = m_nEnhancementMarkerStart;
+	int buttonCount = static_cast<int>(::SendMessage(m_hwndEnhancementToolBar, TB_BUTTONCOUNT, 0, 0));
+	while (buttonCount > markerStart) {
+		::SendMessage(m_hwndEnhancementToolBar, TB_DELETEBUTTON, buttonCount - 1, 0);
+		--buttonCount;
+	}
+	if (m_hEnhancementImageList) {
+		::SendMessage(m_hwndEnhancementToolBar, TB_SETIMAGELIST, 0, 0);
+		::ImageList_Destroy(m_hEnhancementImageList);
+		m_hEnhancementImageList = nullptr;
+	}
+	TBBUTTONINFO spacerInfo{};
+	spacerInfo.cbSize = sizeof(spacerInfo);
+	spacerInfo.dwMask = TBIF_SIZE;
+	spacerInfo.cx = static_cast<WORD>(DpiScaleX(3));
+	::SendMessage(m_hwndEnhancementToolBar, TB_SETBUTTONINFO, WORDMARKER_SPACER_BUTTON, reinterpret_cast<LPARAM>(&spacerInfo));
+	const int iconWidth = DpiScaleX(16);
+	const int iconHeight = DpiScaleY(16);
+	const size_t visibleMarkerCount = entries.size();
+	m_hEnhancementImageList = ::ImageList_Create(iconWidth, iconHeight, ILC_COLOR32,
+		std::max(2, static_cast<int>(visibleMarkerCount + (hasAutomatic ? 1 : 0) + 2)), 1);
+	auto appendArrow = [&](bool left) {
+		const int functionId = left ? F_SEARCH_PREV : F_SEARCH_NEXT;
+		const int imageNo = m_pOwner->GetMenuDrawer().GetIconIdByFuncId(functionId);
+		HBITMAP bitmap = CreateNativeNavigationIconBitmap(m_pcIcons, imageNo, iconWidth, iconHeight);
+		if (!bitmap) return I_IMAGENONE;
+		const int index = m_hEnhancementImageList ? ::ImageList_Add(m_hEnhancementImageList, bitmap, nullptr) : I_IMAGENONE;
+		::DeleteObject(bitmap);
+		return index < 0 ? I_IMAGENONE : index;
+	};
+	const int previousArrowIndex = appendArrow(true);
+	const int nextArrowIndex = appendArrow(false);
+	TBBUTTONINFO previousInfo{};
+	previousInfo.cbSize = sizeof(previousInfo);
+	previousInfo.dwMask = TBIF_IMAGE;
+	previousInfo.iImage = previousArrowIndex;
+	::SendMessage(m_hwndEnhancementToolBar, TB_SETBUTTONINFO, WORDMARKER_PREVIOUS_BUTTON, reinterpret_cast<LPARAM>(&previousInfo));
+	TBBUTTONINFO nextInfo{};
+	nextInfo.cbSize = sizeof(nextInfo);
+	nextInfo.dwMask = TBIF_IMAGE;
+	nextInfo.iImage = nextArrowIndex;
+	::SendMessage(m_hwndEnhancementToolBar, TB_SETBUTTONINFO, WORDMARKER_NEXT_BUTTON, reinterpret_cast<LPARAM>(&nextInfo));
+	std::vector<int> imageIndices;
+	auto appendSwatch = [&](COLORREF color) {
+		HBITMAP bitmap = CreateMarkerSwatchBitmap(color, iconWidth, iconHeight);
+		if (!bitmap) return I_IMAGENONE;
+		const int index = m_hEnhancementImageList ? ::ImageList_Add(m_hEnhancementImageList, bitmap, nullptr) : I_IMAGENONE;
+		::DeleteObject(bitmap);
+		return index < 0 ? I_IMAGENONE : index;
+	};
+	for (size_t i = 0; i < visibleMarkerCount; ++i) imageIndices.push_back(appendSwatch(markerColors[i]));
+	const int autoImageIndex = hasAutomatic ? appendSwatch(autoColor) : I_IMAGENONE;
+	::SendMessage(m_hwndEnhancementToolBar, TB_SETIMAGELIST, 0, reinterpret_cast<LPARAM>(m_hEnhancementImageList));
+
+	std::vector<std::wstring> labels;
+	labels.reserve(visibleMarkerCount + (hasAutomatic ? 1 : 0) + 2);
+	auto displayWord = [](const std::wstring& word) {
+		return word.size() > 14 ? word.substr(0, 13) + L"…" : word;
+	};
+	for (size_t i = 0; i < visibleMarkerCount; ++i) labels.push_back(displayWord(entries[i].word));
+	if (hasAutomatic) labels.push_back(L"自動: " + displayWord(autoWord));
+	labels.push_back(L"全解除");
+	labels.push_back(L"Marker +" + std::to_wstring(entries.size()));
+
+	std::wstring stringTable;
+	for (const auto& label : labels) {
+		stringTable.append(label);
+		stringTable.push_back(L'\0');
+	}
+	stringTable.push_back(L'\0');
+	const int firstString = static_cast<int>(::SendMessageW(m_hwndEnhancementToolBar,
+		TB_ADDSTRINGW, 0, reinterpret_cast<LPARAM>(stringTable.c_str())));
+	std::vector<TBBUTTON> buttons;
+	buttons.reserve(labels.size());
+	for (size_t i = 0; i < visibleMarkerCount; ++i) {
+		TBBUTTON button{};
+		button.iBitmap = imageIndices[i];
+		button.idCommand = WORDMARKER_BUTTON_BASE + static_cast<UINT>(i);
+		button.fsState = TBSTATE_ENABLED | (entries[i].enabled ? TBSTATE_CHECKED : 0);
+		button.fsStyle = BTNS_CHECK | BTNS_AUTOSIZE | BTNS_SHOWTEXT;
+		button.iString = firstString + static_cast<int>(i);
+		buttons.push_back(button);
+	}
+	size_t labelIndex = visibleMarkerCount;
+	if (hasAutomatic) {
+		TBBUTTON button{};
+		button.iBitmap = autoImageIndex;
+		button.idCommand = WORDMARKER_AUTO_BUTTON;
+		button.fsState = TBSTATE_ENABLED;
+		button.fsStyle = BTNS_BUTTON | BTNS_AUTOSIZE | BTNS_SHOWTEXT;
+		button.iString = firstString + static_cast<int>(labelIndex++);
+		buttons.push_back(button);
+	}
+	TBBUTTON clearButton{};
+	clearButton.iBitmap = I_IMAGENONE;
+	clearButton.idCommand = WORDMARKER_CLEAR_BUTTON;
+	clearButton.fsState = TBSTATE_ENABLED;
+	clearButton.fsStyle = BTNS_BUTTON | BTNS_AUTOSIZE | BTNS_SHOWTEXT;
+	clearButton.iString = firstString + static_cast<int>(labelIndex++);
+	buttons.push_back(clearButton);
+	TBBUTTON overflowButton{};
+	overflowButton.iBitmap = I_IMAGENONE;
+	overflowButton.idCommand = WORDMARKER_OVERFLOW_BUTTON;
+	overflowButton.fsState = TBSTATE_ENABLED;
+	overflowButton.fsStyle = BTNS_BUTTON | BTNS_AUTOSIZE | BTNS_SHOWTEXT;
+	overflowButton.iString = firstString + static_cast<int>(labelIndex);
+	buttons.push_back(overflowButton);
+	if (!buttons.empty()) {
+		::SendMessage(m_hwndEnhancementToolBar, TB_ADDBUTTONS,
+			static_cast<WPARAM>(buttons.size()), reinterpret_cast<LPARAM>(buttons.data()));
+		// The Marker toolbar is rebuilt after the base enhancement strings have
+		// already been installed. Bind each label directly so later string-table
+		// additions cannot leave a stale or missing iString index on Win32.
+		for (size_t index = 0; index < buttons.size(); ++index) {
+			TBBUTTONINFO textInfo{};
+			textInfo.cbSize = sizeof(textInfo);
+			textInfo.dwMask = TBIF_TEXT;
+			textInfo.pszText = const_cast<LPWSTR>(labels[index].c_str());
+			::SendMessage(m_hwndEnhancementToolBar, TB_SETBUTTONINFO,
+				buttons[index].idCommand, reinterpret_cast<LPARAM>(&textInfo));
+		}
+	}
+	::SendMessage(m_hwndEnhancementToolBar, TB_AUTOSIZE, 0, 0);
+	auto buttonWidthAt = [&](int index) {
+		RECT item{};
+		return ::SendMessage(m_hwndEnhancementToolBar, TB_GETITEMRECT, index, reinterpret_cast<LPARAM>(&item))
+			? item.right - item.left : 0;
+	};
+	m_markerButtonWidths.resize(entries.size());
+	for (size_t i = 0; i < entries.size(); ++i) {
+		m_markerButtonWidths[i] = buttonWidthAt(m_nEnhancementMarkerStart + static_cast<int>(i));
+		if (m_markerButtonWidths[i] <= 0) m_markerButtonWidths[i] = DpiScaleX(120);
+	}
+	int fixedButtonIndex = m_nEnhancementMarkerStart + static_cast<int>(entries.size());
+	m_markerAutoButtonWidth = hasAutomatic ? buttonWidthAt(fixedButtonIndex++) : 0;
+	m_markerClearButtonWidth = buttonWidthAt(fixedButtonIndex++);
+	m_markerOverflowButtonWidth = buttonWidthAt(fixedButtonIndex);
+	if (hasAutomatic && m_markerAutoButtonWidth <= 0) m_markerAutoButtonWidth = DpiScaleX(150);
+	if (m_markerClearButtonWidth <= 0) m_markerClearButtonWidth = DpiScaleX(70);
+	if (m_markerOverflowButtonWidth <= 0) m_markerOverflowButtonWidth = DpiScaleX(90);
+	m_nLastMarkerAvailableWidth = -1;
+	m_nVisibleMarkerCount = static_cast<size_t>(-1);
+	m_markerOverflowLabel.clear();
+
+	m_markerButtonWords.clear();
+	for (const auto& entry : entries) m_markerButtonWords.push_back(entry.word);
+	m_markerButtonBackColors = std::move(markerColors);
+	m_markerButtonEnabled = std::move(markerEnabled);
+	m_markerAutoColor = autoColor;
+	m_markerAutoWord = autoWord;
+	m_markerAutoButtonVisible = hasAutomatic;
+	LayoutMarkerControls();
+}
+
+void CMainToolBar::RefreshCurlSyntaxControl()
 {
 	LoadEnhancementToolbarSettings();
 	if (!m_hwndToolBar || !::IsWindow(m_hwndToolBar)) return;
@@ -824,6 +1307,7 @@ void CMainToolBar::CreateToolBar( void )
 		buttons[4].iBitmap = I_IMAGENONE;
 		buttons[4].idCommand = REALTIME_FILTER_BUTTON;
 		buttons[4].fsState = TBSTATE_ENABLED;
+		// Filter opens the condition dialog and remains momentary, unlike the other feature toggles.
 		buttons[4].fsStyle = BTNS_CHECK | BTNS_AUTOSIZE | BTNS_SHOWTEXT;
 		buttons[4].iString = stringBase + 3;
 		buttons[5].iBitmap = DpiScaleX(3);
