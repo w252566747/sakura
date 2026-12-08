@@ -244,6 +244,17 @@ bool CMainToolBar::HandleEnhancementToolbarNotify(NMHDR* header, LRESULT* result
 			}
 		}
 	}
+	const bool isLatchedEnhancementButton = command == CURL_SYNTAX_BUTTON ||
+		command == RAINBOW_BRACKET_BUTTON || command == CODEFOLD_BUTTON ||
+		command == REALTIME_FILTER_BUTTON;
+	if (isLatchedEnhancementButton) {
+		const LRESULT state = ::SendMessage(m_hwndEnhancementToolBar, TB_GETSTATE, command, 0);
+		if (state != -1 && (state & TBSTATE_CHECKED) != 0) {
+			// Keep the native toolbar renderer, but request its native pressed
+			// bevel for checked feature toggles.
+			customDraw->nmcd.uItemState |= CDIS_SELECTED;
+		}
+	}
 	if (!IsCustomDrawEnhancementButton(command)) return false;
 
 	NMTBCUSTOMDRAW buttonDraw = *customDraw;

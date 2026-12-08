@@ -38,6 +38,8 @@ def check_toolbar_wiring() -> None:
     assert "DrawCenteredTextEnhancementButtons(hWnd);" not in toolbar
     notify_draw = toolbar.split("bool CMainToolBar::HandleEnhancementToolbarNotify", 1)[1].split(
         "CMainToolBar::CMainToolBar", 1)[0]
+    assert "const bool isLatchedEnhancementButton = command == CURL_SYNTAX_BUTTON ||" in notify_draw
+    assert "customDraw->nmcd.uItemState |= CDIS_SELECTED;" in notify_draw
     assert "DrawCustomEnhancementButton(m_hwndEnhancementToolBar, &buttonDraw);" in notify_draw
     assert "*result = CDRF_SKIPDEFAULT;" in notify_draw
     assert "CDRF_DODEFAULT" not in notify_draw
