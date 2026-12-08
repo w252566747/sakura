@@ -649,20 +649,13 @@ def main() -> int:
                         for y in range(2, crop.height - 2)
                         for x in range(3, crop.width - 3)
                     )
-                    disabled_gray_pixels = sum(
-                        32 < max(crop.getpixel((x, y))) < 220
-                        for y in range(2, crop.height - 2)
-                        for x in range(3, crop.width - 3)
-                    )
-                    valid_native_color = black_text_pixels >= 3 if enabled else disabled_gray_pixels >= 3
-                    if not valid_native_color:
+                    if black_text_pixels < 3:
                         crop.save(output / f"toolbar-label-{command_id:04X}-{state_name}.png")
                         toolbar_label_failures.append(
-                            f"native toolbar label 0x{command_id:04X} has no expected {state_name} text color: "
-                            f"black pixels={black_text_pixels}, disabled-gray pixels={disabled_gray_pixels}, "
-                            f"TB_GETSTATE=0x{observed_state:02x}"
+                            f"toolbar label 0x{command_id:04X} is not black while {state_name}: "
+                            f"black pixels={black_text_pixels}, TB_GETSTATE=0x{observed_state:02x}"
                         )
-                    pixel_counts[state_name] = black_text_pixels if enabled else disabled_gray_pixels
+                    pixel_counts[state_name] = black_text_pixels
             finally:
                 toolbar.send_message(0x401, command_id, int(was_enabled))
                 win32gui.RedrawWindow(toolbar.handle, None, None,
@@ -676,8 +669,8 @@ def main() -> int:
                 ("codefold", 0x7CF5), ("filter", 0x7CF6),
             )
         }
-        record("toolbar_labels_follow_native_enabled_state_colors",
-               text_pixel_counts=enabled_disabled_label_pixels)
+        record("toolbar_labels_black_when_enabled_and_disabled",
+               black_text_pixels=enabled_disabled_label_pixels)
         if (item_box[0] < 0 or item_box[1] < 0 or
                 item_box[2] > screen_capture.width or item_box[3] > screen_capture.height):
             raise AssertionError(

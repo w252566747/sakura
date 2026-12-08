@@ -30,7 +30,7 @@ def check_toolbar_wiring() -> None:
     assert "*result = CDRF_NOTIFYITEMDRAW;" in toolbar
     assert "WS_CHILD | WS_CLIPSIBLINGS | TBSTYLE_LIST | TBSTYLE_TOOLTIPS" in toolbar
     for label in ("構文チェック", "括弧色", "折りたたみ", "フィルター"):
-        assert f'L"{label}"' in toolbar
+        assert f'L"\\u2002{label}"' in toolbar
     assert "GetToolbarTextColor()" in toolbar
     assert "DrawCenteredTextEnhancementButtons" not in toolbar
     assert "void DrawCenteredEnhancementToolbarLabels(HWND toolbar)" not in toolbar
@@ -131,8 +131,8 @@ def check_toolbar_wiring() -> None:
     assert "buttons[3].fsStyle = BTNS_CHECK | BTNS_AUTOSIZE | BTNS_SHOWTEXT;" in toolbar
     assert "buttons[4].idCommand = REALTIME_FILTER_BUTTON" in toolbar
     assert "buttons[6].idCommand = WORDMARKER_PREVIOUS_BUTTON" in toolbar
-    assert toolbar.index('labels.append(L"折りたたみ")') < toolbar.index('labels.append(L"フィルター")')
-    assert toolbar.index('labels.append(L"フィルター")') < toolbar.index('labels.append(L"前へ")')
+    assert toolbar.index('labels.append(L"\\u2002折りたたみ")') < toolbar.index('labels.append(L"\\u2002フィルター")')
+    assert toolbar.index('labels.append(L"\\u2002フィルター")') < toolbar.index('labels.append(L"前へ")')
     assert "MULTICURSOR_BUTTON" not in toolbar
     assert "ShowMultiCursorMenu" not in toolbar
     commander = (ROOT / "sakura_core/cmd/CViewCommander.cpp").read_text(encoding="utf-8-sig")

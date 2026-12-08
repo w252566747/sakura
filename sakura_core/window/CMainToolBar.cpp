@@ -1271,13 +1271,13 @@ void CMainToolBar::RefreshCurlSyntaxControl()
 		::SetWindowSubclass(m_hwndEnhancementToolBar, &ToolBarWndProc, 3, reinterpret_cast<DWORD_PTR>(this));
 		DarkMode::setDarkWndSafe(m_hwndEnhancementToolBar);
 
-		std::wstring labels = L"構文チェック";
+		std::wstring labels = L"\u2002構文チェック";
 		labels.push_back(L'\0');
-		labels.append(L"括弧色");
+		labels.append(L"\u2002括弧色");
 		labels.push_back(L'\0');
-		labels.append(L"折りたたみ");
+		labels.append(L"\u2002折りたたみ");
 		labels.push_back(L'\0');
-		labels.append(L"フィルター");
+		labels.append(L"\u2002フィルター");
 		labels.push_back(L'\0');
 		labels.append(L"前へ");
 		labels.push_back(L'\0');
