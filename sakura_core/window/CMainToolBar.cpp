@@ -219,6 +219,36 @@ void DrawCustomEnhancementButton(HWND toolbar, NMTBCUSTOMDRAW* customDraw)
 	}
 }
 
+void DrawNativeDisabledEnhancementLabel(HWND toolbar, NMTBCUSTOMDRAW* customDraw, UINT command)
+{
+	const int index = static_cast<int>(::SendMessage(toolbar, TB_COMMANDTOINDEX, command, 0));
+	if (index < 0) return;
+	RECT textRect{};
+	if (!::SendMessage(toolbar, TB_GETITEMRECT, index, reinterpret_cast<LPARAM>(&textRect))) return;
+
+	const LRESULT length = ::SendMessageW(toolbar, TB_GETBUTTONTEXTW, command, 0);
+	if (length <= 0 || length >= 256) return;
+	std::wstring label(static_cast<size_t>(length) + 1, L'\\0');
+	const LRESULT copied = ::SendMessageW(toolbar, TB_GETBUTTONTEXTW, command,
+		reinterpret_cast<LPARAM>(label.data()));
+	if (copied <= 0) return;
+	label.resize(static_cast<size_t>(copied));
+
+	const LRESULT state = ::SendMessage(toolbar, TB_GETSTATE, command, 0);
+	if (state != -1 && (state & TBSTATE_PRESSED) != 0) {
+		::OffsetRect(&textRect, DpiScaleX(1), DpiScaleY(1));
+	}
+	const HFONT font = reinterpret_cast<HFONT>(::SendMessage(toolbar, WM_GETFONT, 0, 0));
+	const int saved = ::SaveDC(customDraw->nmcd.hdc);
+	if (!saved) return;
+	if (font) ::SelectObject(customDraw->nmcd.hdc, font);
+	::SetBkMode(customDraw->nmcd.hdc, TRANSPARENT);
+	::SetTextColor(customDraw->nmcd.hdc, GetToolbarTextColor());
+	::DrawTextW(customDraw->nmcd.hdc, label.c_str(), static_cast<int>(label.size()), &textRect,
+		DT_CENTER | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX);
+	::RestoreDC(customDraw->nmcd.hdc, saved);
+}
+
 }
 
 bool CMainToolBar::HandleEnhancementToolbarNotify(NMHDR* header, LRESULT* result)
@@ -231,7 +261,8 @@ bool CMainToolBar::HandleEnhancementToolbarNotify(NMHDR* header, LRESULT* result
 		*result = CDRF_NOTIFYITEMDRAW;
 		return true;
 	}
-	if (customDraw->nmcd.dwDrawStage != CDDS_ITEMPREPAINT) return false;
+	if (customDraw->nmcd.dwDrawStage != CDDS_ITEMPREPAINT &&
+		customDraw->nmcd.dwDrawStage != CDDS_ITEMPOSTPAINT) return false;
 
 	UINT command = static_cast<UINT>(customDraw->nmcd.dwItemSpec);
 	if (!IsCustomDrawEnhancementButton(command)) {
@@ -250,11 +281,16 @@ bool CMainToolBar::HandleEnhancementToolbarNotify(NMHDR* header, LRESULT* result
 	if (isNativeTextButton) {
 		const LRESULT state = ::SendMessage(m_hwndEnhancementToolBar, TB_GETSTATE, command, 0);
 		if (state != -1 && (state & TBSTATE_ENABLED) == 0) {
-			customDraw->clrText = GetToolbarTextColor();
-			*result = CDRF_DODEFAULT | TBCDRF_USECDCOLORS | TBCDRF_NOETCHEDEFFECT;
+			if (customDraw->nmcd.dwDrawStage == CDDS_ITEMPOSTPAINT) {
+				DrawNativeDisabledEnhancementLabel(m_hwndEnhancementToolBar, customDraw, command);
+				*result = 0;
+				return true;
+			}
+			*result = CDRF_NOTIFYPOSTPAINT;
 			return true;
 		}
 	}
+	if (customDraw->nmcd.dwDrawStage != CDDS_ITEMPREPAINT) return false;
 	if (!IsCustomDrawEnhancementButton(command)) return false;
 
 	NMTBCUSTOMDRAW buttonDraw = *customDraw;
