@@ -28,6 +28,9 @@ def check_toolbar_wiring() -> None:
     assert "customDraw->nmcd.dwItemSpec < static_cast<UINT_PTR>(buttonCount)" in toolbar
     assert "DrawEnhancementToolbarTextButtons" not in toolbar
     assert "*result = CDRF_NOTIFYITEMDRAW;" in toolbar
+    assert "const bool isNativeTextButton = command == CURL_SYNTAX_BUTTON ||" in toolbar
+    assert "customDraw->clrText = GetToolbarTextColor();" in toolbar
+    assert "*result = TBCDRF_USECDCOLORS;" in toolbar
     assert "WS_CHILD | WS_CLIPSIBLINGS | TBSTYLE_LIST | TBSTYLE_TOOLTIPS" in toolbar
     for label in ("構文チェック", "括弧色", "折りたたみ", "フィルター"):
         assert f'L"\\u2002{label}"' in toolbar

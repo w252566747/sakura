@@ -244,6 +244,17 @@ bool CMainToolBar::HandleEnhancementToolbarNotify(NMHDR* header, LRESULT* result
 			}
 		}
 	}
+	const bool isNativeTextButton = command == CURL_SYNTAX_BUTTON ||
+		command == RAINBOW_BRACKET_BUTTON || command == CODEFOLD_BUTTON ||
+		command == REALTIME_FILTER_BUTTON;
+	if (isNativeTextButton) {
+		const LRESULT state = ::SendMessage(m_hwndEnhancementToolBar, TB_GETSTATE, command, 0);
+		if (state != -1 && (state & TBSTATE_ENABLED) == 0) {
+			customDraw->clrText = GetToolbarTextColor();
+			*result = TBCDRF_USECDCOLORS;
+			return true;
+		}
+	}
 	if (!IsCustomDrawEnhancementButton(command)) return false;
 
 	NMTBCUSTOMDRAW buttonDraw = *customDraw;
