@@ -11,14 +11,15 @@ ROOT = Path(__file__).resolve().parents[2]
 def main() -> None:
     dialog_source = (ROOT / "sakura_core/window/CEditWnd.cpp").read_text(encoding="utf-8-sig")
     assert "if (message == WM_CTLCOLORLISTBOX)" in dialog_source
-    assert "message == WM_CTLCOLORSTATIC && lParam != 0" in dialog_source
-    assert "IsCSVOperationsComboControl(controlId)" in dialog_source
+    assert dialog_source.count("CBS_OWNERDRAWFIXED | CBS_HASSTRINGS") == 7
+    assert "message == WM_MEASUREITEM && lParam != 0" in dialog_source
+    assert "message == WM_DRAWITEM && lParam != 0" in dialog_source
+    assert "SetTextColor(draw->hDC, foreground)" in dialog_source
     assert "SendMessageW(tabs, WM_SETFONT" in dialog_source
     delimiter_initialization = dialog_source.split("const wchar_t* delimiterLabels[]", 1)[1].split(
         "const wchar_t* operators[]", 1
     )[0]
     assert "CB_SETCURSEL, 0, 0" in delimiter_initialization
-    assert "SetTextColor(dc, ::GetSysColor(COLOR_WINDOWTEXT))" in dialog_source
     assert "SetBkColor(dc, ::GetSysColor(COLOR_WINDOW))" in dialog_source
     menu_source = (ROOT / "sakura_core/env/CShareData_IO.cpp").read_text(encoding="utf-8-sig")
     assert "mainmenu.m_cMainMenuTbl[i].m_nFunc == F_CSV_TOPMENU" in menu_source

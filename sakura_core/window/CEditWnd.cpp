@@ -332,8 +332,8 @@ LRESULT CALLBACK CSVOperationsWindowProc(HWND window, UINT message, WPARAM wPara
 		HFONT defaultGuiFont = reinterpret_cast<HFONT>(::GetStockObject(DEFAULT_GUI_FONT));
 		if (defaultGuiFont && ::GetObjectW(defaultGuiFont, sizeof(tabFontDescription), &tabFontDescription) == sizeof(tabFontDescription)) {
 			tabFontDescription.lfHeight = tabFontDescription.lfHeight > 0
-				? (std::max)(1L, tabFontDescription.lfHeight * 4 / 5)
-				: (std::min)(-1L, tabFontDescription.lfHeight * 4 / 5);
+				? (std::max)(1L, tabFontDescription.lfHeight * 9 / 10)
+				: (std::min)(-1L, tabFontDescription.lfHeight * 9 / 10);
 			tabFont = ::CreateFontIndirectW(&tabFontDescription);
 		}
 		if (tabFont) {
@@ -451,24 +451,6 @@ LRESULT CALLBACK CSVOperationsWindowProc(HWND window, UINT message, WPARAM wPara
 		::SetBkColor(dc, ::GetSysColor(COLOR_WINDOW));
 		::SetBkMode(dc, OPAQUE);
 		return reinterpret_cast<LRESULT>(::GetSysColorBrush(COLOR_WINDOW));
-	}
-	if (message == WM_CTLCOLORSTATIC && lParam != 0) {
-		HWND control = reinterpret_cast<HWND>(lParam);
-		int controlId = ::GetDlgCtrlID(control);
-		if (!IsCSVOperationsComboControl(controlId)) {
-			HWND combo = ::GetParent(control);
-			if (combo) controlId = ::GetDlgCtrlID(combo);
-		}
-		// CBS_DROPDOWNLIST paints its collapsed selection as a static control.
-		// Color this face explicitly as well as the opened list so the current
-		// selection remains readable when the pointer is elsewhere.
-		if (IsCSVOperationsComboControl(controlId)) {
-			HDC dc = reinterpret_cast<HDC>(wParam);
-			::SetTextColor(dc, ::GetSysColor(COLOR_WINDOWTEXT));
-			::SetBkColor(dc, ::GetSysColor(COLOR_WINDOW));
-			::SetBkMode(dc, OPAQUE);
-			return reinterpret_cast<LRESULT>(::GetSysColorBrush(COLOR_WINDOW));
-		}
 	}
 	if (message == WM_COMMAND && owner) {
 		owner->HandleCSVOperationsCommand(LOWORD(wParam));
