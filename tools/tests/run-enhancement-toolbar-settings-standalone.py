@@ -33,12 +33,8 @@ def check_toolbar_wiring() -> None:
         assert f'L"{label}"' in toolbar
     assert "GetToolbarTextColor()" in toolbar
     assert "DrawCenteredTextEnhancementButtons" not in toolbar
-    assert "void DrawCenteredEnhancementToolbarLabels(HWND toolbar)" in toolbar
-    assert "::GetDC(toolbar)" in toolbar
-    assert "::SetTextColor(dc, RGB(0, 0, 0));" in toolbar
-    assert "TB_GETBUTTONTEXTW" not in toolbar.split(
-        "void DrawCenteredEnhancementToolbarLabels(HWND toolbar)", 1)[1].split("\n}", 1)[0]
-    assert "DrawCenteredEnhancementToolbarLabels(hWnd);" in toolbar
+    assert "void DrawCenteredEnhancementToolbarLabels(HWND toolbar)" not in toolbar
+    assert "DrawCenteredEnhancementToolbarLabels(hWnd);" not in toolbar
     assert "DrawCenteredTextEnhancementButtons(hWnd);" not in toolbar
     notify_draw = toolbar.split("bool CMainToolBar::HandleEnhancementToolbarNotify", 1)[1].split(
         "CMainToolBar::CMainToolBar", 1)[0]
@@ -46,14 +42,8 @@ def check_toolbar_wiring() -> None:
     assert "*result = CDRF_SKIPDEFAULT;" in notify_draw
     assert "CDRF_DODEFAULT" not in notify_draw
     assert "DrawCustomEnhancementButton(HWND toolbar, NMTBCUSTOMDRAW* customDraw)" in toolbar
-    centered_draw = toolbar.split("const bool centeredTextOnly =", 1)[1].split(
-        "const HIMAGELIST imageList", 1)[0]
-    assert "if (!label.empty() && !centeredTextOnly)" in toolbar
-    assert "DrawCenteredEnhancementToolbarLabels(HWND toolbar)" in toolbar
-    assert "TB_GETITEMRECT, index" in toolbar
-    assert "DrawTextW(dc, label, -1, &itemRect," in toolbar
-    for command in ("CURL_SYNTAX_BUTTON", "RAINBOW_BRACKET_BUTTON", "CODEFOLD_BUTTON", "REALTIME_FILTER_BUTTON"):
-        assert command in centered_draw
+    assert "centeredTextOnly" not in toolbar
+    assert "DrawTextW(customDraw->nmcd.hdc" in toolbar
     assert "AddEnhancementButtonCenteringPadding" not in toolbar
 
     assert "AUTOMATIC_HIGHLIGHT_COLOR" in toolbar
@@ -96,12 +86,13 @@ def check_toolbar_wiring() -> None:
     assert "WS_VISIBLE" not in toolbar_style
     text_button_styles = enhancement_create.split("buttons[1].fsStyle =", 1)[1].split("buttons[5].iBitmap", 1)[0]
     assert "BTNS_OWNERDRAW" not in text_button_styles
-    assert "BTNS_SHOWTEXT" not in text_button_styles
-    assert "buttons[1].iString = -1;" in text_button_styles
-    assert "buttons[2].iString = -1;" in text_button_styles
-    assert "buttons[3].iString = -1;" in text_button_styles
-    assert "buttons[4].iString = -1;" in text_button_styles
-    assert "setTextButtonWidth" in enhancement_create
+    assert "BTNS_SHOWTEXT" in text_button_styles
+    assert "buttons[1].iString = stringBase;" in text_button_styles
+    assert "buttons[2].iString = stringBase + 1;" in text_button_styles
+    assert "buttons[3].iString = stringBase + 2;" in text_button_styles
+    assert "buttons[4].iString = stringBase + 3;" in text_button_styles
+    assert "setTextButtonWidth" not in enhancement_create
+    assert "buttons[4].fsStyle = BTNS_BUTTON | BTNS_AUTOSIZE | BTNS_SHOWTEXT;" in toolbar
     assert "OffsetRect(&textRect, DpiScaleX(1), DpiScaleY(1))" not in toolbar
     assert "OffsetRect(&buttonRect, DpiScaleX(1), DpiScaleY(1))" not in toolbar
     marker_menu = (ROOT / "sakura_core/view/CEditView.cpp").read_text(encoding="utf-8-sig")
@@ -128,7 +119,7 @@ def check_toolbar_wiring() -> None:
         assert command in draw_filter
     for command in ("CURL_SYNTAX_BUTTON", "RAINBOW_BRACKET_BUTTON", "CODEFOLD_BUTTON",
                     "REALTIME_FILTER_BUTTON"):
-        assert command in draw_filter
+        assert command not in draw_filter
     assert "WORDMARKER_PREVIOUS_BUTTON" not in draw_filter
     assert "WORDMARKER_NEXT_BUTTON" not in draw_filter
     assert "WORDMARKER_OVERFLOW_BUTTON" in draw_filter
@@ -136,7 +127,7 @@ def check_toolbar_wiring() -> None:
                   "RealtimeFilter", "CodeFolding"):
         assert f"enhancementtoolbar::Group::{group}" in toolbar
     assert "buttons[3].idCommand = CODEFOLD_BUTTON" in toolbar
-    assert "buttons[3].fsStyle = BTNS_CHECK | BTNS_AUTOSIZE;" in toolbar
+    assert "buttons[3].fsStyle = BTNS_CHECK | BTNS_AUTOSIZE | BTNS_SHOWTEXT;" in toolbar
     assert "buttons[4].idCommand = REALTIME_FILTER_BUTTON" in toolbar
     assert "buttons[6].idCommand = WORDMARKER_PREVIOUS_BUTTON" in toolbar
     assert toolbar.index('labels.append(L"折りたたみ")') < toolbar.index('labels.append(L"フィルター")')

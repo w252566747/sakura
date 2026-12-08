@@ -529,7 +529,7 @@ def main() -> int:
             raise AssertionError("Sakura window screenshot is blank or uniform")
         record("launch_and_window_capture", width=launch_image.width, height=launch_image.height)
 
-        # Exercise the selected-state custom drawing before any other UI interaction.
+        # Exercise native toolbar selected-state drawing before any other UI interaction.
         # A fresh profile may start with enhancement commands hidden. Reveal the
         # controls for this smoke test, then later verify the visibility menu
         # toggles and restores them without persisting these test-only changes.
@@ -628,7 +628,7 @@ def main() -> int:
         }
         record("toolbar_label_centering_pixels", labels=other_centered_labels)
 
-        def assert_label_stays_black_when_disabled(command_id: int) -> dict[str, int]:
+        def assert_native_label_state_colors(command_id: int) -> dict[str, int]:
             control = toolbar_button(window, command_id)
             if control is None:
                 raise AssertionError(f"toolbar button 0x{command_id:04X} is not visible")
@@ -649,13 +649,20 @@ def main() -> int:
                         for y in range(2, crop.height - 2)
                         for x in range(3, crop.width - 3)
                     )
-                    if black_text_pixels < 3:
+                    disabled_gray_pixels = sum(
+                        32 < max(crop.getpixel((x, y))) < 220
+                        for y in range(2, crop.height - 2)
+                        for x in range(3, crop.width - 3)
+                    )
+                    valid_native_color = black_text_pixels >= 3 if enabled else disabled_gray_pixels >= 3
+                    if not valid_native_color:
                         crop.save(output / f"toolbar-label-{command_id:04X}-{state_name}.png")
                         toolbar_label_failures.append(
-                            f"toolbar label 0x{command_id:04X} is not black while {state_name}: "
-                            f"black pixels={black_text_pixels}, TB_GETSTATE=0x{observed_state:02x}"
+                            f"native toolbar label 0x{command_id:04X} has no expected {state_name} text color: "
+                            f"black pixels={black_text_pixels}, disabled-gray pixels={disabled_gray_pixels}, "
+                            f"TB_GETSTATE=0x{observed_state:02x}"
                         )
-                    pixel_counts[state_name] = black_text_pixels
+                    pixel_counts[state_name] = black_text_pixels if enabled else disabled_gray_pixels
             finally:
                 toolbar.send_message(0x401, command_id, int(was_enabled))
                 win32gui.RedrawWindow(toolbar.handle, None, None,
@@ -663,14 +670,14 @@ def main() -> int:
             return pixel_counts
 
         enabled_disabled_label_pixels = {
-            label: assert_label_stays_black_when_disabled(command_id)
+            label: assert_native_label_state_colors(command_id)
             for label, command_id in (
                 ("curl_syntax", 0x7CFF), ("rainbow_bracket", 0x7CFD),
                 ("codefold", 0x7CF5), ("filter", 0x7CF6),
             )
         }
-        record("toolbar_labels_black_when_enabled_and_disabled",
-               black_text_pixels=enabled_disabled_label_pixels)
+        record("toolbar_labels_follow_native_enabled_state_colors",
+               text_pixel_counts=enabled_disabled_label_pixels)
         if (item_box[0] < 0 or item_box[1] < 0 or
                 item_box[2] > screen_capture.width or item_box[3] > screen_capture.height):
             raise AssertionError(
@@ -729,7 +736,7 @@ def main() -> int:
                centered_by_pixel_bounds=toolbar_label_centered)
         if not rainbow_was_checked:
             click_toolbar_button(rainbow_toolbar, rainbow_index)
-        record("rainbow_button_selected_custom_draw", image="01-rainbow-selected-button.png",
+        record("rainbow_button_selected_native_draw", image="01-rainbow-selected-button.png",
                interior_rgb=list(center_pixel), bevel_samples=len(perimeter_pixels),
                label_center=text_center, button_center=button_center_x,
                centered_by_pixel_bounds=toolbar_label_centered, button_width=item_capture.width)
