@@ -386,7 +386,13 @@ LRESULT CALLBACK CSVOperationsWindowProc(HWND window, UINT message, WPARAM wPara
 				::SendMessageW(child, CB_SETEXTENDEDUI, TRUE, 0);
 				HWND edit = ::FindWindowExW(child, nullptr, L"Edit", nullptr);
 				if (!edit) edit = ::GetWindow(child, GW_CHILD);
-				if (edit) ::SendMessageW(edit, EM_SETREADONLY, TRUE, 0);
+				if (edit) {
+					const LONG_PTR editStyle = ::GetWindowLongPtrW(edit, GWL_STYLE);
+					::SetWindowLongPtrW(edit, GWL_STYLE, editStyle | WS_BORDER);
+					::SetWindowPos(edit, nullptr, 0, 0, 0, 0,
+						SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_FRAMECHANGED);
+					::SendMessageW(edit, EM_SETREADONLY, TRUE, 0);
+				}
 			}
 		}
 		const wchar_t* delimiterLabels[] = { L"自動判定", L"カンマ (,)", L"タブ", L"セミコロン (;)", L"縦棒 (|)", L"その他" };

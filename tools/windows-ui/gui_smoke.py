@@ -2355,6 +2355,7 @@ def main() -> int:
         def assert_csv_control_frame(control_hwnd: int, label: str) -> None:
             if not control_hwnd:
                 raise AssertionError(f"CSV {label} control was not created")
+            frame_hwnd = control_hwnd
             if " label" in label:
                 class_name = win32gui.GetClassName(control_hwnd)
                 style = win32gui.GetWindowLong(control_hwnd, -16)  # GWL_STYLE
@@ -2369,9 +2370,16 @@ def main() -> int:
                     raise AssertionError(
                         f"CSV {label} must use the search dialog's sunken frame: exstyle=0x{extended_style:X}"
                     )
+                edit_hwnd = win32gui.FindWindowEx(control_hwnd, 0, "Edit", None)
+                if not edit_hwnd:
+                    raise AssertionError(f"CSV {label} has no selection edit to frame")
+                edit_style = win32gui.GetWindowLong(edit_hwnd, -16)  # GWL_STYLE
+                if not edit_style & 0x00800000:  # WS_BORDER
+                    raise AssertionError(f"CSV {label} selection edit has no border: style=0x{edit_style:X}")
+                frame_hwnd = edit_hwnd
             win32api.SetCursorPos((win32api.GetSystemMetrics(0) - 8, win32api.GetSystemMetrics(1) - 8))
             time.sleep(0.1)
-            rect = win32gui.GetWindowRect(control_hwnd)
+            rect = win32gui.GetWindowRect(frame_hwnd)
             frame = ImageGrab.grab().convert("RGB")
             left, top, right, bottom = rect
             differences = []
@@ -2408,6 +2416,9 @@ def main() -> int:
                 edit_hwnd = win32gui.GetWindow(combo_hwnd, 5)  # GW_CHILD
             if not edit_hwnd or win32gui.SendMessage(edit_hwnd, 0x00CF, 0, 0) != 1:  # EM_GETREADONLY
                 raise AssertionError(f"CSV {label} dropdown's edit face is not read-only")
+            edit_style = win32gui.GetWindowLong(edit_hwnd, -16)  # GWL_STYLE
+            if not edit_style & 0x00800000:  # WS_BORDER
+                raise AssertionError(f"CSV {label} dropdown's edit face is unframed: style=0x{edit_style:X}")
             assert_csv_control_frame(combo_hwnd, label + " dropdown")
             selection = int(win32gui.SendMessage(combo_hwnd, 0x0147, 0, 0))  # CB_GETCURSEL
             count = int(win32gui.SendMessage(combo_hwnd, 0x0146, 0, 0))  # CB_GETCOUNT
