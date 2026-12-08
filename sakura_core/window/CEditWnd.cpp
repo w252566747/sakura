@@ -142,6 +142,7 @@ static std::size_t GetRealtimeFilterContextRows(HWND combo)
 
 namespace {
 constexpr wchar_t CSV_OPERATIONS_WINDOW_CLASS[] = L"SakuraCsvOperationsWindow";
+constexpr wchar_t CSV_OPERATIONS_TAB_FONT_PROPERTY[] = L"SakuraCsvOperationsTabFont";
 enum CSVOperationsControl : int {
 	CSV_OP_TABS = 0x7D20,
 	CSV_OP_TABLE_TOGGLE, CSV_OP_TABLE_STATUS,
@@ -189,7 +190,7 @@ constexpr CSVOperationsControlDefinition CSV_OPERATIONS_CONTROLS[] = {
 	{ CSV_OP_TABLE_TOGGLE, 0, L"BUTTON", L"CSV テーブル表示を切り替える", BS_PUSHBUTTON },
 	{ CSV_OP_TABLE_STATUS, 0, L"STATIC", L"", SS_LEFT },
 	{ CSV_OP_DELIMITER_LABEL, 1, L"STATIC", L"区切り文字", SS_LEFT },
-	{ CSV_OP_DELIMITER, 1, WC_COMBOBOXW, L"", CBS_DROPDOWNLIST | WS_VSCROLL },
+	{ CSV_OP_DELIMITER, 1, WC_COMBOBOXW, L"", CBS_DROPDOWNLIST | CBS_OWNERDRAWFIXED | CBS_HASSTRINGS | WS_VSCROLL },
 	{ CSV_OP_DELIMITER_CUSTOM, 1, L"EDIT", L"", ES_AUTOHSCROLL | WS_BORDER },
 	{ CSV_OP_DELIMITER_APPLY, 1, L"BUTTON", L"適用", BS_PUSHBUTTON },
 	{ CSV_OP_HEADER, 1, L"BUTTON", L"先頭行を見出しとして扱う", BS_AUTOCHECKBOX },
@@ -197,23 +198,23 @@ constexpr CSVOperationsControlDefinition CSV_OPERATIONS_CONTROLS[] = {
 	{ CSV_OP_CHECK_RUN, 2, L"BUTTON", L"CSV 形式チェックを実行／結果を閉じる", BS_PUSHBUTTON },
 	{ CSV_OP_CHECK_STATUS, 2, L"STATIC", L"", SS_LEFT },
 	{ CSV_OP_FILTER_COLUMN_LABEL, 3, L"STATIC", L"対象列", SS_LEFT },
-	{ CSV_OP_FILTER_COLUMN, 3, WC_COMBOBOXW, L"", CBS_DROPDOWNLIST | WS_VSCROLL },
+	{ CSV_OP_FILTER_COLUMN, 3, WC_COMBOBOXW, L"", CBS_DROPDOWNLIST | CBS_OWNERDRAWFIXED | CBS_HASSTRINGS | WS_VSCROLL },
 	{ CSV_OP_FILTER_OPERATOR_LABEL, 3, L"STATIC", L"条件", SS_LEFT },
-	{ CSV_OP_FILTER_OPERATOR, 3, WC_COMBOBOXW, L"", CBS_DROPDOWNLIST | WS_VSCROLL },
+	{ CSV_OP_FILTER_OPERATOR, 3, WC_COMBOBOXW, L"", CBS_DROPDOWNLIST | CBS_OWNERDRAWFIXED | CBS_HASSTRINGS | WS_VSCROLL },
 	{ CSV_OP_FILTER_VALUE_LABEL, 3, L"STATIC", L"値", SS_LEFT },
 	{ CSV_OP_FILTER_VALUE, 3, L"EDIT", L"", ES_AUTOHSCROLL | WS_BORDER },
 	{ CSV_OP_FILTER_LOGIC_LABEL, 3, L"STATIC", L"複数条件", SS_LEFT },
-	{ CSV_OP_FILTER_LOGIC, 3, WC_COMBOBOXW, L"", CBS_DROPDOWNLIST | WS_VSCROLL },
+	{ CSV_OP_FILTER_LOGIC, 3, WC_COMBOBOXW, L"", CBS_DROPDOWNLIST | CBS_OWNERDRAWFIXED | CBS_HASSTRINGS | WS_VSCROLL },
 	{ CSV_OP_FILTER_APPLY, 3, L"BUTTON", L"条件を適用", BS_PUSHBUTTON },
 	{ CSV_OP_FILTER_CLEAR_COLUMN, 3, L"BUTTON", L"この列を解除", BS_PUSHBUTTON },
 	{ CSV_OP_FILTER_CLEAR_ALL, 3, L"BUTTON", L"すべて解除", BS_PUSHBUTTON },
 	{ CSV_OP_FILTER_STATUS, 3, L"STATIC", L"", SS_LEFT },
 	{ CSV_OP_SORT_COLUMN_LABEL, 4, L"STATIC", L"対象列", SS_LEFT },
-	{ CSV_OP_SORT_COLUMN, 4, WC_COMBOBOXW, L"", CBS_DROPDOWNLIST | WS_VSCROLL },
+	{ CSV_OP_SORT_COLUMN, 4, WC_COMBOBOXW, L"", CBS_DROPDOWNLIST | CBS_OWNERDRAWFIXED | CBS_HASSTRINGS | WS_VSCROLL },
 	{ CSV_OP_SORT_KIND_LABEL, 4, L"STATIC", L"並べ替え方法", SS_LEFT },
-	{ CSV_OP_SORT_KIND, 4, WC_COMBOBOXW, L"", CBS_DROPDOWNLIST | WS_VSCROLL },
+	{ CSV_OP_SORT_KIND, 4, WC_COMBOBOXW, L"", CBS_DROPDOWNLIST | CBS_OWNERDRAWFIXED | CBS_HASSTRINGS | WS_VSCROLL },
 	{ CSV_OP_SORT_DIRECTION_LABEL, 4, L"STATIC", L"順序", SS_LEFT },
-	{ CSV_OP_SORT_DIRECTION, 4, WC_COMBOBOXW, L"", CBS_DROPDOWNLIST | WS_VSCROLL },
+	{ CSV_OP_SORT_DIRECTION, 4, WC_COMBOBOXW, L"", CBS_DROPDOWNLIST | CBS_OWNERDRAWFIXED | CBS_HASSTRINGS | WS_VSCROLL },
 	{ CSV_OP_SORT_APPLY, 4, L"BUTTON", L"並べ替えを適用", BS_PUSHBUTTON },
 	{ CSV_OP_SORT_REMOVE, 4, L"BUTTON", L"この列を解除", BS_PUSHBUTTON },
 	{ CSV_OP_SORT_CLEAR_ALL, 4, L"BUTTON", L"すべて解除", BS_PUSHBUTTON },
@@ -326,7 +327,21 @@ LRESULT CALLBACK CSVOperationsWindowProc(HWND window, UINT message, WPARAM wPara
 			WS_CHILD | WS_VISIBLE | WS_CLIPSIBLINGS | WS_TABSTOP,
 			0, 0, 0, 0, window, reinterpret_cast<HMENU>(CSV_OP_TABS), instance, nullptr);
 		if (!tabs) return -1;
-		::SendMessageW(tabs, WM_SETFONT, reinterpret_cast<WPARAM>(::GetStockObject(DEFAULT_GUI_FONT)), TRUE);
+		HFONT tabFont = nullptr;
+		LOGFONTW tabFontDescription{};
+		HFONT defaultGuiFont = reinterpret_cast<HFONT>(::GetStockObject(DEFAULT_GUI_FONT));
+		if (defaultGuiFont && ::GetObjectW(defaultGuiFont, sizeof(tabFontDescription), &tabFontDescription) == sizeof(tabFontDescription)) {
+			tabFontDescription.lfHeight = tabFontDescription.lfHeight > 0
+				? (std::max)(1L, tabFontDescription.lfHeight * 4 / 5)
+				: (std::min)(-1L, tabFontDescription.lfHeight * 4 / 5);
+			tabFont = ::CreateFontIndirectW(&tabFontDescription);
+		}
+		if (tabFont) {
+			::SetPropW(window, CSV_OPERATIONS_TAB_FONT_PROPERTY, tabFont);
+			::SendMessageW(tabs, WM_SETFONT, reinterpret_cast<WPARAM>(tabFont), TRUE);
+		} else {
+			::SendMessageW(tabs, WM_SETFONT, reinterpret_cast<WPARAM>(defaultGuiFont), TRUE);
+		}
 		const wchar_t* tabLabels[] = { L"テーブル", L"表示設定", L"形式チェック", L"フィルター", L"並べ替え", L"行・列編集" };
 		for (int index = 0; index < static_cast<int>(std::size(tabLabels)); ++index) {
 			TCITEMW item{};
@@ -385,6 +400,51 @@ LRESULT CALLBACK CSVOperationsWindowProc(HWND window, UINT message, WPARAM wPara
 			return 0;
 		}
 	}
+	if (message == WM_MEASUREITEM && lParam != 0) {
+		auto* measure = reinterpret_cast<MEASUREITEMSTRUCT*>(lParam);
+		if (measure->CtlType == ODT_COMBOBOX && IsCSVOperationsComboControl(static_cast<int>(measure->CtlID))) {
+			HWND combo = ::GetDlgItem(window, static_cast<int>(measure->CtlID));
+			HDC dc = combo ? ::GetDC(combo) : nullptr;
+			HFONT font = combo ? reinterpret_cast<HFONT>(::SendMessageW(combo, WM_GETFONT, 0, 0)) : nullptr;
+			HGDIOBJ previousFont = dc && font ? ::SelectObject(dc, font) : nullptr;
+			TEXTMETRICW metrics{};
+			const bool measured = dc && ::GetTextMetricsW(dc, &metrics) != FALSE;
+			if (previousFont) ::SelectObject(dc, previousFont);
+			if (dc && combo) ::ReleaseDC(combo, dc);
+			measure->itemHeight = measured ? static_cast<UINT>((std::max)(18L, metrics.tmHeight + 6L)) : 22;
+			return TRUE;
+		}
+	}
+	if (message == WM_DRAWITEM && lParam != 0) {
+		const auto* draw = reinterpret_cast<const DRAWITEMSTRUCT*>(lParam);
+		if (draw->CtlType == ODT_COMBOBOX && IsCSVOperationsComboControl(static_cast<int>(draw->CtlID))) {
+			const bool comboFace = (draw->itemState & ODS_COMBOBOXEDIT) != 0;
+			const bool selected = (draw->itemState & ODS_SELECTED) != 0 && !comboFace;
+			const COLORREF foreground = (draw->itemState & ODS_DISABLED)
+				? ::GetSysColor(COLOR_GRAYTEXT)
+				: ::GetSysColor(selected ? COLOR_HIGHLIGHTTEXT : COLOR_WINDOWTEXT);
+			::FillRect(draw->hDC, &draw->rcItem, ::GetSysColorBrush((selected && !(draw->itemState & ODS_DISABLED)) ? COLOR_HIGHLIGHT : COLOR_WINDOW));
+			::SetBkMode(draw->hDC, TRANSPARENT);
+			::SetTextColor(draw->hDC, foreground);
+			if (draw->itemID != static_cast<UINT>(-1)) {
+				const LRESULT length = ::SendMessageW(draw->hwndItem, CB_GETLBTEXTLEN, draw->itemID, 0);
+				if (length != CB_ERR && length >= 0 && length < 32768) {
+					std::wstring label(static_cast<std::size_t>(length) + 1, L'\0');
+					if (::SendMessageW(draw->hwndItem, CB_GETLBTEXT, draw->itemID,
+						reinterpret_cast<LPARAM>(label.data())) != CB_ERR) {
+						label.resize(static_cast<std::size_t>(length));
+						RECT textRect = draw->rcItem;
+						textRect.left += 6;
+						textRect.right -= 4;
+						::DrawTextW(draw->hDC, label.c_str(), static_cast<int>(label.size()), &textRect,
+							DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS | DT_NOPREFIX);
+					}
+				}
+			}
+			if ((draw->itemState & ODS_FOCUS) && !comboFace) ::DrawFocusRect(draw->hDC, &draw->rcItem);
+			return TRUE;
+		}
+	}
 	if (message == WM_CTLCOLORLISTBOX) {
 		HDC dc = reinterpret_cast<HDC>(wParam);
 		::SetTextColor(dc, ::GetSysColor(COLOR_WINDOWTEXT));
@@ -419,6 +479,8 @@ LRESULT CALLBACK CSVOperationsWindowProc(HWND window, UINT message, WPARAM wPara
 		return 0;
 	}
 	if (message == WM_NCDESTROY) {
+		if (HFONT tabFont = reinterpret_cast<HFONT>(::RemovePropW(window, CSV_OPERATIONS_TAB_FONT_PROPERTY)))
+			::DeleteObject(tabFont);
 		::SetWindowLongPtrW(window, GWLP_USERDATA, 0);
 	}
 	return ::DefWindowProcW(window, message, wParam, lParam);
