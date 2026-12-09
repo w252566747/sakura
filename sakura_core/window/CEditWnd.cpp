@@ -5102,16 +5102,14 @@ LRESULT CEditWnd::DispatchEvent(
 					background = RGB(230, 238, 247);
 				}
 				if (background != CLR_INVALID) {
-					RECT cellRect{};
-					if (ListView_GetSubItemRect(m_hwndCSVTable, item, subItem, LVIR_BOUNDS, &cellRect)) {
-						cellRect.right = std::max(cellRect.left, cellRect.right - 1);
-						cellRect.bottom = std::max(cellRect.top, cellRect.bottom - 1);
-						const int savedDC = ::SaveDC(draw->nmcd.hdc);
-						::SetDCBrushColor(draw->nmcd.hdc, background);
-						::FillRect(draw->nmcd.hdc, &cellRect,
-							reinterpret_cast<HBRUSH>(::GetStockObject(DC_BRUSH)));
-						if (savedDC != 0) ::RestoreDC(draw->nmcd.hdc, savedDC);
-					}
+					RECT cellRect = draw->nmcd.rc;
+					cellRect.right = std::max(cellRect.left, cellRect.right - 1);
+					cellRect.bottom = std::max(cellRect.top, cellRect.bottom - 1);
+					const int savedDC = ::SaveDC(draw->nmcd.hdc);
+					::SetDCBrushColor(draw->nmcd.hdc, background);
+					::FillRect(draw->nmcd.hdc, &cellRect,
+						reinterpret_cast<HBRUSH>(::GetStockObject(DC_BRUSH)));
+					if (savedDC != 0) ::RestoreDC(draw->nmcd.hdc, savedDC);
 					draw->clrTextBk = background;
 					return CDRF_NEWFONT;
 				}
