@@ -190,6 +190,7 @@ jobs:
           path: |
             test-output/windows-gui/
             test-output/bracket-gui/
+            test-output/csv-gui/
             test-output/crash-dumps/
           if-no-files-found: warn
 

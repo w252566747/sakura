@@ -142,17 +142,28 @@ def main() -> int:
             width = int(SEND_MESSAGE(hwnd, 0x101D, subitem, 0))
             return wintypes.RECT(left, row_bounds.top, left + width, row_bounds.bottom)
 
+        sampled_points: dict[str, tuple[int, int]] = {}
         def cell_pixel(row: int, subitem: int) -> tuple[int, int, int]:
             rect = cell_rect(row, subitem)
             origin = win32gui.ClientToScreen(hwnd, (rect.left, rect.top))
             opposite = win32gui.ClientToScreen(hwnd, (rect.right, rect.bottom))
             point = (opposite[0] - 8, (origin[1] + opposite[1]) // 2)
+            sampled_points[f"row_{row}_subitem_{subitem}"] = point
             return ImageGrab.grab().convert("RGB").getpixel(point)
 
         odd_column = cell_pixel(1, 1)
         even_column = cell_pixel(1, 2)
         if even_column != (230, 238, 247) or odd_column == even_column:
-            raise AssertionError(f"even-column fill is missing or too subtle: odd={odd_column}, even={even_column}")
+            win32gui.GetWindowRect(hwnd)
+            evidence["csv_table_window_rect"] = win32gui.GetWindowRect(hwnd)
+            evidence["sampled_points"] = sampled_points
+            evidence["odd_column_rgb"] = odd_column
+            evidence["even_column_rgb"] = even_column
+            evidence["row_1_selected"] = bool(int(SEND_MESSAGE(hwnd, 0x102C, 1, 0)) & 0x0002)
+            raise AssertionError(
+                f"even-column fill is missing or too subtle: odd={odd_column}, even={even_column}, "
+                f"points={sampled_points}, table={evidence['csv_table_window_rect']}"
+            )
 
         def font_height() -> int:
             font = int(SEND_MESSAGE(hwnd, 0x0031, 0, 0))  # WM_GETFONT
