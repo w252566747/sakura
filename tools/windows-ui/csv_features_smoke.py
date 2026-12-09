@@ -227,8 +227,9 @@ def main() -> int:
         editor_hwnd = edit.handle
         if win32gui.GetParent(editor_hwnd) != hwnd:
             raise AssertionError("the visible Edit control is not the CSV cell editor")
-        if not win32gui.SendMessage(editor_hwnd, win32con.WM_SETTEXT, 0, "  added spaces  "):
-            raise AssertionError("could not enter text into the CSV cell editor")
+        win32gui.SendMessage(editor_hwnd, win32con.EM_SETSEL, 0, -1)
+        for character in "  added spaces  ":
+            win32gui.SendMessage(editor_hwnd, win32con.WM_CHAR, ord(character), 1)
         entered = win32gui.GetWindowText(editor_hwnd)
         evidence["cell_editor_text_before_commit"] = entered
         if entered != "  added spaces  ":
