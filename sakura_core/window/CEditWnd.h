@@ -59,7 +59,6 @@
 #include "parse/RealtimeTextFilter.h"
 
 #include <mutex>
-#include <map>
 #include <optional>
 #include <cstdint>
 #include <string>
@@ -427,7 +426,7 @@ public:
 	void GoToCSVValidationDiagnostic(std::size_t textOffset);
 	void UpdateCSVTableLayout();
 	void UpdateCSVTableFont();
-	void PaintCSVTableBands(HDC hdc, const RECT& invalidRect);
+	void InvalidateCSVTableColumn(int subItem);
 	void PopulateCSVTableColumns(bool preserveExistingRows = false);
 	void BeginCSVCellEdit(int row, int column);
 	void FinishCSVCellEdit(bool commit);
@@ -561,8 +560,6 @@ private:
 	HWND m_hwndCSVTable = nullptr;
 	FontHolder m_hCSVTableFont = nullptr;
 	int m_nCSVZoomWheelDelta = 0;
-	bool m_bCSVCollectingPaintCellText = false;
-	std::map<std::pair<int, int>, std::wstring> m_csvTablePaintCellText;
 	HWND m_hwndCSVOperationsDialog = nullptr;
 	HWND m_hwndCSVCellEdit = nullptr;
 	std::uintptr_t m_uCSVTableSnapshotDocumentIdentity = 0;

@@ -194,6 +194,44 @@ def main() -> int:
                 f"points={sampled_points}, table={evidence['csv_table_window_rect']}"
             )
 
+        header_hwnd = int(SEND_MESSAGE(hwnd, 0x101F, 0, 0))  # LVM_GETHEADER
+        header_rect = remote_rect(header_hwnd, 0x1207, 2, wintypes.RECT())  # HDM_GETITEMRECT
+        header = window.child_window(handle=header_hwnd).wrapper_object()
+        header.click_input(coords=((header_rect.left + header_rect.right) // 2,
+                                   (header_rect.top + header_rect.bottom) // 2))
+        win32gui.UpdateWindow(hwnd)
+        selected_column = cell_pixel(1, 2)
+        if selected_column[0] < 230 or selected_column[1] < 180 or selected_column[2] > 120:
+            evidence["selected_column_rgb"] = selected_column
+            raise AssertionError(f"selected CSV column is not highlighted in search yellow: {selected_column}")
+
+        cell = cell_rect(1, 1)
+        table.double_click_input(coords=((cell.left + cell.right) // 2,
+                                         (cell.top + cell.bottom) // 2))
+        edit = None
+        deadline = time.time() + 5
+        while time.time() < deadline and edit is None:
+            for candidate in window.descendants(class_name="Edit"):
+                if candidate.is_visible():
+                    edit = candidate
+                    break
+            if edit is None:
+                time.sleep(0.05)
+        if edit is None:
+            raise AssertionError("double-clicking a CSV cell did not open its editor")
+        edit.set_focus()
+        edit.type_keys("{SPACE}{SPACE}added{SPACE}spaces{SPACE}{SPACE}", pause=0.01)
+        edit.type_keys("{ENTER}")
+        window.type_keys("^s")
+        expected_field = b'"  added spaces  ",1,'
+        deadline = time.time() + 10
+        while time.time() < deadline and expected_field not in fixture.read_bytes():
+            time.sleep(0.1)
+        spaces_roundtrip = expected_field in fixture.read_bytes()
+        if not spaces_roundtrip:
+            evidence["saved_first_record"] = fixture.read_bytes().splitlines()[1].decode("utf-8", errors="replace")
+            raise AssertionError("CSV cell edit did not preserve the spaces at both ends when saved")
+
         repaint_times_ms = []
         for _ in range(7):
             started = time.perf_counter()
@@ -213,6 +251,8 @@ def main() -> int:
             "columns": column_count,
             "odd_column_rgb": odd_column,
             "even_column_rgb": even_column,
+            "selected_column_rgb": selected_column,
+            "spaces_roundtrip": spaces_roundtrip,
             "font_height_before": before,
             "font_height_after": after,
             "full_view_repaint_median_ms": round(repaint_median_ms, 2),

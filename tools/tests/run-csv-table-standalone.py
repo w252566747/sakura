@@ -27,18 +27,27 @@ def main() -> None:
     assert "CSV_OP_DELIMITER, CB_ADDSTRING" not in dialog_source
     assert "CSV_OP_DELIMITER_APPLY" not in dialog_source
     assert "m_bCSVAutoDetectDelimiter = true;" in dialog_source
-    assert "if (!selectedColumn && ((subItem - 1) % 2) != 1) continue;" in dialog_source
-    assert "if (message == WM_PAINT)" in dialog_source
-    assert "void CEditWnd::PaintCSVTableBands(HDC hdc, const RECT& invalidRect)" in dialog_source
-    assert "GetUpdateRect(hwnd, &invalidRect, FALSE)" in dialog_source
-    assert "m_bCSVCollectingPaintCellText = true" in dialog_source
-    assert "m_csvTablePaintCellText.find({ item, subItem })" in dialog_source
-    assert "GetItemRect(m_hwndCSVTable, item, &rowRect, LVIR_BOUNDS)" in dialog_source
-    assert "::FillRect(hdc, &fillRect, background)" in dialog_source
-    assert "::DrawTextW(hdc, cellText->c_str(), -1, &textRect" in dialog_source
-    assert "DT_END_ELLIPSIS" not in dialog_source.split("void CEditWnd::PaintCSVTableBands", 1)[1].split(
-        "LRESULT CALLBACK CEditWnd::CSVCellEditProc", 1)[0]
-    assert "owner->PaintCSVTableBands(dc, invalidRect);" in dialog_source
+    assert "pnmh->code == NM_CUSTOMDRAW" in dialog_source
+    assert "CDDS_ITEMPREPAINT | CDDS_SUBITEM" in dialog_source
+    assert "m_ColorInfoArr[COLORIDX_SEARCH].m_sColorAttr.m_cBACK" in dialog_source
+    assert "void CEditWnd::InvalidateCSVTableColumn(int subItem)" in dialog_source
+    assert "std::wstring CEditWnd::PaintCSVTableBands" not in dialog_source
+    assert "m_csvTablePaintCellText" not in dialog_source
+    assert "expectedTitles.push_back(L\"列\" + std::to_wstring(index + 1))" in dialog_source
+    assert "title = L\"列\" + std::to_wstring(index + 1)" in dialog_source
+    populate_columns = dialog_source.split("void CEditWnd::PopulateCSVTableColumns", 1)[1].split(
+        "void CEditWnd::AutoSizeCSVTableColumns", 1)[0]
+    same_schema_path = populate_columns.rsplit("if (sameSchema) {", 1)[1].split(
+        "ListView_SetItemCountEx(m_hwndCSVTable, 0", 1)[0]
+    assert "InvalidateRect(m_hwndCSVTable" not in same_schema_path
+    query_fast_path = dialog_source.split("void CEditWnd::ScheduleCSVTableQuery()", 1)[1].split(
+        "try {\n\t\tif (!m_pCSVTableQueryService)", 1)[0]
+    assert "ListView_RedrawItems(m_hwndCSVTable, changedSourceRow, changedSourceRow)" in query_fast_path
+    assert "redrawSingleEditedRow" in query_fast_path
+    click_handler = dialog_source.split("pnmh->code == NM_CLICK)", 1)[1].split(
+        "pnmh->code == LVN_ITEMCHANGED", 1)[0]
+    assert "InvalidateCSVTableColumn(previouslySelectedColumn)" in click_handler
+    assert "InvalidateRect(m_hwndCSVTable, nullptr" not in click_handler
     assert "m_nCSVSelectedColumn = headerClick->iItem;" in dialog_source
     header_click = dialog_source.split("pnmh->code == HDN_ITEMCLICKW", 1)[1].split(
         "if (m_hwndCurlSyntaxErrorList", 1)[0]
@@ -104,6 +113,12 @@ int main() {
   auto quotedSnapshot = CSVTableSnapshot::Create(quotedText);
   CSVTableModel quotedModel(quotedSnapshot, true);
   assert(quotedModel.CellText(0, 1) == L"  keep  spaces, \"double\" and 'single'  ");
+  const auto spacedEdit = quotedModel.PrepareCellEdit(0, 1, L"  added spaces  ");
+  const auto spacedText = Apply(quotedText, spacedEdit);
+  assert(spacedText.find(L"\"  added spaces  \"") != std::wstring::npos);
+  const auto spacedSnapshot = CSVTableSnapshot::Create(spacedText);
+  CSVTableModel spacedModel(spacedSnapshot, true);
+  assert(spacedModel.CellText(0, 1) == L"  added spaces  ");
 
   const auto edit = model.PrepareCellEdit(0, 1, L"A, one, revised");
   const auto edited = Apply(text, edit);
