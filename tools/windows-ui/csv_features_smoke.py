@@ -26,6 +26,17 @@ GDI32 = ctypes.WinDLL("gdi32", use_last_error=True)
 SEND_MESSAGE = USER32.SendMessageW
 SEND_MESSAGE.argtypes = [wintypes.HWND, wintypes.UINT, wintypes.WPARAM, wintypes.LPARAM]
 SEND_MESSAGE.restype = ctypes.c_ssize_t
+GET_WINDOW_THREAD_PROCESS_ID = USER32.GetWindowThreadProcessId
+GET_WINDOW_THREAD_PROCESS_ID.argtypes = [wintypes.HWND, ctypes.POINTER(wintypes.DWORD)]
+GET_WINDOW_THREAD_PROCESS_ID.restype = wintypes.DWORD
+ATTACH_THREAD_INPUT = USER32.AttachThreadInput
+ATTACH_THREAD_INPUT.argtypes = [wintypes.DWORD, wintypes.DWORD, wintypes.BOOL]
+ATTACH_THREAD_INPUT.restype = wintypes.BOOL
+SET_FOCUS = USER32.SetFocus
+SET_FOCUS.argtypes = [wintypes.HWND]
+SET_FOCUS.restype = wintypes.HWND
+GET_CURRENT_THREAD_ID = KERNEL32.GetCurrentThreadId
+GET_CURRENT_THREAD_ID.restype = wintypes.DWORD
 OPEN_PROCESS = KERNEL32.OpenProcess
 OPEN_PROCESS.argtypes = [wintypes.DWORD, wintypes.BOOL, wintypes.DWORD]
 OPEN_PROCESS.restype = wintypes.HANDLE
@@ -228,12 +239,20 @@ def main() -> int:
         editor_hwnd = edit.handle
         if win32gui.GetParent(editor_hwnd) != hwnd:
             raise AssertionError("the visible Edit control is not the CSV cell editor")
-        # WM_SETTEXT pointers cannot be dereferenced across process boundaries.
-        # Bring Sakura forward, click its short-lived EDIT child, then type as
-        # a user so the actual control receives the input.
-        win32gui.SetForegroundWindow(window.handle)
+        # Attach the test thread to Sakura's input queue so foreground and
+        # keyboard focus can be assigned to the short-lived native EDIT child.
+        process_id = wintypes.DWORD()
+        editor_thread = GET_WINDOW_THREAD_PROCESS_ID(editor_hwnd, ctypes.byref(process_id))
+        test_thread = GET_CURRENT_THREAD_ID()
+        attached = ATTACH_THREAD_INPUT(test_thread, editor_thread, True)
+        if not attached:
+            raise ctypes.WinError(ctypes.get_last_error())
+        try:
+            win32gui.SetForegroundWindow(window.handle)
+            SET_FOCUS(editor_hwnd)
+        finally:
+            ATTACH_THREAD_INPUT(test_thread, editor_thread, False)
         time.sleep(0.1)
-        edit.click_input()
         send_keys("^a")
         send_keys("  added spaces  ", with_spaces=True)
         time.sleep(0.1)
