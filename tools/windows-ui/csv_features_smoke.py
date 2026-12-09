@@ -231,7 +231,6 @@ def main() -> int:
         # BeginCSVCellEdit selects the current value and focuses this native
         # EDIT control. SendInput exercises the same keyboard path as a user;
         # cross-process WM_CHAR/WM_SETTEXT calls do not reliably mutate it.
-        win32gui.SetForegroundWindow(window.handle)
         send_keys("  added spaces  ", with_spaces=True)
         entered = win32gui.GetWindowText(editor_hwnd)
         evidence["cell_editor_text_before_commit"] = entered
