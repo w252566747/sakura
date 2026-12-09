@@ -5090,15 +5090,42 @@ LRESULT CEditWnd::DispatchEvent(
 				}
 				if (cellBackground != CLR_INVALID) {
 					RECT cellRect{};
-					if (ListView_GetSubItemRect(m_hwndCSVTable, static_cast<int>(draw->nmcd.dwItemSpec),
-						subItem, LVIR_BOUNDS, &cellRect)) {
-						if (HBRUSH background = ::CreateSolidBrush(cellBackground)) {
-							::FillRect(draw->nmcd.hdc, &cellRect, background);
-							::DeleteObject(background);
-						}
+					const int item = static_cast<int>(draw->nmcd.dwItemSpec);
+					if (!ListView_GetSubItemRect(m_hwndCSVTable, item, subItem, LVIR_BOUNDS, &cellRect)) {
+						return CDRF_DODEFAULT;
 					}
-					draw->clrTextBk = cellBackground;
-					return CDRF_NEWFONT;
+					if (HBRUSH background = ::CreateSolidBrush(cellBackground)) {
+						::FillRect(draw->nmcd.hdc, &cellRect, background);
+						::DeleteObject(background);
+					}
+
+					// The default ListView subitem paint runs after ITEMPREPAINT and
+					// erases a background filled here. Paint both the cell and its text
+					// ourselves, then skip the default pass for this colored subitem.
+					std::wstring cellText;
+					try {
+						const std::size_t sourceRow = CSVSourceRow(static_cast<std::size_t>(item));
+						if (sourceRow == static_cast<std::size_t>(m_nCSVOptimisticSourceRow) &&
+							subItem == m_nCSVOptimisticSubItem) {
+							cellText = m_strCSVOptimisticCellValue;
+						} else if (m_csvTableModel && sourceRow < m_csvTableModel->RowCount()) {
+							cellText = m_csvTableModel->CellText(sourceRow, static_cast<std::size_t>(subItem - 1));
+						}
+						std::replace(cellText.begin(), cellText.end(), L'\r', L' ');
+						std::replace(cellText.begin(), cellText.end(), L'\n', L' ');
+					} catch (...) {
+						cellText.clear();
+					}
+					RECT textRect = cellRect;
+					textRect.left += 6;
+					textRect.right -= 4;
+					const int savedDC = ::SaveDC(draw->nmcd.hdc);
+					::SetBkMode(draw->nmcd.hdc, TRANSPARENT);
+					::SetTextColor(draw->nmcd.hdc, draw->clrText);
+					::DrawTextW(draw->nmcd.hdc, cellText.c_str(), -1, &textRect,
+						DT_SINGLELINE | DT_VCENTER | DT_END_ELLIPSIS | DT_NOPREFIX);
+					if (savedDC != 0) ::RestoreDC(draw->nmcd.hdc, savedDC);
+					return CDRF_SKIPDEFAULT;
 				}
 			}
 			return CDRF_DODEFAULT;

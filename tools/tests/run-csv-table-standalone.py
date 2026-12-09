@@ -31,6 +31,8 @@ def main() -> None:
     assert "((subItem - 1) % 2) == 1" in dialog_source
     assert "ListView_GetSubItemRect(m_hwndCSVTable" in dialog_source
     assert "::FillRect(draw->nmcd.hdc, &cellRect, background)" in dialog_source
+    assert "::DrawTextW(draw->nmcd.hdc, cellText.c_str(), -1, &textRect" in dialog_source
+    assert "return CDRF_SKIPDEFAULT;" in dialog_source
     assert "m_nCSVSelectedColumn = headerClick->iItem;" in dialog_source
     header_click = dialog_source.split("pnmh->code == HDN_ITEMCLICKW", 1)[1].split(
         "if (m_hwndCurlSyntaxErrorList", 1)[0]
