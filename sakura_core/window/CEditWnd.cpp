@@ -381,13 +381,16 @@ LRESULT CALLBACK CSVOperationsWindowProc(HWND window, UINT message, WPARAM wPara
 			if (child) ::SendMessageW(child, WM_SETFONT,
 				reinterpret_cast<WPARAM>(::GetStockObject(DEFAULT_GUI_FONT)), FALSE);
 			if (child && IsCSVOperationsComboControl(control.id)) {
-				// Keep the native combo's single outer frame. Adding a second
-				// client edge to its internal edit shrinks the text area and can
-				// make the frame look detached from the displayed value.
+				// Match the search dialog: frame both the combo and its selection
+				// edit so the closed field remains visibly outlined.
 				::SendMessageW(child, CB_SETEXTENDEDUI, TRUE, 0);
 				HWND edit = ::FindWindowExW(child, nullptr, L"Edit", nullptr);
 				if (!edit) edit = ::GetWindow(child, GW_CHILD);
 				if (edit) {
+					const LONG_PTR editExtendedStyle = ::GetWindowLongPtrW(edit, GWL_EXSTYLE);
+					::SetWindowLongPtrW(edit, GWL_EXSTYLE, editExtendedStyle | WS_EX_CLIENTEDGE);
+					::SetWindowPos(edit, nullptr, 0, 0, 0, 0,
+						SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_FRAMECHANGED);
 					::SendMessageW(edit, WM_SETFONT,
 						reinterpret_cast<WPARAM>(::GetStockObject(DEFAULT_GUI_FONT)), FALSE);
 					::SendMessageW(edit, EM_SETREADONLY, TRUE, 0);
