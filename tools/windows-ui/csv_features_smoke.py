@@ -17,6 +17,7 @@ import win32gui
 import win32process
 from PIL import ImageGrab
 from pywinauto import Application
+from pywinauto.keyboard import send_keys
 
 
 USER32 = ctypes.WinDLL("user32", use_last_error=True)
