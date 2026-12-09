@@ -144,7 +144,7 @@ def check_toolbar_wiring() -> None:
     assert "buttons[7].idCommand = WORDMARKER_PREVIOUS_BUTTON" in toolbar
     assert toolbar.index('labels.append(L"\\u2009折りたたみ")') < toolbar.index('labels.append(L"\\u2009フィルター")')
     assert toolbar.index('labels.append(L"\\u2009フィルター")') < toolbar.index('labels.append(L"前へ")')
-    assert toolbar.index('labels.append(L"\\u2009フィルター")') < toolbar.index('labels.append(L"CSV表示")') < toolbar.index('labels.append(L"前へ")')
+    assert toolbar.index('labels.append(L"\\u2009フィルター")') < toolbar.index('labels.append(L"CSV")') < toolbar.index('labels.append(L"前へ")')
     assert "buttons[5].idCommand = CSV_TABLE_BUTTON" in toolbar
     assert "MULTICURSOR_BUTTON" not in toolbar
     assert "ShowMultiCursorMenu" not in toolbar
@@ -230,7 +230,7 @@ def check_toolbar_wiring() -> None:
     assert "LayoutMarkerControls();" in visibility_apply
     assert "command >= TOOLBAR_MENU_CURL_SYNTAX && command <= TOOLBAR_MENU_CSV_TABLE) return 0L" in toolbar
     menu_labels = ['L"構文チェックを表示"', 'L"括弧色を表示"', 'L"折りたたみを表示"',
-                   'L"フィルターを表示"', 'L"CSV表示を表示"', 'L"前へ／次へを表示"', 'L"Markerを表示"']
+                   'L"フィルターを表示"', 'L"CSVを表示"', 'L"前へ／次へを表示"', 'L"Markerを表示"']
     menu_positions = [menu_layout.index(label) for label in menu_labels]
     assert menu_positions == sorted(menu_positions)
     assert "Group::MarkerNavigationButtons" in menu_layout
@@ -242,6 +242,8 @@ def check_toolbar_wiring() -> None:
     assert 'L"EnhancementToolbar", L"VisibilityMask"' in settings_io
     assert 'L"EnhancementToolbar", L"MarkerNavigationVisibilityVersion"' in settings_io
     assert "NeedsMarkerNavigationVisibilityMigration" in settings_io
+    assert 'L"EnhancementToolbar", L"CSVTableVisibilityVersion"' in settings_io
+    assert "NeedsCSVTableVisibilityMigration(csvTableVisibilityVersion)" in settings_io
     assert "enhancementtoolbar::SetVisibilityMask" in settings_io
     assert "enhancementtoolbar::GetVisibilityMask" in settings_io
     assert "CShareData_IO::SaveShareData();" not in toolbar
@@ -363,6 +365,8 @@ int main() {
   assert(!enhancementtoolbar::NeedsRainbowBracketDefaultMigration(5));
   assert(enhancementtoolbar::NeedsMarkerNavigationVisibilityMigration(0));
   assert(!enhancementtoolbar::NeedsMarkerNavigationVisibilityMigration(1));
+  assert(enhancementtoolbar::NeedsCSVTableVisibilityMigration(0));
+  assert(!enhancementtoolbar::NeedsCSVTableVisibilityMigration(1));
   assert(enhancementtoolbar::DEFAULTS_VERSION == 5);
   enhancementtoolbar::SetEnabledMask(0u);
   assert(!enhancementtoolbar::IsEnabled(Group::CSVTable));

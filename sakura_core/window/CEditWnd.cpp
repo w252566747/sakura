@@ -632,6 +632,12 @@ CEditWnd::CEditWnd()
 CEditWnd::~CEditWnd()
 {
 	::KillTimer(m_hWnd, IDT_CSV_TABLE_SNAPSHOT);
+	::KillTimer(m_hWnd, IDT_CSV_FONT_SYNC);
+	if (m_hwndCSVTable && ::IsWindow(m_hwndCSVTable)) {
+		::SendMessageW(m_hwndCSVTable, WM_SETFONT,
+			reinterpret_cast<WPARAM>(::GetStockObject(DEFAULT_GUI_FONT)), FALSE);
+	}
+	m_hCSVTableFont = FontHolder(nullptr);
 	m_pCSVTableSnapshotScanLine = nullptr;
 	m_nCSVTableSnapshotLineOffset = 0;
 	m_strCSVTableSnapshotText.clear();
@@ -1463,6 +1469,7 @@ void CEditWnd::ToggleCSVTableMode()
 	}
 	m_bCSVTableMode = true;
 	m_nCSVSelectedColumn = -1;
+	UpdateCSVTableFont();
 	// Delimiter detection runs with the CSV parser worker every time table mode starts.
 	m_bCSVAutoDetectDelimiter = true;
 	csvtable::GetUserSettings().autoDetectDelimiter = true;
@@ -1934,6 +1941,8 @@ void CEditWnd::AcceptCSVTableParseResult()
 		return;
 	}
 	try {
+		const std::size_t previousRowCount = m_csvTableModel
+			? m_csvTableModel->RowCount() : static_cast<std::size_t>(-1);
 		m_csvTableSnapshot = std::move(result.snapshot);
 		m_uCSVTableSnapshotDocumentIdentity = documentId;
 		m_uCSVTableSnapshotVersion = document->m_uCurlSyntaxVersion;
@@ -1959,7 +1968,7 @@ void CEditWnd::AcceptCSVTableParseResult()
 		m_vCSVSortKeys.erase(std::remove_if(m_vCSVSortKeys.begin(), m_vCSVSortKeys.end(),
 			[this](const csvtable::SortKey& key) { return key.column >= m_csvTableModel->ColumnCount(); }),
 			m_vCSVSortKeys.end());
-		PopulateCSVTableColumns();
+		PopulateCSVTableColumns(previousRowCount == m_csvTableModel->RowCount());
 	} catch (...) {
 		m_csvTableModel.reset();
 		++m_uCSVTableModelGeneration;
@@ -2176,7 +2185,7 @@ void CEditWnd::ShowCSVFilterMenu(std::size_t column, POINT screenPoint)
 		m_csvFilterLogic == csvtable::FilterLogic::Or
 			? L"複数条件を AND で結合" : L"複数条件を OR で結合");
 	::AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
-	::AppendMenuW(menu, MF_STRING | MF_GRAYED, 0, L"並べ替え（Shift+クリックで複数列）");
+	::AppendMenuW(menu, MF_STRING | MF_GRAYED, 0, L"並べ替え");
 	::AppendMenuW(menu, MF_STRING, SortString, L"文字列の昇順で並べ替え");
 	::AppendMenuW(menu, MF_STRING, SortNumeric, L"数値の昇順で並べ替え");
 	::AppendMenuW(menu, MF_STRING, SortDate, L"日付の昇順で並べ替え");
@@ -2297,6 +2306,13 @@ void CEditWnd::ShowCSVColumnMenuForCurrentColumn()
 void CEditWnd::UpdateCSVSelectionStatistics()
 {
 	if (!m_bCSVTableMode || !m_hwndCSVTable || !m_csvTableModel || m_nCSVCurrentColumn <= 0) return;
+	if (m_nCSVSelectedColumn > 0) {
+		const std::size_t displayCount = m_bCSVTableViewOrderIdentity
+			? m_csvTableModel->RowCount() : m_vCSVTableViewRows.size();
+		SendStatusMessage((L"列全体を選択 " + std::to_wstring(displayCount) + L" 件 / 全件数 " +
+			std::to_wstring(m_csvTableModel->RowCount()) + L" 件").c_str());
+		return;
+	}
 	const int selectedCount = ListView_GetSelectedCount(m_hwndCSVTable);
 	if (selectedCount <= 0) {
 		const std::size_t displayCount = m_bCSVTableViewOrderIdentity
@@ -2520,7 +2536,7 @@ void CEditWnd::UpdateCSVSortIndicator()
 	}
 }
 
-void CEditWnd::PopulateCSVTableColumns()
+void CEditWnd::PopulateCSVTableColumns(bool preserveExistingRows)
 {
 	if (!m_hwndCSVTable || !m_csvTableModel) return;
 	const std::size_t columns = m_csvTableModel->ColumnCount();
@@ -2530,9 +2546,37 @@ void CEditWnd::PopulateCSVTableColumns()
 		SendStatusMessage(L"行数または列数が多すぎるため CSV テーブル表示にできません。");
 		return;
 	}
-	ListView_SetItemCountEx(m_hwndCSVTable, 0, LVSICF_NOINVALIDATEALL | LVSICF_NOSCROLL);
 	HWND header = ListView_GetHeader(m_hwndCSVTable);
 	int count = header ? Header_GetItemCount(header) : 0;
+	bool sameSchema = preserveExistingRows && count == static_cast<int>(columns + 1);
+	if (sameSchema) {
+		std::vector<std::wstring> expectedTitles;
+		try {
+			expectedTitles.reserve(columns + 1);
+			expectedTitles.emplace_back(L"#");
+			for (std::size_t index = 0; index < columns; ++index)
+				expectedTitles.push_back(m_csvTableModel->ColumnTitle(index));
+		} catch (...) {
+			sameSchema = false;
+		}
+		for (int index = 0; sameSchema && index < count; ++index) {
+			WCHAR currentTitle[512]{};
+			LVCOLUMNW current{};
+			current.mask = LVCF_TEXT;
+			current.pszText = currentTitle;
+			current.cchTextMax = static_cast<int>(std::size(currentTitle));
+			if (!ListView_GetColumn(m_hwndCSVTable, index, &current) ||
+				expectedTitles[static_cast<std::size_t>(index)] != currentTitle) {
+				sameSchema = false;
+			}
+		}
+	}
+	if (sameSchema) {
+		UpdateCSVSortIndicator();
+		::InvalidateRect(m_hwndCSVTable, nullptr, FALSE);
+		return;
+	}
+	ListView_SetItemCountEx(m_hwndCSVTable, 0, LVSICF_NOINVALIDATEALL | LVSICF_NOSCROLL);
 	while (count-- > 0) ListView_DeleteColumn(m_hwndCSVTable, count);
 	std::wstring title = L"#";
 	LVCOLUMNW column{};
@@ -3098,9 +3142,13 @@ LRESULT CALLBACK CEditWnd::CSVTableProc(HWND hwnd, UINT message, WPARAM wParam, 
 	[[maybe_unused]] UINT_PTR subclassId, DWORD_PTR referenceData)
 {
 	auto* owner = reinterpret_cast<CEditWnd*>(referenceData);
-	if (message == WM_MOUSEWHEEL && owner && (::GetKeyState(VK_CONTROL) & 0x8000) != 0) {
+	if (message == WM_MOUSEWHEEL && owner && (LOWORD(wParam) & MK_CONTROL) != 0) {
 		HWND view = owner->GetActiveView().GetHwnd();
-		if (::IsWindow(view)) return ::SendMessageW(view, WM_MOUSEWHEEL, wParam, lParam);
+		if (::IsWindow(view)) {
+			const LRESULT result = ::SendMessageW(view, WM_MOUSEWHEEL, wParam, lParam);
+			::SetTimer(owner->GetHwnd(), IDT_CSV_FONT_SYNC, 1, nullptr);
+			return result;
+		}
 	}
 	return ::DefSubclassProc(hwnd, message, wParam, lParam);
 }
@@ -3163,6 +3211,18 @@ void CEditWnd::UpdateCSVTableLayout()
 	::SetWindowPos(m_hwndCSVTable, HWND_TOP, rect.left, rect.top,
 		std::max<LONG>(0, rect.right - rect.left), std::max<LONG>(0, rect.bottom - rect.top),
 		SWP_NOACTIVATE | SWP_SHOWWINDOW);
+}
+
+void CEditWnd::UpdateCSVTableFont()
+{
+	if (!m_hwndCSVTable || !GetDocument()) return;
+	HFONT font = ::CreateFontIndirectW(&GetLogfont(true));
+	if (!font) return;
+	::SendMessageW(m_hwndCSVTable, WM_SETFONT, reinterpret_cast<WPARAM>(font), TRUE);
+	m_hCSVTableFont = FontHolder(font);
+	if (m_hwndCSVCellEdit && ::IsWindow(m_hwndCSVCellEdit)) {
+		::SendMessageW(m_hwndCSVCellEdit, WM_SETFONT, reinterpret_cast<WPARAM>(font), TRUE);
+	}
 }
 
 void CEditWnd::NotifyCurlSyntaxDocumentLoaded()
@@ -4973,6 +5033,7 @@ LRESULT CEditWnd::DispatchEvent(
 		}
 		if (m_hwndCSVTable && pnmh->hwndFrom == m_hwndCSVTable && pnmh->code == NM_RCLICK) {
 			const auto* activate = reinterpret_cast<const NMITEMACTIVATE*>(lParam);
+			m_nCSVSelectedColumn = -1;
 			if (activate->iItem >= 0 &&
 				(ListView_GetItemState(m_hwndCSVTable, activate->iItem, LVIS_SELECTED) & LVIS_SELECTED) == 0) {
 				ListView_SetItemState(m_hwndCSVTable, -1, 0, LVIS_SELECTED | LVIS_FOCUSED);
@@ -5096,32 +5157,11 @@ LRESULT CEditWnd::DispatchEvent(
 			(pnmh->code == HDN_ITEMCLICKW || pnmh->code == HDN_ITEMCLICK)) {
 			const auto* headerClick = reinterpret_cast<const NMHEADERW*>(lParam);
 			if (headerClick->iItem > 0) {
-				const int focusedRow = ListView_GetNextItem(m_hwndCSVTable, -1, LVNI_FOCUSED);
-				m_nCSVSortPendingSourceRow = focusedRow >= 0
-					? static_cast<int>(CSVSourceRow(static_cast<std::size_t>(focusedRow)))
-					: -1;
-				const int column = headerClick->iItem - 1;
-				m_nCSVCurrentColumn = column + 1;
+				m_nCSVCurrentColumn = headerClick->iItem;
 				m_nCSVSelectedColumn = headerClick->iItem;
+				ListView_SetItemState(m_hwndCSVTable, -1, 0, LVIS_SELECTED | LVIS_FOCUSED);
 				::InvalidateRect(m_hwndCSVTable, nullptr, FALSE);
 				::SetTimer(GetHwnd(), IDT_CSV_SELECTION_STATS, 150, nullptr);
-				const bool addSortKey = (::GetKeyState(VK_SHIFT) & 0x8000) != 0;
-			auto key = std::find_if(m_vCSVSortKeys.begin(), m_vCSVSortKeys.end(),
-				[column](const csvtable::SortKey& item) { return item.column == static_cast<std::size_t>(column); });
-			if (!addSortKey) {
-				const bool toggleDescending = m_vCSVSortKeys.size() == 1 && key != m_vCSVSortKeys.end();
-				const csvtable::SortKind kind = key != m_vCSVSortKeys.end()
-					? key->kind : csvtable::SortKind::String;
-				const bool descending = toggleDescending && !key->descending;
-				m_vCSVSortKeys.assign(1, { static_cast<std::size_t>(column), kind, descending });
-			} else if (key == m_vCSVSortKeys.end()) {
-				m_vCSVSortKeys.push_back({ static_cast<std::size_t>(column), csvtable::SortKind::String, false });
-			} else {
-				key->descending = !key->descending;
-			}
-				m_nCSVPendingEditRow = m_nCSVPendingEditColumn = -1;
-				UpdateCSVSortIndicator();
-				ScheduleCSVTableQuery();
 			}
 			return 0;
 		}
@@ -6817,6 +6857,10 @@ LRESULT CEditWnd::OnTimer( WPARAM wParam, [[maybe_unused]] LPARAM lParam )
 	case IDT_CSV_SELECTION_STATS:
 		::KillTimer(GetHwnd(), IDT_CSV_SELECTION_STATS);
 		UpdateCSVSelectionStatistics();
+		break;
+	case IDT_CSV_FONT_SYNC:
+		::KillTimer(GetHwnd(), IDT_CSV_FONT_SYNC);
+		UpdateCSVTableFont();
 		break;
 	case IDT_CSV_TABLE_SNAPSHOT:
 		ContinueCSVTableSnapshot();

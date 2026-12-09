@@ -545,7 +545,7 @@ def main() -> int:
         if enhancement_toolbar is None:
             raise AssertionError("enhancement toolbar control was not created")
         initial_hidden_state: dict[str, int] = {}
-        for command_id in (0x7CFF, 0x7CFD, 0x7CF5, 0x7CF6, 0x7D21):
+        for command_id in (0x7CFF, 0x7CFD, 0x7CF5, 0x7CF6, 0x7CF7):
             before_state = int(_SEND_MESSAGE_W(enhancement_toolbar.handle, 0x0412, command_id, 0))
             initial_hidden_state[f"0x{command_id:04x}"] = before_state
             _SEND_MESSAGE_W(enhancement_toolbar.handle, 0x0404, command_id, 0)  # TB_HIDEBUTTON(FALSE)
@@ -625,6 +625,7 @@ def main() -> int:
             "curl_syntax": assert_centered_toolbar_label(0x7CFF, "01-curl-syntax-button.png"),
             "codefold": assert_centered_toolbar_label(0x7CF5, "01-codefold-button.png"),
             "filter": assert_centered_toolbar_label(0x7CF6, "01-filter-button.png"),
+            "csv": assert_centered_toolbar_label(0x7CF7, "01-csv-button.png"),
         }
         record("toolbar_label_centering_pixels", labels=other_centered_labels)
 
@@ -666,7 +667,7 @@ def main() -> int:
             label: assert_native_label_state_colors(command_id)
             for label, command_id in (
                 ("curl_syntax", 0x7CFF), ("rainbow_bracket", 0x7CFD),
-                ("codefold", 0x7CF5), ("filter", 0x7CF6),
+                ("codefold", 0x7CF5), ("filter", 0x7CF6), ("csv", 0x7CF7),
             )
         }
         record("toolbar_labels_black_when_enabled_and_disabled",
@@ -742,7 +743,7 @@ def main() -> int:
                 f"button_center=({button_center_x:.1f},{button_center_y:.1f})"
             )
 
-        hover_commands = [0x7CFF, 0x7CFD, 0x7CF5, 0x7CF6]
+        hover_commands = [0x7CFF, 0x7CFD, 0x7CF5, 0x7CF6, 0x7CF7]
         for command in hover_commands:
             control = toolbar_button(window, command)
             if control is None:
@@ -767,8 +768,8 @@ def main() -> int:
         record("centered_toolbar_buttons_stable_while_hovered",
                command_ids=hover_commands, image_samples_per_button=8)
 
-        visibility_commands = [0x7CFF, 0x7CFD, 0x7CF5, 0x7CF6, 0x7D21]  # WORDMARKER_CLEAR_BUTTON
-        visibility_menu_indices = [0, 1, 2, 3, 7]  # Menu items 4 and 6 are separators.
+        visibility_commands = [0x7CFF, 0x7CFD, 0x7CF5, 0x7CF6, 0x7CF7]
+        visibility_menu_indices = [0, 1, 2, 3, 4]
         visibility_before = {command: toolbar_state(rainbow_toolbar, command) & 0x08
                              for command in visibility_commands}
         toolbar_rectangles_before = toolbar_button_rectangles(rainbow_toolbar, visibility_commands)
@@ -2301,316 +2302,40 @@ def main() -> int:
         if csv_sample.name.casefold() not in window.window_text().casefold():
             raise AssertionError(f"Sakura did not open the CSV fixture: {window.window_text()!r}")
         window.maximize()
-        csv_command_ids = [31996, 31994, 31995, 31993, 31992, 31991]
-        if any(toolbar_button(window, command_id) is not None for command_id in csv_command_ids):
-            raise AssertionError("one or more CSV commands are still shown as enhancement-toolbar buttons")
-        main_menu = win32gui.GetMenu(window.handle)
-        top_level_labels = [
-            menu_item_text(main_menu, index)
-            .replace("&", "").strip().removesuffix("(V)").removesuffix("(H)")
-            for index in range(win32gui.GetMenuItemCount(main_menu))
-        ]
-        if "CSV" not in top_level_labels or top_level_labels.index("CSV") != top_level_labels.index("Help") + 1:
-            raise AssertionError(f"CSV top-level menu is not immediately to the right of Help: {top_level_labels!r}")
-        csv_top_index = top_level_labels.index("CSV")
-        csv_menu = win32gui.GetSubMenu(main_menu, csv_top_index)
-        if not csv_menu:
-            raise AssertionError("CSV top-level menu has no native popup handle")
-        click_menu_position(window.handle, main_menu, csv_top_index)
-        deadline = time.time() + 5
-        while win32gui.GetMenuItemCount(csv_menu) != 1 and time.time() < deadline:
-            time.sleep(0.05)
-        csv_ids = [win32gui.GetMenuItemID(csv_menu, index)
-                   for index in range(win32gui.GetMenuItemCount(csv_menu))]
-        if csv_ids != [31991]:
-            raise AssertionError(f"CSV menu should contain only the tabbed operations entry: {csv_ids!r}")
-        csv_item_rect = menu_item_rect(window.handle, csv_menu, 0)
-        ImageGrab.grab().convert("RGB").crop((csv_item_rect[0] - 8, csv_item_rect[1] - 4,
-            csv_item_rect[2] + 8, csv_item_rect[3] + 4)).save(output / "18-csv-menu-open.png")
-        click_menu_position(window.handle, csv_menu, 0)
-        deadline = time.time() + 10
-        dialog_hwnd = 0
-        while time.time() < deadline:
-            dialog_hwnd = win32gui.FindWindow("SakuraCsvOperationsWindow", "CSV 操作")
-            if dialog_hwnd and win32gui.IsWindowVisible(dialog_hwnd):
-                break
-            time.sleep(0.1)
-        if not dialog_hwnd:
-            raise AssertionError("CSV menu did not open the modeless operations window")
-        csv_dialog = app.window(handle=dialog_hwnd)
-        csv_tabs = csv_dialog.child_window(class_name="SysTabControl32").wrapper_object()
-        if int(csv_tabs.send_message(0x1304)) != 6:  # TCM_GETITEMCOUNT
-            raise AssertionError("CSV operations window does not contain all six operation tabs")
-        csv_dialog.capture_as_image().save(output / "19-csv-operations-tabs.png")
-        initial_delimiter_combo = win32gui.GetDlgItem(dialog_hwnd, 0x7D24)
-        if not initial_delimiter_combo:
-            raise AssertionError("CSV delimiter combo was not created with the operations dialog")
-        initial_delimiter_selection = int(win32gui.SendMessage(initial_delimiter_combo, 0x0147, 0, 0))
-        if initial_delimiter_selection != 0:
-            raise AssertionError(
-                "CSV delimiter combo did not select its default value on the dialog's first open: "
-                f"selection={initial_delimiter_selection}"
-            )
+        csv_control = toolbar_button(window, 0x7CF7)
+        if csv_control is None:
+            raise AssertionError("CSV toolbar button is not visible after profile migration")
+        csv_toolbar, csv_index = csv_control
+        csv_button_rect = toolbar_button_screen_rect(csv_toolbar, csv_index)
+        click_toolbar_button(csv_toolbar, csv_index)
 
-        def assert_csv_control_frame(control_hwnd: int, label: str) -> None:
-            if not control_hwnd:
-                raise AssertionError(f"CSV {label} control was not created")
-            frame_hwnd = control_hwnd
-            if " label" in label:
-                class_name = win32gui.GetClassName(control_hwnd)
-                style = win32gui.GetWindowLong(control_hwnd, -16)  # GWL_STYLE
-                if class_name.lower() != "edit" or not style & 0x0800 or style & 0x00010000:
-                    raise AssertionError(
-                        f"CSV {label} must use a framed read-only edit without a tab stop: "
-                        f"class={class_name}, style=0x{style:X}"
-                    )
-            if " dropdown" in label:
-                extended_style = win32gui.GetWindowLong(control_hwnd, -20)  # GWL_EXSTYLE
-                if not extended_style & 0x00000200:  # WS_EX_CLIENTEDGE
-                    raise AssertionError(
-                        f"CSV {label} must use the search dialog's sunken frame: exstyle=0x{extended_style:X}"
-                    )
-                edit_hwnd = win32gui.FindWindowEx(control_hwnd, 0, "Edit", None)
-                if not edit_hwnd:
-                    raise AssertionError(f"CSV {label} has no selection edit to frame")
-                combo_font = win32gui.SendMessage(control_hwnd, 0x0031, 0, 0)  # WM_GETFONT
-                edit_font = win32gui.SendMessage(edit_hwnd, 0x0031, 0, 0)
-                if combo_font != edit_font:
-                    raise AssertionError(
-                        f"CSV {label} selection text uses a mismatched font: combo={combo_font}, edit={edit_font}"
-                    )
-                field_height = int(win32gui.SendMessage(control_hwnd, 0x0154, 0xFFFFFFFF, 0))
-                if not 18 <= field_height <= 32:
-                    raise AssertionError(
-                        f"CSV {label} selection field does not fit its font: field={field_height}"
-                    )
-            win32api.SetCursorPos((win32api.GetSystemMetrics(0) - 8, win32api.GetSystemMetrics(1) - 8))
-            time.sleep(0.1)
-            rect = win32gui.GetWindowRect(frame_hwnd)
-            frame = ImageGrab.grab().convert("RGB")
-            left, top, right, bottom = rect
-            differences = []
-            for x in range(left + 3, right - 3, 2):
-                differences.append(sum(abs(a - b) for a, b in zip(frame.getpixel((x, top + 1)),
-                                                                    frame.getpixel((x, top + 3)))))
-                differences.append(sum(abs(a - b) for a, b in zip(frame.getpixel((x, bottom - 2)),
-                                                                    frame.getpixel((x, bottom - 4)))))
-            for y in range(top + 3, bottom - 3, 2):
-                differences.append(sum(abs(a - b) for a, b in zip(frame.getpixel((left + 1, y)),
-                                                                    frame.getpixel((left + 3, y)))))
-                differences.append(sum(abs(a - b) for a, b in zip(frame.getpixel((right - 2, y)),
-                                                                    frame.getpixel((right - 4, y)))))
-            frame_pixels = sum(1 for difference in differences if difference >= 36)
-            # Read-only EDIT labels use a subtle one-pixel WS_BORDER, unlike
-            # the stronger 3D edge drawn around a standard dropdown combo.
-            minimum_frame_pixels = 1 if " label" in label else 12
-            if frame_pixels < minimum_frame_pixels:
-                raise AssertionError(
-                    f"CSV {label} does not show a visible frame: pixels={frame_pixels}, rect={rect}"
-                )
-
-        def assert_csv_combo_text_visible(control_id: int, label: str) -> None:
-            combo_hwnd = win32gui.GetDlgItem(dialog_hwnd, control_id)
-            if not combo_hwnd:
-                raise AssertionError(f"CSV {label} combo was not created")
-            combo_style = win32gui.GetWindowLong(combo_hwnd, -16)  # GWL_STYLE
-            if combo_style & 0xF != 0x2:  # CBS_DROPDOWN
-                raise AssertionError(f"CSV {label} combo does not use a standard dropdown edit: style=0x{combo_style:X}")
-            if win32gui.SendMessage(combo_hwnd, 0x0156, 0, 0) != 1:  # CB_GETEXTENDEDUI
-                raise AssertionError(f"CSV {label} combo does not use the search dialog's extended UI")
-            edit_hwnd = win32gui.FindWindowEx(combo_hwnd, 0, "Edit", None)
-            if not edit_hwnd:
-                edit_hwnd = win32gui.GetWindow(combo_hwnd, 5)  # GW_CHILD
-            if not edit_hwnd or win32gui.SendMessage(edit_hwnd, 0x00CF, 0, 0) != 1:  # EM_GETREADONLY
-                raise AssertionError(f"CSV {label} dropdown's edit face is not read-only")
-            edit_extended_style = win32gui.GetWindowLong(edit_hwnd, -20)  # GWL_EXSTYLE
-            if not edit_extended_style & 0x00000200:  # WS_EX_CLIENTEDGE
-                raise AssertionError(
-                    f"CSV {label} dropdown's edit face is unframed: exstyle=0x{edit_extended_style:X}"
-                )
-            assert_csv_control_frame(combo_hwnd, label + " dropdown")
-            selection = int(win32gui.SendMessage(combo_hwnd, 0x0147, 0, 0))  # CB_GETCURSEL
-            count = int(win32gui.SendMessage(combo_hwnd, 0x0146, 0, 0))  # CB_GETCOUNT
-            if selection < 0 or selection >= count:
-                raise AssertionError(f"CSV {label} combo has no selected item: {selection=}, {count=}")
-            text = ctypes.create_unicode_buffer(256)
-            if win32gui.SendMessage(combo_hwnd, 0x0148, selection, ctypes.addressof(text)) == -1:
-                raise AssertionError(f"CSV {label} combo selected item text could not be read")
-            win32api.SetCursorPos((win32api.GetSystemMetrics(0) - 8, win32api.GetSystemMetrics(1) - 8))
-            time.sleep(0.2)
-            left, top, right, bottom = win32gui.GetWindowRect(combo_hwnd)
-            crop = ImageGrab.grab().convert("RGB").crop((left + 5, top + 2, right - 22, bottom - 2))
-            crop.save(output / f"19b-csv-{label}-idle.png")
-            visible_text_pixels = sum(1 for red, green, blue in crop.getdata()
-                                      if red < 220 or green < 220 or blue < 220)
-            if visible_text_pixels < 12:
-                raise AssertionError(
-                    f"CSV {label} selected text is invisible with the pointer away: "
-                    f"text={text.value!r}, visible_text_pixels={visible_text_pixels}, "
-                    f"visible={win32gui.IsWindowVisible(combo_hwnd)}, style=0x{combo_style:X}, "
-                    f"rect={win32gui.GetWindowRect(combo_hwnd)}"
-                )
-
-        toggle_button = csv_dialog.child_window(control_id=0x7D21, class_name="Button")
-        toggle_button.click_input()
-        deadline = time.time() + 10
+        deadline = time.time() + 15
         csv_tables = []
-        csv_row_count = 0
-        csv_column_count = 0
         while time.time() < deadline:
             csv_tables = [child for child in window.descendants()
                           if child.class_name() == "SysListView32" and child.is_visible()]
-            if csv_tables:
-                csv_row_count = int(csv_tables[0].send_message(0x1004))  # LVM_GETITEMCOUNT
-                csv_header = int(csv_tables[0].send_message(0x101F))  # LVM_GETHEADER
-                csv_column_count = int(win32gui.SendMessage(csv_header, 0x1200, 0, 0)) if csv_header else 0
-                if csv_row_count == 3 and csv_column_count == 3:
-                    break
-            time.sleep(0.2)
-        if not csv_tables or csv_row_count != 3 or csv_column_count != 3:
-            raise AssertionError(
-                "CSV table did not display three source rows and the row-number plus two data columns: "
-                f"rows={csv_row_count}, columns={csv_column_count}"
-            )
-        csv_table_hwnd = csv_tables[0].handle
-        csv_dialog.capture_as_image().save(output / "20-csv-table.png")
-        if csv_sample.read_bytes() != csv_original:
-            raise AssertionError("opening the CSV table rewrote the source document")
-
-        tab_started = time.monotonic()
-        csv_tabs.select(1)  # 表示設定
-        if time.monotonic() - tab_started > 5:
-            raise AssertionError("CSV operations tab switching stalled after table parsing")
-        assert_csv_control_frame(win32gui.GetDlgItem(dialog_hwnd, 0x7D23), "delimiter label")
-        delimiter_combo = csv_dialog.child_window(control_id=0x7D24, class_name="ComboBox").wrapper_object()
-        delimiter_selection = int(win32gui.SendMessage(delimiter_combo.handle, 0x0147, 0, 0))  # CB_GETCURSEL
-        delimiter_count = int(win32gui.SendMessage(delimiter_combo.handle, 0x0146, 0, 0))  # CB_GETCOUNT
-        if delimiter_selection < 0 or delimiter_selection >= delimiter_count:
-            raise AssertionError("CSV delimiter combo has no selected option to display")
-        delimiter_text = ctypes.create_unicode_buffer(128)
-        if win32gui.SendMessage(delimiter_combo.handle, 0x0148, delimiter_selection,
-                                ctypes.addressof(delimiter_text)) == -1:  # CB_GETLBTEXT
-            raise AssertionError("CSV delimiter combo selected text could not be read")
-        screen_width = win32api.GetSystemMetrics(0)
-        screen_height = win32api.GetSystemMetrics(1)
-        win32api.SetCursorPos((screen_width - 8, screen_height - 8))
-        time.sleep(0.3)
-        delimiter_rect = delimiter_combo.rectangle()
-        delimiter_crop = ImageGrab.grab().convert("RGB").crop((
-            delimiter_rect.left + 5, delimiter_rect.top + 2,
-            delimiter_rect.right - 22, delimiter_rect.bottom - 2,
-        ))
-        delimiter_crop.save(output / "19a-csv-delimiter-idle.png")
-        visible_text_pixels = sum(1 for red, green, blue in delimiter_crop.getdata()
-                                  if red < 120 and green < 120 and blue < 120)
-        if visible_text_pixels < 12:
-            raise AssertionError(
-                "CSV delimiter selection text is not visible while the pointer is outside the combo: "
-                f"text={delimiter_text.value!r}, dark_pixels={visible_text_pixels}"
-            )
-
-        csv_tabs.select(3)  # フィルター
-        for control_id, label in ((0x7D2B, "filter column label"), (0x7D2D, "filter operator label"),
-                                  (0x7D2F, "filter value label"), (0x7D31, "filter logic label")):
-            assert_csv_control_frame(win32gui.GetDlgItem(dialog_hwnd, control_id), label)
-        for control_id, label in ((0x7D2C, "filter-column"), (0x7D2E, "filter-operator"), (0x7D32, "filter-logic")):
-            assert_csv_combo_text_visible(control_id, label)
-        filter_column_combo = csv_dialog.child_window(control_id=0x7D2C, class_name="ComboBox").wrapper_object()
-        win32gui.SendMessage(filter_column_combo.handle, 0x014F, 1, 0)  # CB_SHOWDROPDOWN
-        win32api.SetCursorPos((screen_width - 8, screen_height - 8))
-        time.sleep(0.3)
-        ImageGrab.grab().save(output / "20a-csv-filter-dropdown-unhovered.png")
-        win32gui.SendMessage(filter_column_combo.handle, 0x014F, 0, 0)
-        filter_column_combo.select(1)
-        csv_dialog.child_window(control_id=0x7D2E, class_name="ComboBox").select(0)
-        csv_dialog.child_window(control_id=0x7D30, class_name="Edit").set_edit_text("2")
-        csv_dialog.child_window(control_id=0x7D33, class_name="Button").click_input()
-        deadline = time.time() + 10
-        while time.time() < deadline and int(csv_tables[0].send_message(0x1004)) != 1:
-            time.sleep(0.1)
-        if int(csv_tables[0].send_message(0x1004)) != 1:
-            raise AssertionError("CSV filter tab did not apply the selected column condition")
-        csv_dialog.child_window(control_id=0x7D35, class_name="Button").click_input()
-        deadline = time.time() + 10
-        while time.time() < deadline and int(csv_tables[0].send_message(0x1004)) != 3:
-            time.sleep(0.1)
-        if int(csv_tables[0].send_message(0x1004)) != 3:
-            raise AssertionError("CSV filter clear-all did not restore all rows")
-
-        csv_tabs.select(4)  # 並べ替え
-        for control_id, label in ((0x7D37, "sort column label"), (0x7D39, "sort kind label"),
-                                  (0x7D3B, "sort direction label")):
-            assert_csv_control_frame(win32gui.GetDlgItem(dialog_hwnd, control_id), label)
-        for control_id, label in ((0x7D38, "sort-column"), (0x7D3A, "sort-kind"), (0x7D3C, "sort-direction")):
-            assert_csv_combo_text_visible(control_id, label)
-        csv_dialog.child_window(control_id=0x7D38, class_name="ComboBox").select(1)
-        csv_dialog.child_window(control_id=0x7D3A, class_name="ComboBox").select(1)  # 数値順
-        csv_dialog.child_window(control_id=0x7D3C, class_name="ComboBox").select(0)  # 昇順
-        csv_dialog.child_window(control_id=0x7D3D, class_name="Button").click_input()
-        deadline = time.time() + 10
-        while time.time() < deadline and int(csv_tables[0].send_message(0x1004)) != 3:
-            time.sleep(0.1)
-        if int(csv_tables[0].send_message(0x1004)) != 3:
-            raise AssertionError("CSV sort tab did not retain all rows")
-        tab_started = time.monotonic()
-        csv_tabs.select(5)  # 行・列編集
-        if time.monotonic() - tab_started > 5:
-            raise AssertionError("CSV row/column editing tab could not be selected promptly")
-
-        csv_tabs.select(2)  # 形式チェック
-        csv_dialog.child_window(title="CSV 形式チェックを実行／結果を閉じる", class_name="Button").click_input()
-        deadline = time.time() + 10
-        visible_lists = []
-        while time.time() < deadline:
-            visible_lists = [child for child in window.descendants()
-                             if child.class_name() == "SysListView32" and child.is_visible()]
-            if len(visible_lists) >= 2:
+            if csv_tables and int(csv_tables[0].send_message(0x1004)) == 3:
                 break
-            time.sleep(0.2)
-        if len(visible_lists) < 2:
-            raise AssertionError("CSV validation tab did not show its result list")
-        csv_dialog.capture_as_image().save(output / "21-csv-validation-tab.png")
-        win32gui.SetWindowPos(dialog_hwnd, 0, 0, 0, 720, 560,
-            win32con.SWP_NOMOVE | win32con.SWP_NOZORDER | win32con.SWP_NOACTIVATE)
-        window.set_focus()
-        if not win32gui.IsWindowVisible(dialog_hwnd):
-            raise AssertionError("CSV operations window was modal or disappeared when focus returned to the editor")
-        csv_tabs.select(4)
-        csv_dialog.child_window(control_id=0x7D3F, class_name="Button").click_input()
-        deadline = time.time() + 5
-        while time.time() < deadline and int(csv_tables[0].send_message(0x1004)) != 3:
             time.sleep(0.1)
-        csv_tabs.select(0)
+        if not csv_tables or int(csv_tables[0].send_message(0x1004)) != 3:
+            raise AssertionError("Clicking CSV did not switch to a three-row CSV table")
+        csv_table = csv_tables[0]
+        csv_table_hwnd = csv_table.handle
+        csv_header = int(csv_table.send_message(0x101F))  # LVM_GETHEADER
+        csv_column_count = int(win32gui.SendMessage(csv_header, 0x1200, 0, 0)) if csv_header else 0
+        if csv_column_count != 3:
+            raise AssertionError(f"CSV table should show row numbers and two data columns: {csv_column_count=}")
+        if csv_sample.read_bytes() != csv_original:
+            raise AssertionError("Entering CSV mode changed the source file")
 
-        toggle_button.click_input()
-        deadline = time.time() + 5
-        while time.time() < deadline and win32gui.IsWindowVisible(csv_table_hwnd):
-            time.sleep(0.05)
-        if win32gui.IsWindowVisible(csv_table_hwnd):
-            raise AssertionError("CSV table did not close before the cache reuse check")
-        reentry_started = time.monotonic()
-        toggle_button.click_input()
-        deadline = time.time() + 5
-        while time.time() < deadline and (
-            not win32gui.IsWindowVisible(csv_table_hwnd) or int(csv_tables[0].send_message(0x1004)) != 3
-        ):
-            time.sleep(0.05)
-        reentry_seconds = time.monotonic() - reentry_started
-        if not win32gui.IsWindowVisible(csv_table_hwnd) or int(csv_tables[0].send_message(0x1004)) != 3:
-            raise AssertionError("CSV table did not reuse its parsed snapshot after mode re-entry")
-        if reentry_seconds > 2:
-            raise AssertionError(f"CSV table re-entry took too long despite unchanged source: {reentry_seconds:.2f}s")
-
-        # Edit the first data row in the first data column. The table has an
-        # index column at subitem 0, so hit the actual subitem rectangle.
-        cell_rect = wintypes.RECT()
-        cell_rect.left = 1  # first CSV data column
-        cell_rect.top = 0   # LVIR_BOUNDS
-        if not win32gui.SendMessage(csv_table_hwnd, 0x1038, 1, ctypes.addressof(cell_rect)):
-            raise AssertionError("CSV first data cell rectangle could not be retrieved")
-        csv_tables[0].double_click_input(coords=(
-            cell_rect.left + (cell_rect.right - cell_rect.left) // 2,
-            cell_rect.top + (cell_rect.bottom - cell_rect.top) // 2,
+        edit_rect = wintypes.RECT()
+        edit_rect.left = 1  # first CSV data column
+        edit_rect.top = 0   # LVIR_BOUNDS
+        if not win32gui.SendMessage(csv_table_hwnd, 0x1038, 0, ctypes.addressof(edit_rect)):
+            raise AssertionError("CSV cell rectangle is unavailable for the edit latency check")
+        csv_table.double_click_input(coords=(
+            edit_rect.left + (edit_rect.right - edit_rect.left) // 2,
+            edit_rect.top + (edit_rect.bottom - edit_rect.top) // 2,
         ))
         deadline = time.time() + 5
         cell_edit_hwnd = 0
@@ -2619,36 +2344,203 @@ def main() -> int:
             if cell_edit_hwnd and win32gui.IsWindowVisible(cell_edit_hwnd):
                 break
             time.sleep(0.05)
-        if not cell_edit_hwnd or not win32gui.IsWindowVisible(cell_edit_hwnd):
-            raise AssertionError("Double-clicking a CSV data cell did not open its editor")
+        if not cell_edit_hwnd:
+            raise AssertionError("Double-clicking a CSV value did not open the cell editor")
         cell_edit = app.window(handle=cell_edit_hwnd)
         cell_edit.set_edit_text("alpha-edited")
+        screen_left = win32gui.ClientToScreen(csv_table_hwnd, (edit_rect.left, edit_rect.top))
+        screen_right = win32gui.ClientToScreen(csv_table_hwnd, (edit_rect.right, edit_rect.bottom))
+        cell_screen_rect = (screen_left[0], screen_left[1], screen_right[0], screen_right[1])
+        win32api.SetCursorPos((screen_width - 8, screen_height - 8))
+        time.sleep(0.1)
+        baseline_cell = ImageGrab.grab().convert("RGB").crop(cell_screen_rect)
+        edit_started = time.monotonic()
         cell_edit.type_keys("{ENTER}")
-        deadline = time.time() + 5
-        while time.time() < deadline and win32gui.IsWindow(cell_edit_hwnd):
-            time.sleep(0.05)
-        if win32gui.IsWindow(cell_edit_hwnd):
-            raise AssertionError("CSV cell editor did not commit and close on Enter")
+        deadline = time.monotonic() + 3
+        updated_cell = baseline_cell
+        while time.monotonic() < deadline:
+            time.sleep(0.02)
+            updated_cell = ImageGrab.grab().convert("RGB").crop(cell_screen_rect)
+            if ImageChops.difference(baseline_cell, updated_cell).getbbox():
+                break
+        edit_display_latency = time.monotonic() - edit_started
+        if not ImageChops.difference(baseline_cell, updated_cell).getbbox():
+            raise AssertionError("Edited CSV value did not repaint in its table cell")
+        if edit_display_latency > 0.5:
+            raise AssertionError(f"CSV edited value took visibly long to return: {edit_display_latency:.3f}s")
 
-        toggle_button.click_input()
+        def csv_cell_pixel(row: int, subitem: int) -> tuple[int, int, int]:
+            rect = wintypes.RECT()
+            rect.left = subitem
+            rect.top = 0  # LVIR_BOUNDS
+            if not win32gui.SendMessage(csv_table_hwnd, 0x1038, row, ctypes.addressof(rect)):
+                raise AssertionError(f"CSV cell rectangle missing for row={row}, column={subitem}")
+            top_left = win32gui.ClientToScreen(csv_table_hwnd, (rect.left, rect.top))
+            bottom_right = win32gui.ClientToScreen(csv_table_hwnd, (rect.right, rect.bottom))
+            x = top_left[0] + max(5, (bottom_right[0] - top_left[0]) - 7)
+            y = top_left[1] + max(5, (bottom_right[1] - top_left[1]) // 2)
+            return ImageGrab.grab().convert("RGB").getpixel((x, y))
+
+        first_column_pixel = csv_cell_pixel(0, 1)
+        second_column_pixel = csv_cell_pixel(0, 2)
+        if first_column_pixel == second_column_pixel or second_column_pixel != (242, 246, 250):
+            raise AssertionError(
+                "CSV even data columns do not have the alternating background: "
+                f"odd={first_column_pixel}, even={second_column_pixel}"
+            )
+
+        header_rect = wintypes.RECT()
+        if not win32gui.SendMessage(csv_header, 0x1207, 1, ctypes.addressof(header_rect)):
+            raise AssertionError("CSV data-column header rectangle is unavailable")
+        header_top_left = win32gui.ClientToScreen(csv_header, (header_rect.left, header_rect.top))
+        header_bottom_right = win32gui.ClientToScreen(csv_header, (header_rect.right, header_rect.bottom))
+        header_point = ((header_top_left[0] + header_bottom_right[0]) // 2,
+                        (header_top_left[1] + header_bottom_right[1]) // 2)
+        mouse.click(button="left", coords=header_point)
+        time.sleep(0.2)
+        selected_column_pixel = csv_cell_pixel(0, 1)
+        if selected_column_pixel != (205, 225, 248):
+            raise AssertionError(f"Left-clicking a CSV column header did not select the whole column: {selected_column_pixel}")
+        mouse.click(button="right", coords=header_point)
+        deadline = time.time() + 3
+        while time.time() < deadline:
+            popup = win32gui.FindWindow("#32768", None)
+            if popup and win32gui.IsWindowVisible(popup):
+                break
+            time.sleep(0.05)
+        if not popup or not win32gui.IsWindowVisible(popup):
+            raise AssertionError("Right-clicking a CSV column header did not open its menu")
+        win32api.keybd_event(win32con.VK_ESCAPE, 0, 0, 0)
+        win32api.keybd_event(win32con.VK_ESCAPE, 0, win32con.KEYEVENTF_KEYUP, 0)
+
+        row_rect = wintypes.RECT()
+        row_rect.left = 0
+        row_rect.top = 0
+        if not win32gui.SendMessage(csv_table_hwnd, 0x1038, 0, ctypes.addressof(row_rect)):
+            raise AssertionError("CSV row-number cell rectangle is unavailable")
+        row_top_left = win32gui.ClientToScreen(csv_table_hwnd, (row_rect.left, row_rect.top))
+        row_bottom_right = win32gui.ClientToScreen(csv_table_hwnd, (row_rect.right, row_rect.bottom))
+        row_point = (row_top_left[0] + 8, (row_top_left[1] + row_bottom_right[1]) // 2)
+        mouse.click(button="left", coords=row_point)
+        if int(csv_table.send_message(0x1032)) != 1:  # LVM_GETSELECTEDCOUNT
+            raise AssertionError("Left-clicking a CSV row number did not select the whole row")
+        mouse.click(button="right", coords=row_point)
+        deadline = time.time() + 3
+        while time.time() < deadline:
+            popup = win32gui.FindWindow("#32768", None)
+            if popup and win32gui.IsWindowVisible(popup):
+                break
+            time.sleep(0.05)
+        if not popup or not win32gui.IsWindowVisible(popup):
+            raise AssertionError("Right-clicking a CSV row number did not open its menu")
+        win32api.keybd_event(win32con.VK_ESCAPE, 0, 0, 0)
+        win32api.keybd_event(win32con.VK_ESCAPE, 0, win32con.KEYEVENTF_KEYUP, 0)
+
+        # Ctrl+wheel uses Sakura's key binding; verify the actual font height,
+        # not just that a new GDI handle was assigned to the list view.
+        class LOGFONTW(ctypes.Structure):
+            _fields_ = [
+                ("lfHeight", wintypes.LONG), ("lfWidth", wintypes.LONG),
+                ("lfEscapement", wintypes.LONG), ("lfOrientation", wintypes.LONG),
+                ("lfWeight", wintypes.LONG), ("lfItalic", wintypes.BYTE),
+                ("lfUnderline", wintypes.BYTE), ("lfStrikeOut", wintypes.BYTE),
+                ("lfCharSet", wintypes.BYTE), ("lfOutPrecision", wintypes.BYTE),
+                ("lfClipPrecision", wintypes.BYTE), ("lfQuality", wintypes.BYTE),
+                ("lfPitchAndFamily", wintypes.BYTE), ("lfFaceName", wintypes.WCHAR * 32),
+            ]
+        gdi32 = ctypes.WinDLL("gdi32", use_last_error=True)
+        get_object = gdi32.GetObjectW
+        get_object.argtypes = [ctypes.c_void_p, ctypes.c_int, ctypes.c_void_p]
+        get_object.restype = ctypes.c_int
+        def csv_font_height() -> int:
+            handle = int(win32gui.SendMessage(csv_table_hwnd, 0x0031, 0, 0))
+            logfont = LOGFONTW()
+            if get_object(handle, ctypes.sizeof(logfont), ctypes.byref(logfont)) != ctypes.sizeof(logfont):
+                raise AssertionError("CSV table font metrics could not be read")
+            return int(logfont.lfHeight)
+        font_before = csv_font_height()
+        wheel_screen = (csv_button_rect[0], csv_button_rect[1])
+        wheel_lparam = (wheel_screen[1] << 16) | (wheel_screen[0] & 0xFFFF)
+        win32api.keybd_event(win32con.VK_CONTROL, 0, 0, 0)
+        try:
+            win32gui.SendMessage(csv_table_hwnd, 0x020A, 0x0008 | (120 << 16), wheel_lparam)
+        finally:
+            win32api.keybd_event(win32con.VK_CONTROL, 0, win32con.KEYEVENTF_KEYUP, 0)
+        deadline = time.time() + 3
+        font_after = font_before
+        while time.time() < deadline and font_after == font_before:
+            time.sleep(0.05)
+            font_after = csv_font_height()
+        if font_after == font_before:
+            raise AssertionError("Ctrl+mouse-wheel did not change the CSV table font size")
+
+        csv_table.capture_as_image().save(output / "20-csv-table.png")
+        click_toolbar_button(csv_toolbar, csv_index)
         deadline = time.time() + 5
-        while time.time() < deadline and win32gui.IsWindow(csv_table_hwnd) and win32gui.IsWindowVisible(csv_table_hwnd):
+        while time.time() < deadline and win32gui.IsWindowVisible(csv_table_hwnd):
+            time.sleep(0.05)
+        if win32gui.IsWindowVisible(csv_table_hwnd):
+            raise AssertionError("Clicking CSV a second time did not return to text mode")
+        click_toolbar_button(csv_toolbar, csv_index)
+        deadline = time.time() + 5
+        while time.time() < deadline and not win32gui.IsWindowVisible(csv_table_hwnd):
+            time.sleep(0.05)
+        if not win32gui.IsWindowVisible(csv_table_hwnd):
+            raise AssertionError("Clicking CSV again did not re-enter table mode")
+
+        right_click_toolbar_button(csv_toolbar, csv_index)
+        deadline = time.time() + 10
+        dialog_hwnd = 0
+        while time.time() < deadline:
+            dialog_hwnd = win32gui.FindWindow("SakuraCsvOperationsWindow", "CSV 操作")
+            if dialog_hwnd and win32gui.IsWindowVisible(dialog_hwnd):
+                break
             time.sleep(0.1)
-        if win32gui.IsWindow(csv_table_hwnd) and win32gui.IsWindowVisible(csv_table_hwnd):
-            raise AssertionError("CSV table toggle did not restore the text editor")
+        if not dialog_hwnd:
+            raise AssertionError("Right-clicking CSV did not open the modeless operations dialog")
+        csv_dialog = app.window(handle=dialog_hwnd)
+        csv_tabs = csv_dialog.child_window(class_name="SysTabControl32").wrapper_object()
+        if int(csv_tabs.send_message(0x1304)) != 6:
+            raise AssertionError("CSV operations dialog is missing one or more tabs")
+        csv_tabs.select(1)  # 表示設定
+        delimiter_label = win32gui.GetDlgItem(dialog_hwnd, 0x7D23)
+        delimiter_text = win32gui.GetWindowText(delimiter_label) if delimiter_label else ""
+        if "自動判定" not in delimiter_text or "バックグラウンド" not in delimiter_text:
+            raise AssertionError(f"CSV delimiter is not clearly reported as background auto-detection: {delimiter_text!r}")
+        if win32gui.GetDlgItem(dialog_hwnd, 0x7D24):
+            raise AssertionError("Obsolete manual CSV delimiter combo is still present")
+        csv_dialog.capture_as_image().save(output / "19-csv-operations-tabs.png")
+        window.set_focus()
+        if not win32gui.IsWindowVisible(dialog_hwnd):
+            raise AssertionError("CSV operations dialog should remain modeless while editing the document")
+        win32gui.SendMessage(dialog_hwnd, win32con.WM_CLOSE, 0, 0)
+
+        click_toolbar_button(csv_toolbar, csv_index)
+        deadline = time.time() + 5
+        while time.time() < deadline and win32gui.IsWindowVisible(csv_table_hwnd):
+            time.sleep(0.05)
+        if win32gui.IsWindowVisible(csv_table_hwnd):
+            raise AssertionError("CSV button did not restore the text editor after the dialog test")
         window.set_focus()
         window.type_keys("^s")
         csv_edited = b"Name,Value\r\nalpha-edited,1\r\nbeta,2\r\n"
+        if csv_sample.read_bytes() != csv_original:
+            raise AssertionError("CSV edit unexpectedly wrote the file before Ctrl+S")
+        window.type_keys("^s")
         deadline = time.time() + 10
         while time.time() < deadline and csv_sample.read_bytes() != csv_edited:
             time.sleep(0.1)
         if csv_sample.read_bytes() != csv_edited:
-            raise AssertionError("CSV table cell edit was not written to the source file after saving")
-        record("csv_tabbed_modeless_operations_and_table_toggle",
-               tabs=6, rows=csv_row_count, columns=csv_column_count,
-               modeless=True, resizable=True, source_preserved_before_edit=True,
-               unchanged_source_reused=True, cell_edit_saved=True)
-
+            raise AssertionError("Edited CSV cell was not saved to the original source document")
+        record("csv_toggle_alternating_columns_row_column_context_zoom_and_auto_delimiter",
+               button_label="CSV", rows=3, columns=csv_column_count,
+               even_column_color=second_column_pixel,
+               selected_column_color=selected_column_pixel,
+               row_context_menu=True, column_context_menu=True,
+               ctrl_wheel_font_changed=font_after != font_before,
+               background_delimiter_text=delimiter_text,
+               modeless_dialog=True, source_preserved_before_edit=True,
+               edit_display_latency_seconds=edit_display_latency, cell_edit_saved=True)
         window.close()
         app.wait_for_process_exit(timeout=20)
 

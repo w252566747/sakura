@@ -71,9 +71,21 @@ int main() {
   assert(patched.snapshot->Text() == L"left,right\r\nONE,two\r\n");
   assert(patched.snapshot->Parsed().records.size() == 2);
 
+  ParseOptions autoComma;
+  autoComma.autoDetectDelimiter = true;
+  service.Schedule(41, 11, L"a,b\r\n1,2\r\n", autoComma, receive, true);
+  TableParseResult autoSource = waitForResult();
+  assert(!autoSource.failed && autoSource.snapshot && autoSource.snapshot->Options().delimiter == L',');
+  TextEditPatch fastPatch{7, 1, L"22", true};
+  service.SchedulePatchedFromSnapshot(41, 12, autoSource.snapshot, fastPatch, autoComma, receive, true);
+  TableParseResult fastPatched = waitForResult();
+  assert(!fastPatched.failed && fastPatched.snapshot);
+  assert(fastPatched.snapshot->Text() == L"a,b\r\n1,22\r\n");
+  assert(fastPatched.snapshot->Parsed().records.size() == 2);
+
   ParseOptions automatic;
   automatic.autoDetectDelimiter = true;
-  service.Schedule(41, 11, L"a\tb\r\n1\t2\r\n", automatic, receive, true);
+  service.Schedule(41, 13, L"a\tb\r\n1\t2\r\n", automatic, receive, true);
   TableParseResult detected = waitForResult();
   assert(!detected.failed && detected.snapshot);
   assert(detected.snapshot->Options().delimiter == L'\t');

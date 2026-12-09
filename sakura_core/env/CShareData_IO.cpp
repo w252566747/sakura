@@ -150,6 +150,23 @@ bool CShareData_IO::ShareData_IO_2( bool bRead )
 			enhancementtoolbar::SetVisible(enhancementtoolbar::Group::MarkerNavigationButtons,
 				enhancementtoolbar::IsVisible(enhancementtoolbar::Group::MarkerNavigation));
 		}
+		unsigned csvTableVisibilityVersion = 0;
+		std::wstring csvTableVisibilityVersionText;
+		if (cProfile.GetProfileData(L"EnhancementToolbar", L"CSVTableVisibilityVersion",
+			csvTableVisibilityVersionText)) {
+			try {
+				std::size_t parsedLength = 0;
+				const auto parsedVersion = std::stoul(csvTableVisibilityVersionText, &parsedLength);
+				if (parsedLength == csvTableVisibilityVersionText.size())
+					csvTableVisibilityVersion = static_cast<unsigned>(parsedVersion);
+			} catch (...) { }
+		}
+		if (enhancementtoolbar::NeedsCSVTableVisibilityMigration(csvTableVisibilityVersion)) {
+			// Older profiles predate the CSV toolbar button and therefore have no
+			// visibility bit for it. Make it visible once, while preserving the
+			// user's choice on all later launches.
+			enhancementtoolbar::SetVisible(enhancementtoolbar::Group::CSVTable, true);
+		}
 		std::wstring enhancementFeatureMask;
 		if (cProfile.GetProfileData(L"EnhancementFeatures", L"EnabledMask", enhancementFeatureMask)) {
 			try {
@@ -346,6 +363,8 @@ bool CShareData_IO::ShareData_IO_2( bool bRead )
 			std::to_wstring(enhancementtoolbar::GetVisibilityMask()));
 		cProfile.SetProfileData(L"EnhancementToolbar", L"MarkerNavigationVisibilityVersion",
 			std::to_wstring(enhancementtoolbar::MARKER_NAVIGATION_VISIBILITY_VERSION));
+		cProfile.SetProfileData(L"EnhancementToolbar", L"CSVTableVisibilityVersion",
+			std::to_wstring(enhancementtoolbar::CSV_TABLE_VISIBILITY_VERSION));
 		cProfile.SetProfileData(L"EnhancementFeatures", L"EnabledMask",
 			std::to_wstring(enhancementtoolbar::GetEnabledMask()));
 		cProfile.SetProfileData(L"EnhancementFeatures", L"DefaultsVersion",

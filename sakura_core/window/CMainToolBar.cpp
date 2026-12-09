@@ -1333,7 +1333,7 @@ void CMainToolBar::RefreshCurlSyntaxControl()
 		labels.push_back(L'\0');
 		labels.append(L"\u2009フィルター");
 		labels.push_back(L'\0');
-		labels.append(L"CSV表示");
+		labels.append(L"CSV");
 		labels.push_back(L'\0');
 		labels.append(L"前へ");
 		labels.push_back(L'\0');
@@ -1467,7 +1467,7 @@ void CMainToolBar::ShowEnhancementToolbarMenu(POINT clientPoint)
 	addItem(TOOLBAR_MENU_RAINBOW, enhancementtoolbar::Group::RainbowBracket, L"括弧色を表示");
 	addItem(TOOLBAR_MENU_CODEFOLD, enhancementtoolbar::Group::CodeFolding, L"折りたたみを表示");
 	addItem(TOOLBAR_MENU_FILTER, enhancementtoolbar::Group::RealtimeFilter, L"フィルターを表示");
-	addItem(TOOLBAR_MENU_CSV_TABLE, enhancementtoolbar::Group::CSVTable, L"CSV表示を表示");
+	addItem(TOOLBAR_MENU_CSV_TABLE, enhancementtoolbar::Group::CSVTable, L"CSVを表示");
 	::AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
 	addItem(TOOLBAR_MENU_MARKER_NAVIGATION, enhancementtoolbar::Group::MarkerNavigationButtons,
 		L"前へ／次へを表示");

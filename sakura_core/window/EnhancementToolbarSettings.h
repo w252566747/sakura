@@ -23,10 +23,16 @@ namespace enhancementtoolbar {
 	inline constexpr unsigned RAINBOW_BRACKET_DEFAULTS_VERSION = 5;
 	inline constexpr unsigned DEFAULTS_VERSION = RAINBOW_BRACKET_DEFAULTS_VERSION;
 	inline constexpr unsigned MARKER_NAVIGATION_VISIBILITY_VERSION = 1;
+	inline constexpr unsigned CSV_TABLE_VISIBILITY_VERSION = 1;
 
 	inline constexpr bool NeedsMarkerNavigationVisibilityMigration(unsigned version) noexcept
 	{
 		return version < MARKER_NAVIGATION_VISIBILITY_VERSION;
+	}
+
+	inline constexpr bool NeedsCSVTableVisibilityMigration(unsigned version) noexcept
+	{
+		return version < CSV_TABLE_VISIBILITY_VERSION;
 	}
 
 	inline constexpr bool NeedsCodeFoldingDefaultMigration(unsigned version) noexcept

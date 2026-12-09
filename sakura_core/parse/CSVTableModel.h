@@ -17,12 +17,22 @@
 #include <vector>
 
 namespace csvtable {
+	struct TextEditPatch;
+
 	class CSVTableSnapshot final {
 	public:
 		static std::shared_ptr<const CSVTableSnapshot> Create(
 			std::wstring text,
 			ParseOptions options = {},
 			std::uint64_t documentVersion = 0,
+			const std::function<bool()>& isCancelled = {});
+		// Rebuilds only the edited logical record when the patch is confined to
+		// one well-formed record and the delimiter remains unchanged.
+		static std::shared_ptr<const CSVTableSnapshot> CreatePatched(
+			std::shared_ptr<const CSVTableSnapshot> source,
+			const TextEditPatch& patch,
+			ParseOptions options,
+			std::uint64_t documentVersion,
 			const std::function<bool()>& isCancelled = {});
 
 		std::wstring_view Text() const noexcept { return m_text; }
@@ -33,6 +43,8 @@ namespace csvtable {
 	private:
 		CSVTableSnapshot(std::wstring text, ParseOptions options, std::uint64_t documentVersion,
 			const std::function<bool()>& isCancelled);
+		CSVTableSnapshot(std::wstring text, ParseOptions options, std::uint64_t documentVersion,
+			ParseResult parsed);
 
 		std::wstring m_text;
 		ParseOptions m_options;

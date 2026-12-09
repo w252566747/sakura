@@ -29,12 +29,26 @@ def main() -> None:
     assert "m_bCSVAutoDetectDelimiter = true;" in dialog_source
     assert "CDDS_ITEMPREPAINT | CDDS_SUBITEM" in dialog_source
     assert "((subItem - 1) % 2) == 1" in dialog_source
+    assert "m_nCSVSelectedColumn = headerClick->iItem;" in dialog_source
+    header_click = dialog_source.split("pnmh->code == HDN_ITEMCLICKW", 1)[1].split(
+        "if (m_hwndCurlSyntaxErrorList", 1)[0]
+    assert "ListView_SetItemState(m_hwndCSVTable, -1, 0, LVIS_SELECTED | LVIS_FOCUSED);" in header_click
+    assert "ScheduleCSVTableQuery();" not in header_click
+    assert "m_nCSVSelectedColumn > 0" in dialog_source
+    assert "CSVTableSnapshot::CreatePatched" in (ROOT / "sakura_core/parse/CSVTableParseService.cpp").read_text(encoding="utf-8-sig")
     assert "ScheduleCSVTablePatchedSnapshot(patch, dataRow, dataColumn, value)" in dialog_source
     assert "m_strCSVOptimisticCellValue = std::move(value)" in dialog_source
     assert "m_nCSVOptimisticSourceRow" in dialog_source
+    assert "PopulateCSVTableColumns(previousRowCount == m_csvTableModel->RowCount())" in dialog_source
+    assert "if (sameSchema)" in dialog_source
     assert "LVS_EX_FULLROWSELECT" in dialog_source
     assert "ShowCSVTableContextMenu(screenPoint, activate->iItem, activate->iSubItem)" in dialog_source
     assert "CSVTableProc" in dialog_source
+    csv_proc = dialog_source.split("LRESULT CALLBACK CEditWnd::CSVTableProc", 1)[1].split(
+        "LRESULT CALLBACK CEditWnd::CSVCellEditProc", 1)[0]
+    assert "LOWORD(wParam) & MK_CONTROL" in csv_proc
+    assert "IDT_CSV_FONT_SYNC" in csv_proc
+    assert "void CEditWnd::UpdateCSVTableFont()" in dialog_source
     assert "!m_bCSVFastTableEditInProgress" in dialog_source
     assert "SetBkColor(dc, ::GetSysColor(COLOR_WINDOW))" in dialog_source
     menu_source = (ROOT / "sakura_core/env/CShareData_IO.cpp").read_text(encoding="utf-8-sig")
@@ -42,8 +56,8 @@ def main() -> None:
     assert "const int removeCount = end - start;" in menu_source
     toolbar_source = (ROOT / "sakura_core/window/CMainToolBar.cpp").read_text(encoding="utf-8-sig")
     assert 'labels.append(L"\\u2009フィルター")' in toolbar_source
-    assert 'labels.append(L"CSV表示")' in toolbar_source
-    assert toolbar_source.index('labels.append(L"\\u2009フィルター")') < toolbar_source.index('labels.append(L"CSV表示")')
+    assert 'labels.append(L"CSV")' in toolbar_source
+    assert toolbar_source.index('labels.append(L"\\u2009フィルター")') < toolbar_source.index('labels.append(L"CSV")')
     assert "buttons[5].idCommand = CSV_TABLE_BUTTON" in toolbar_source
     assert "SchedulePatchedFromSnapshot" in (ROOT / "sakura_core/parse/CSVTableParseService.cpp").read_text(encoding="utf-8-sig")
     assert "pcMenu->m_cMainMenuTbl[nIdxStr].m_nFunc == F_CSV_TOPMENU" in dialog_source
@@ -78,6 +92,22 @@ int main() {
   CSVTableModel editedModel(editedSnapshot, true);
   assert(editedModel.CellText(0, 1) == L"A, one, revised");
   assert(edited.find(L"\r\n2,B,12") != std::wstring::npos);
+
+  ParseOptions automatic;
+  automatic.autoDetectDelimiter = true;
+  auto automaticSource = CSVTableSnapshot::Create(text, automatic, 73);
+  CSVTableModel automaticModel(automaticSource, true);
+  auto multilinePatch = automaticModel.PrepareCellEdit(0, 1, L"first line\nsecond line");
+  auto patchedSnapshot = CSVTableSnapshot::CreatePatched(automaticSource, multilinePatch, automatic, 74);
+  assert(patchedSnapshot && patchedSnapshot->DocumentVersion() == 74);
+  CSVTableModel patchedModel(patchedSnapshot, true);
+  assert(patchedModel.RowCount() == 2 && patchedModel.CellText(0, 1) == L"first line\nsecond line");
+  assert(patchedModel.FirstPhysicalLine(1) == automaticModel.FirstPhysicalLine(1) + 1);
+  auto fullReparse = CSVTableSnapshot::Create(std::wstring(patchedSnapshot->Text()), automatic, 74);
+  CSVTableModel fullModel(fullReparse, true);
+  assert(fullReparse->Parsed().records.size() == patchedSnapshot->Parsed().records.size());
+  assert(fullReparse->Parsed().fields.size() == patchedSnapshot->Parsed().fields.size());
+  assert(fullModel.CellText(1, 2) == patchedModel.CellText(1, 2));
 
   const auto append = model.PrepareAppendRow({L"3", L"C", L"0"});
   const auto appended = Apply(text, append);

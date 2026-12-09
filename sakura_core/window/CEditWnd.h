@@ -78,6 +78,7 @@ struct DLLSHAREDATA;
 #define IDT_FIRST_IDLE	458
 #define IDT_CURL_SYNTAX	459
 #define IDT_CSV_SELECTION_STATS 460
+#define IDT_CSV_FONT_SYNC 461
 #define IDT_REALTIME_FILTER_SCAN 462
 #define IDT_CSV_TABLE_SNAPSHOT 463
 #define IDT_SYSMENU		1357
@@ -424,7 +425,8 @@ public:
 	void UpdateCSVSortIndicator();
 	void GoToCSVValidationDiagnostic(std::size_t textOffset);
 	void UpdateCSVTableLayout();
-	void PopulateCSVTableColumns();
+	void UpdateCSVTableFont();
+	void PopulateCSVTableColumns(bool preserveExistingRows = false);
 	void BeginCSVCellEdit(int row, int column);
 	void FinishCSVCellEdit(bool commit);
 	bool CSVOffsetToLogicPoint(std::size_t offset, CLogicPoint* point) const;
@@ -555,6 +557,7 @@ private:
 	bool m_bCSVTableViewOrderIdentity = true;
 	std::uint64_t m_uCSVQueryGeneration = 0;
 	HWND m_hwndCSVTable = nullptr;
+	FontHolder m_hCSVTableFont = nullptr;
 	HWND m_hwndCSVOperationsDialog = nullptr;
 	HWND m_hwndCSVCellEdit = nullptr;
 	std::uintptr_t m_uCSVTableSnapshotDocumentIdentity = 0;

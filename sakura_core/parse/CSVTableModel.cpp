@@ -12,12 +12,32 @@
 #include <cmath>
 #include <cwchar>
 #include <cwctype>
+#include <limits>
 #include <optional>
 #include <regex>
 #include <tuple>
 #include <utility>
 
 namespace csvtable {
+namespace {
+std::optional<std::size_t> ShiftOffset(std::size_t offset, std::ptrdiff_t delta)
+{
+	if (delta < 0) {
+		const auto amount = static_cast<std::size_t>(-(delta + 1)) + 1;
+		if (offset < amount) return std::nullopt;
+		return offset - amount;
+	}
+	const auto amount = static_cast<std::size_t>(delta);
+	if (offset > std::numeric_limits<std::size_t>::max() - amount) return std::nullopt;
+	return offset + amount;
+}
+
+std::optional<std::size_t> ShiftLine(std::size_t line, std::ptrdiff_t delta)
+{
+	return ShiftOffset(line, delta);
+}
+}
+
 CSVTableSnapshot::CSVTableSnapshot(std::wstring text, ParseOptions options, std::uint64_t documentVersion,
 	const std::function<bool()>& isCancelled)
 	: m_text(std::move(text))
@@ -26,6 +46,15 @@ CSVTableSnapshot::CSVTableSnapshot(std::wstring text, ParseOptions options, std:
 {
 	if (m_options.autoDetectDelimiter) m_options.delimiter = DetectDelimiter(m_text);
 	m_parsed = Parse(m_text, m_options, isCancelled);
+}
+
+CSVTableSnapshot::CSVTableSnapshot(std::wstring text, ParseOptions options, std::uint64_t documentVersion,
+	ParseResult parsed)
+	: m_text(std::move(text))
+	, m_options(options)
+	, m_documentVersion(documentVersion)
+	, m_parsed(std::move(parsed))
+{
 }
 
 std::shared_ptr<const CSVTableSnapshot> CSVTableSnapshot::Create(
@@ -37,6 +66,129 @@ std::shared_ptr<const CSVTableSnapshot> CSVTableSnapshot::Create(
 	auto snapshot = std::shared_ptr<const CSVTableSnapshot>(
 		new CSVTableSnapshot(std::move(text), options, documentVersion, isCancelled));
 	return snapshot->Parsed().cancelled ? nullptr : snapshot;
+}
+
+std::shared_ptr<const CSVTableSnapshot> CSVTableSnapshot::CreatePatched(
+	std::shared_ptr<const CSVTableSnapshot> source,
+	const TextEditPatch& patch,
+	ParseOptions options,
+	std::uint64_t documentVersion,
+	const std::function<bool()>& isCancelled)
+{
+	if (!source || !patch.valid || patch.begin > source->Text().size() ||
+		patch.deleteLength > source->Text().size() - patch.begin) return {};
+	std::wstring text(source->Text());
+	text.replace(patch.begin, patch.deleteLength, patch.replacement);
+	const wchar_t delimiter = options.autoDetectDelimiter ? DetectDelimiter(text) : options.delimiter;
+	options.delimiter = delimiter;
+	const ParseOptions previousOptions = source->Options();
+	if (delimiter != previousOptions.delimiter || options.autoDetectDelimiter != previousOptions.autoDetectDelimiter ||
+		(!options.autoDetectDelimiter && options.delimiter != previousOptions.delimiter)) {
+		return Create(std::move(text), options, documentVersion, isCancelled);
+	}
+	if (isCancelled && isCancelled()) return {};
+
+	const auto& oldParsed = source->Parsed();
+	const std::size_t patchEnd = patch.begin + patch.deleteLength;
+	std::size_t recordIndex = oldParsed.records.size();
+	for (std::size_t index = 0; index < oldParsed.records.size(); ++index) {
+		const Record& record = oldParsed.records[index];
+		const std::size_t recordEnd = record.rawBegin + record.rawLength;
+		if (patch.begin >= record.rawBegin && patchEnd <= recordEnd &&
+			(patch.begin < recordEnd || (record.rawLength == 0 && patch.begin == record.rawBegin))) {
+			recordIndex = index;
+			break;
+		}
+	}
+	if (recordIndex == oldParsed.records.size() || oldParsed.records[recordIndex].malformed) {
+		return Create(std::move(text), options, documentVersion, isCancelled);
+	}
+
+	const Record& oldRecord = oldParsed.records[recordIndex];
+	std::wstring editedRecord(source->Text().substr(oldRecord.rawBegin, oldRecord.rawLength));
+	const std::size_t localBegin = patch.begin - oldRecord.rawBegin;
+	if (localBegin > editedRecord.size() || patch.deleteLength > editedRecord.size() - localBegin)
+		return Create(std::move(text), options, documentVersion, isCancelled);
+	editedRecord.replace(localBegin, patch.deleteLength, patch.replacement);
+	ParseResult edited = Parse(editedRecord, ParseOptions{ delimiter, true, false }, isCancelled);
+	if (edited.cancelled) return {};
+	if (edited.records.size() != 1 || !edited.errors.empty() || edited.records.front().malformed)
+		return Create(std::move(text), options, documentVersion, isCancelled);
+
+	const std::ptrdiff_t textDelta = static_cast<std::ptrdiff_t>(patch.replacement.size()) -
+		static_cast<std::ptrdiff_t>(patch.deleteLength);
+	const std::ptrdiff_t lineDelta = static_cast<std::ptrdiff_t>(edited.records.front().physicalLineCount) -
+		static_cast<std::ptrdiff_t>(oldRecord.physicalLineCount);
+	ParseResult rebuilt;
+	try {
+		rebuilt.records.reserve(oldParsed.records.size());
+		rebuilt.fields.reserve(oldParsed.fields.size() - oldRecord.fieldCount + edited.fields.size());
+		rebuilt.errors.reserve(oldParsed.errors.size() + edited.errors.size());
+		for (std::size_t index = 0; index < oldParsed.records.size(); ++index) {
+			if (isCancelled && (index & 0x3fffu) == 0 && isCancelled()) return {};
+			const Record& old = oldParsed.records[index];
+			if (index == recordIndex) {
+				Record replacement = edited.records.front();
+				replacement.rawBegin = old.rawBegin;
+				replacement.rawLength = editedRecord.size();
+				replacement.firstPhysicalLine = old.firstPhysicalLine;
+				replacement.firstField = rebuilt.fields.size();
+				for (Field field : edited.fields) {
+					field.rawBegin += old.rawBegin;
+					field.valueBegin += old.rawBegin;
+					rebuilt.fields.push_back(field);
+				}
+				rebuilt.records.push_back(replacement);
+				continue;
+			}
+			Record copied = old;
+			if (index > recordIndex) {
+				const auto shiftedBegin = ShiftOffset(copied.rawBegin, textDelta);
+				const auto shiftedLine = ShiftLine(copied.firstPhysicalLine, lineDelta);
+				if (!shiftedBegin || !shiftedLine) return Create(std::move(text), options, documentVersion, isCancelled);
+				copied.rawBegin = *shiftedBegin;
+				copied.firstPhysicalLine = *shiftedLine;
+			}
+			copied.firstField = rebuilt.fields.size();
+			if (old.firstField > oldParsed.fields.size() || old.fieldCount > oldParsed.fields.size() - old.firstField)
+				return Create(std::move(text), options, documentVersion, isCancelled);
+			for (std::size_t fieldIndex = old.firstField; fieldIndex < old.firstField + old.fieldCount; ++fieldIndex) {
+				Field field = oldParsed.fields[fieldIndex];
+				if (index > recordIndex) {
+					const auto shiftedRaw = ShiftOffset(field.rawBegin, textDelta);
+					const auto shiftedValue = ShiftOffset(field.valueBegin, textDelta);
+					if (!shiftedRaw || !shiftedValue) return Create(std::move(text), options, documentVersion, isCancelled);
+					field.rawBegin = *shiftedRaw;
+					field.valueBegin = *shiftedValue;
+				}
+				rebuilt.fields.push_back(field);
+			}
+			rebuilt.maxFieldCount = std::max(rebuilt.maxFieldCount, copied.fieldCount);
+			rebuilt.records.push_back(copied);
+		}
+		for (ParseError error : oldParsed.errors) {
+			if (error.logicalRecord > recordIndex) {
+				const auto shiftedOffset = ShiftOffset(error.offset, textDelta);
+				const auto shiftedLine = ShiftLine(error.physicalLine, lineDelta);
+				if (!shiftedOffset || !shiftedLine) return Create(std::move(text), options, documentVersion, isCancelled);
+				error.offset = *shiftedOffset;
+				error.physicalLine = *shiftedLine;
+			}
+			rebuilt.errors.push_back(error);
+		}
+		for (ParseError error : edited.errors) {
+			error.offset += oldRecord.rawBegin;
+			error.logicalRecord += recordIndex;
+			error.physicalLine += oldRecord.firstPhysicalLine - 1;
+			rebuilt.errors.push_back(error);
+		}
+		for (const Record& record : rebuilt.records)
+			rebuilt.maxFieldCount = std::max(rebuilt.maxFieldCount, record.fieldCount);
+	} catch (...) {
+		return Create(std::move(text), options, documentVersion, isCancelled);
+	}
+	return std::shared_ptr<const CSVTableSnapshot>(new CSVTableSnapshot(
+		std::move(text), options, documentVersion, std::move(rebuilt)));
 }
 
 CSVTableModel::CSVTableModel(std::shared_ptr<const CSVTableSnapshot> snapshot, bool hasHeader)

@@ -131,22 +131,20 @@ void CSVTableParseService::Run()
 		std::shared_ptr<const CSVTableSnapshot> snapshot;
 		bool failed = false;
 		try {
-			std::wstring text = request.sourceSnapshot
-				? std::wstring(request.sourceSnapshot->Text()) : std::move(request.text);
 			if (request.sourcePatch) {
-				const auto& patch = *request.sourcePatch;
-				if (!patch.valid || patch.begin > text.size() || patch.deleteLength > text.size() - patch.begin) {
-					failed = true;
-				} else {
-					text.replace(patch.begin, patch.deleteLength, patch.replacement);
-				}
-			}
-			if (!failed) {
+				snapshot = CSVTableSnapshot::CreatePatched(request.sourceSnapshot, *request.sourcePatch,
+					request.options, request.documentVersion, [cancellation] {
+						return cancellation->load(std::memory_order_relaxed);
+					});
+			} else {
+				std::wstring text = request.sourceSnapshot
+					? std::wstring(request.sourceSnapshot->Text()) : std::move(request.text);
 				snapshot = CSVTableSnapshot::Create(std::move(text), request.options,
 					request.documentVersion, [cancellation] {
 						return cancellation->load(std::memory_order_relaxed);
 					});
 			}
+			failed = !snapshot && !cancellation->load(std::memory_order_relaxed);
 		} catch (...) {
 			// Allocation or parse failures should not terminate the editor's worker thread.
 			failed = true;
