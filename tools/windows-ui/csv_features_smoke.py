@@ -132,6 +132,7 @@ def main() -> int:
         if table is None:
             raise AssertionError("CSV button did not open the three-row CSV table")
         hwnd = table.handle
+        window.capture_as_image().save(args.output / "csv-feature-smoke-before.png")
 
         def cell_rect(row: int, subitem: int) -> wintypes.RECT:
             row_query = wintypes.RECT()

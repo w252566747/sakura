@@ -5082,12 +5082,22 @@ LRESULT CEditWnd::DispatchEvent(
 			if (draw->nmcd.dwDrawStage == (CDDS_ITEMPREPAINT | CDDS_SUBITEM)) {
 				if ((draw->nmcd.uItemState & CDIS_SELECTED) != 0) return CDRF_DODEFAULT;
 				const int subItem = draw->iSubItem;
+				COLORREF cellBackground = CLR_INVALID;
 				if (subItem == m_nCSVSelectedColumn) {
-					draw->clrTextBk = RGB(205, 225, 248);
-					return CDRF_NEWFONT;
+					cellBackground = RGB(205, 225, 248);
+				} else if (subItem > 0 && ((subItem - 1) % 2) == 1) {
+					cellBackground = RGB(230, 238, 247);
 				}
-				if (subItem > 0 && ((subItem - 1) % 2) == 1) {
-					draw->clrTextBk = RGB(230, 238, 247);
+				if (cellBackground != CLR_INVALID) {
+					RECT cellRect{};
+					if (ListView_GetSubItemRect(m_hwndCSVTable, static_cast<int>(draw->nmcd.dwItemSpec),
+						subItem, LVIR_BOUNDS, &cellRect)) {
+						if (HBRUSH background = ::CreateSolidBrush(cellBackground)) {
+							::FillRect(draw->nmcd.hdc, &cellRect, background);
+							::DeleteObject(background);
+						}
+					}
+					draw->clrTextBk = cellBackground;
 					return CDRF_NEWFONT;
 				}
 			}

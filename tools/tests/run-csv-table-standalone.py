@@ -29,6 +29,8 @@ def main() -> None:
     assert "m_bCSVAutoDetectDelimiter = true;" in dialog_source
     assert "CDDS_ITEMPREPAINT | CDDS_SUBITEM" in dialog_source
     assert "((subItem - 1) % 2) == 1" in dialog_source
+    assert "ListView_GetSubItemRect(m_hwndCSVTable" in dialog_source
+    assert "::FillRect(draw->nmcd.hdc, &cellRect, background)" in dialog_source
     assert "m_nCSVSelectedColumn = headerClick->iItem;" in dialog_source
     header_click = dialog_source.split("pnmh->code == HDN_ITEMCLICKW", 1)[1].split(
         "if (m_hwndCurlSyntaxErrorList", 1)[0]
