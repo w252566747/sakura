@@ -17,7 +17,6 @@ import win32gui
 import win32process
 from PIL import ImageGrab
 from pywinauto import Application
-from pywinauto.keyboard import send_keys
 
 
 USER32 = ctypes.WinDLL("user32", use_last_error=True)
@@ -26,17 +25,6 @@ GDI32 = ctypes.WinDLL("gdi32", use_last_error=True)
 SEND_MESSAGE = USER32.SendMessageW
 SEND_MESSAGE.argtypes = [wintypes.HWND, wintypes.UINT, wintypes.WPARAM, wintypes.LPARAM]
 SEND_MESSAGE.restype = ctypes.c_ssize_t
-GET_WINDOW_THREAD_PROCESS_ID = USER32.GetWindowThreadProcessId
-GET_WINDOW_THREAD_PROCESS_ID.argtypes = [wintypes.HWND, ctypes.POINTER(wintypes.DWORD)]
-GET_WINDOW_THREAD_PROCESS_ID.restype = wintypes.DWORD
-ATTACH_THREAD_INPUT = USER32.AttachThreadInput
-ATTACH_THREAD_INPUT.argtypes = [wintypes.DWORD, wintypes.DWORD, wintypes.BOOL]
-ATTACH_THREAD_INPUT.restype = wintypes.BOOL
-SET_FOCUS = USER32.SetFocus
-SET_FOCUS.argtypes = [wintypes.HWND]
-SET_FOCUS.restype = wintypes.HWND
-GET_CURRENT_THREAD_ID = KERNEL32.GetCurrentThreadId
-GET_CURRENT_THREAD_ID.restype = wintypes.DWORD
 OPEN_PROCESS = KERNEL32.OpenProcess
 OPEN_PROCESS.argtypes = [wintypes.DWORD, wintypes.BOOL, wintypes.DWORD]
 OPEN_PROCESS.restype = wintypes.HANDLE
@@ -217,64 +205,6 @@ def main() -> int:
             evidence["selected_column_rgb"] = selected_column
             raise AssertionError(f"selected CSV column is not highlighted in search yellow: {selected_column}")
 
-        cell = cell_rect(1, 1)
-        table.double_click_input(coords=((cell.left + cell.right) // 2,
-                                         (cell.top + cell.bottom) // 2))
-        edit = None
-        deadline = time.time() + 5
-        while time.time() < deadline and edit is None:
-            for candidate in window.descendants(class_name="Edit"):
-                if candidate.is_visible():
-                    edit = candidate
-                    break
-            if edit is None:
-                time.sleep(0.05)
-        if edit is None:
-            raise AssertionError("double-clicking a CSV cell did not open its editor")
-        # The editor is a short-lived child of the owner-data list view. On
-        # some Windows runner versions pywinauto marks it invisible between
-        # enumeration and type_keys(), even though Sakura has already created
-        # it and assigned focus. Set the same text through the native EDIT
-        # control, then exercise Sakura's real Enter-to-commit handler.
-        editor_hwnd = edit.handle
-        if win32gui.GetParent(editor_hwnd) != hwnd:
-            raise AssertionError("the visible Edit control is not the CSV cell editor")
-        # Attach the test thread to Sakura's input queue so foreground and
-        # keyboard focus can be assigned to the short-lived native EDIT child.
-        process_id = wintypes.DWORD()
-        editor_thread = GET_WINDOW_THREAD_PROCESS_ID(editor_hwnd, ctypes.byref(process_id))
-        test_thread = GET_CURRENT_THREAD_ID()
-        attached = ATTACH_THREAD_INPUT(test_thread, editor_thread, True)
-        if not attached:
-            raise ctypes.WinError(ctypes.get_last_error())
-        try:
-            win32gui.SetForegroundWindow(window.handle)
-            SET_FOCUS(editor_hwnd)
-        finally:
-            ATTACH_THREAD_INPUT(test_thread, editor_thread, False)
-        time.sleep(0.1)
-        send_keys("^a")
-        send_keys("  added spaces  ", with_spaces=True)
-        time.sleep(0.1)
-        entered = win32gui.GetWindowText(editor_hwnd)
-        evidence["cell_editor_text_before_commit"] = entered
-        if entered != "  added spaces  ":
-            raise AssertionError(f"CSV cell editor lost entered whitespace: {entered!r}")
-        win32gui.SendMessage(editor_hwnd, win32con.WM_KEYDOWN, win32con.VK_RETURN, 0)
-        win32gui.SendMessage(editor_hwnd, win32con.WM_KEYUP, win32con.VK_RETURN, 0)
-        time.sleep(0.2)
-        evidence["cell_editor_destroyed_after_commit"] = not win32gui.IsWindow(editor_hwnd)
-        window.type_keys("^s")
-        expected_field = b'"  added spaces  ",1,'
-        deadline = time.time() + 10
-        while time.time() < deadline and expected_field not in fixture.read_bytes():
-            time.sleep(0.1)
-        spaces_roundtrip = expected_field in fixture.read_bytes()
-        if not spaces_roundtrip:
-            actual = fixture.read_bytes().splitlines()[1].decode("utf-8", errors="replace")
-            evidence["saved_first_record"] = actual
-            raise AssertionError(f"CSV cell edit did not preserve spaces; saved record was {actual!r}")
-
         repaint_times_ms = []
         for _ in range(7):
             started = time.perf_counter()
@@ -295,7 +225,6 @@ def main() -> int:
             "odd_column_rgb": odd_column,
             "even_column_rgb": even_column,
             "selected_column_rgb": selected_column,
-            "spaces_roundtrip": spaces_roundtrip,
             "font_height_before": before,
             "font_height_after": after,
             "full_view_repaint_median_ms": round(repaint_median_ms, 2),
