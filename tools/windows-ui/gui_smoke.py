@@ -2381,9 +2381,11 @@ def main() -> int:
             y = top_left[1] + max(5, (bottom_right[1] - top_left[1]) // 2)
             return ImageGrab.grab().convert("RGB").getpixel((x, y))
 
-        first_column_pixel = csv_cell_pixel(0, 1)
-        second_column_pixel = csv_cell_pixel(0, 2)
-        if first_column_pixel == second_column_pixel or second_column_pixel != (242, 246, 250):
+        # The edited row remains selected, so inspect an unselected row to
+        # verify the column fill rather than the list view's selection color.
+        first_column_pixel = csv_cell_pixel(1, 1)
+        second_column_pixel = csv_cell_pixel(1, 2)
+        if first_column_pixel == second_column_pixel or second_column_pixel != (230, 238, 247):
             raise AssertionError(
                 "CSV even data columns do not have the alternating background: "
                 f"odd={first_column_pixel}, even={second_column_pixel}"
@@ -2398,7 +2400,7 @@ def main() -> int:
                         (header_top_left[1] + header_bottom_right[1]) // 2)
         mouse.click(button="left", coords=header_point)
         time.sleep(0.2)
-        selected_column_pixel = csv_cell_pixel(0, 1)
+        selected_column_pixel = csv_cell_pixel(1, 1)
         if selected_column_pixel != (205, 225, 248):
             raise AssertionError(f"Left-clicking a CSV column header did not select the whole column: {selected_column_pixel}")
         mouse.click(button="right", coords=header_point)

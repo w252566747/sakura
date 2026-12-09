@@ -27,6 +27,7 @@
 #include <ShlObj.h>
 #include <algorithm>
 #include <chrono>
+#include <cstdlib>
 #include <cwctype>
 #include <limits>
 #include <string_view>
@@ -39,6 +40,7 @@
 #include "_main/CControlTray.h"
 #include "_main/CCommandLine.h"	/// 2003/1/26 aroka
 #include "_main/CAppMode.h"
+#include "_main/global.h"
 #include "basis/CErrorInfo.h"
 #include "dlg/CDlgAbout.h"
 #include "dlg/CDlgInput1.h"
@@ -3143,9 +3145,36 @@ LRESULT CALLBACK CEditWnd::CSVTableProc(HWND hwnd, UINT message, WPARAM wParam, 
 {
 	auto* owner = reinterpret_cast<CEditWnd*>(referenceData);
 	if (message == WM_MOUSEWHEEL && owner && (LOWORD(wParam) & MK_CONTROL) != 0) {
-		HWND view = owner->GetActiveView().GetHwnd();
-		if (::IsWindow(view)) {
-			const LRESULT result = ::SendMessageW(view, WM_MOUSEWHEEL, wParam, lParam);
+		// WM_MOUSEWHEEL's key-state bits are authoritative for this event. Route
+		// Ctrl+wheel through Sakura's configured wheel binding instead of asking
+		// GetKeyState later from a synthetic message sent to the hidden editor.
+		int keyIndex = _CTRL;
+		if ((LOWORD(wParam) & MK_SHIFT) != 0) keyIndex |= _SHIFT;
+		if ((::GetKeyState(VK_MENU) & 0x8000) != 0) keyIndex |= _ALT;
+		const bool zoomIn = static_cast<short>(HIWORD(wParam)) > 0;
+		const int binding = GetDllShareData().m_Common.m_sKeyBind
+			.m_pKeyNameArr[zoomIn ? MOUSEFUNCTION_WHEELUP : MOUSEFUNCTION_WHEELDOWN]
+			.m_nFuncCodeArr[keyIndex];
+		CEditView& view = owner->GetActiveView();
+		if (binding == F_SETFONTSIZEUP || binding == F_SETFONTSIZEDOWN) {
+			const int delta = static_cast<short>(HIWORD(wParam));
+			if (owner->m_nCSVZoomWheelDelta != 0 &&
+				((owner->m_nCSVZoomWheelDelta < 0) != (delta < 0))) {
+				owner->m_nCSVZoomWheelDelta = 0;
+			}
+			owner->m_nCSVZoomWheelDelta += delta;
+			const int steps = std::abs(owner->m_nCSVZoomWheelDelta) / WHEEL_DELTA;
+			if (steps == 0) return 0;
+			owner->m_nCSVZoomWheelDelta -= (owner->m_nCSVZoomWheelDelta > 0 ? 1 : -1) * steps * WHEEL_DELTA;
+			for (int step = 0; step < steps; ++step) {
+				view.GetCommander().HandleCommand(static_cast<EFunctionCode>(binding), true, 0, 0, 0, 0);
+			}
+			owner->UpdateCSVTableFont();
+			return 0;
+		}
+		HWND viewHwnd = view.GetHwnd();
+		if (::IsWindow(viewHwnd)) {
+			const LRESULT result = ::SendMessageW(viewHwnd, WM_MOUSEWHEEL, wParam, lParam);
 			::SetTimer(owner->GetHwnd(), IDT_CSV_FONT_SYNC, 1, nullptr);
 			return result;
 		}
@@ -5058,7 +5087,7 @@ LRESULT CEditWnd::DispatchEvent(
 					return CDRF_NEWFONT;
 				}
 				if (subItem > 0 && ((subItem - 1) % 2) == 1) {
-					draw->clrTextBk = RGB(242, 246, 250);
+					draw->clrTextBk = RGB(230, 238, 247);
 					return CDRF_NEWFONT;
 				}
 			}

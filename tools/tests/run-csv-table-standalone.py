@@ -47,8 +47,12 @@ def main() -> None:
     csv_proc = dialog_source.split("LRESULT CALLBACK CEditWnd::CSVTableProc", 1)[1].split(
         "LRESULT CALLBACK CEditWnd::CSVCellEditProc", 1)[0]
     assert "LOWORD(wParam) & MK_CONTROL" in csv_proc
+    assert ".m_pKeyNameArr[zoomIn ? MOUSEFUNCTION_WHEELUP : MOUSEFUNCTION_WHEELDOWN]" in csv_proc
+    assert "m_nCSVZoomWheelDelta" in csv_proc
+    assert "binding == F_SETFONTSIZEUP || binding == F_SETFONTSIZEDOWN" in csv_proc
     assert "IDT_CSV_FONT_SYNC" in csv_proc
     assert "void CEditWnd::UpdateCSVTableFont()" in dialog_source
+    assert "RGB(230, 238, 247)" in dialog_source
     assert "!m_bCSVFastTableEditInProgress" in dialog_source
     assert "SetBkColor(dc, ::GetSysColor(COLOR_WINDOW))" in dialog_source
     menu_source = (ROOT / "sakura_core/env/CShareData_IO.cpp").read_text(encoding="utf-8-sig")

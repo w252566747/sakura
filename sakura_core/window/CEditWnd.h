@@ -558,6 +558,7 @@ private:
 	std::uint64_t m_uCSVQueryGeneration = 0;
 	HWND m_hwndCSVTable = nullptr;
 	FontHolder m_hCSVTableFont = nullptr;
+	int m_nCSVZoomWheelDelta = 0;
 	HWND m_hwndCSVOperationsDialog = nullptr;
 	HWND m_hwndCSVCellEdit = nullptr;
 	std::uintptr_t m_uCSVTableSnapshotDocumentIdentity = 0;
