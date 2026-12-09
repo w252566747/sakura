@@ -43,6 +43,9 @@ namespace csvtable {
 		void ScheduleFromSnapshot(std::uint64_t documentId, std::uint64_t documentVersion,
 			std::shared_ptr<const CSVTableSnapshot> source, ParseOptions options,
 			Completion completion, bool immediate = false);
+		void SchedulePatchedFromSnapshot(std::uint64_t documentId, std::uint64_t documentVersion,
+			std::shared_ptr<const CSVTableSnapshot> source, TextEditPatch patch, ParseOptions options,
+			Completion completion, bool immediate = true);
 		void Cancel();
 
 	private:
@@ -52,6 +55,7 @@ namespace csvtable {
 			std::uint64_t generation;
 			std::wstring text;
 			std::shared_ptr<const CSVTableSnapshot> sourceSnapshot;
+			std::optional<TextEditPatch> sourcePatch;
 			ParseOptions options;
 			Completion completion;
 			std::chrono::steady_clock::time_point due;

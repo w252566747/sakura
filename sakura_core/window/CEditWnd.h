@@ -413,6 +413,8 @@ public:
 	void ContinueCSVTableSnapshot();
 	void SubmitCSVTableParseSnapshot();
 	void SubmitCSVTableParseSnapshot(std::shared_ptr<const csvtable::CSVTableSnapshot> sourceSnapshot);
+	void ScheduleCSVTablePatchedSnapshot(const csvtable::TextEditPatch& patch,
+		std::size_t sourceRow, std::size_t dataColumn, std::wstring value);
 	void AcceptCSVTableParseResult();
 	void ScheduleCSVTableQuery();
 	void AcceptCSVTableQueryResult();
@@ -427,6 +429,8 @@ public:
 	void FinishCSVCellEdit(bool commit);
 	bool CSVOffsetToLogicPoint(std::size_t offset, CLogicPoint* point) const;
 	static LRESULT CALLBACK CSVCellEditProc(HWND hwnd, UINT message, WPARAM wParam, LPARAM lParam,
+		UINT_PTR subclassId, DWORD_PTR referenceData);
+	static LRESULT CALLBACK CSVTableProc(HWND hwnd, UINT message, WPARAM wParam, LPARAM lParam,
 		UINT_PTR subclassId, DWORD_PTR referenceData);
 	// -- -- -- -- -- -- -- -- -- -- -- -- -- -- -- -- -- -- -- -- //
 	//                        メンバ変数                           //
@@ -561,11 +565,16 @@ private:
 	int m_nCSVEditingRow = -1;
 	int m_nCSVEditingColumn = -1;
 	int m_nCSVCurrentColumn = 1;
+	int m_nCSVSelectedColumn = -1;
+	int m_nCSVOptimisticSourceRow = -1;
+	int m_nCSVOptimisticSubItem = -1;
+	std::wstring m_strCSVOptimisticCellValue;
 	int m_nCSVSortPendingSourceRow = -1;
 	std::size_t m_uCSVValidationPendingOffset = static_cast<std::size_t>(-1);
 	int m_nCSVPendingEditRow = -1;
 	int m_nCSVPendingEditColumn = -1;
 	bool m_bCSVFinishingCellEdit = false;
+	bool m_bCSVFastTableEditInProgress = false;
 	bool m_bCSVTableMode = false;
 	bool m_bCurlSyntaxRuntimeEnabled = false;
 	bool m_bCSVHasHeader = false;

@@ -11,7 +11,6 @@
 #include "StdAfx.h"
 #include "window/CMainToolBar.h"
 #include "window/CEditWnd.h"
-#include "dlg/CDlgInput1.h"
 #include "CEditApp.h"
 #include "util/os.h"
 #include "util/window.h"
@@ -61,6 +60,7 @@ constexpr UINT CSV_FILTER_COMMAND = F_CSV_FILTER;
 constexpr UINT CSV_SORT_COMMAND = F_CSV_SORT;
 constexpr UINT CSV_EDIT_COMMAND = F_CSV_EDIT;
 constexpr UINT REALTIME_FILTER_BUTTON = 0x7CF6;
+constexpr UINT CSV_TABLE_BUTTON = 0x7CF7;
 constexpr UINT ENHANCEMENT_TOOLBAR_ID = 0x7CFE;
 constexpr UINT TOOLBAR_MENU_CURL_SYNTAX = 0xE601;
 constexpr UINT TOOLBAR_MENU_RAINBOW = 0xE602;
@@ -68,15 +68,10 @@ constexpr UINT TOOLBAR_MENU_MARKER = 0xE603;
 constexpr UINT TOOLBAR_MENU_FILTER = 0xE604;
 constexpr UINT TOOLBAR_MENU_CODEFOLD = 0xE605;
 constexpr UINT TOOLBAR_MENU_MARKER_NAVIGATION = 0xE606;
+constexpr UINT TOOLBAR_MENU_CSV_TABLE = 0xE607;
 constexpr UINT WM_APP_ENHANCEMENT_TOOLBAR_VISIBILITY_CHANGED = WM_APP + 1533;
-constexpr UINT CSV_MENU_AUTO = 1;
-constexpr UINT CSV_MENU_COMMA = 2;
-constexpr UINT CSV_MENU_TAB = 3;
-constexpr UINT CSV_MENU_SEMICOLON = 4;
-constexpr UINT CSV_MENU_PIPE = 5;
-constexpr UINT CSV_MENU_HEADER = 6;
-constexpr UINT CSV_MENU_CUSTOM = 7;
-constexpr UINT CSV_MENU_AUTOSIZE = 8;
+constexpr UINT CSV_MENU_HEADER = 1;
+constexpr UINT CSV_MENU_AUTOSIZE = 2;
 
 HBITMAP CreateNativeNavigationIconBitmap(const CImageListMgr* icons, int imageNo, int width, int height)
 {
@@ -264,7 +259,7 @@ bool CMainToolBar::HandleEnhancementToolbarNotify(NMHDR* header, LRESULT* result
 	}
 	if (customDraw->nmcd.dwDrawStage == CDDS_POSTPAINT) {
 		for (const UINT command : { CURL_SYNTAX_BUTTON, RAINBOW_BRACKET_BUTTON,
-			CODEFOLD_BUTTON, REALTIME_FILTER_BUTTON }) {
+			CODEFOLD_BUTTON, REALTIME_FILTER_BUTTON, CSV_TABLE_BUTTON }) {
 			const LRESULT state = ::SendMessage(m_hwndEnhancementToolBar, TB_GETSTATE, command, 0);
 			if (state != -1 && (state & TBSTATE_ENABLED) == 0) {
 				DrawNativeDisabledEnhancementLabel(m_hwndEnhancementToolBar, customDraw, command);
@@ -288,7 +283,7 @@ bool CMainToolBar::HandleEnhancementToolbarNotify(NMHDR* header, LRESULT* result
 	}
 	const bool isNativeTextButton = command == CURL_SYNTAX_BUTTON ||
 		command == RAINBOW_BRACKET_BUTTON || command == CODEFOLD_BUTTON ||
-		command == REALTIME_FILTER_BUTTON;
+		command == REALTIME_FILTER_BUTTON || command == CSV_TABLE_BUTTON;
 	if (!IsCustomDrawEnhancementButton(command)) return false;
 
 	NMTBCUSTOMDRAW buttonDraw = *customDraw;
@@ -372,7 +367,7 @@ LRESULT CALLBACK CMainToolBar::ToolBarWndProc(HWND hWnd, UINT msg, WPARAM wParam
 		if (self && (hWnd == self->m_pOwner->GetHwnd() || hWnd == self->m_hwndEnhancementToolBar) &&
 			HIWORD(wParam) == 0 && lParam == 0) {
 			const UINT command = LOWORD(wParam);
-			if (command >= TOOLBAR_MENU_CURL_SYNTAX && command <= TOOLBAR_MENU_MARKER_NAVIGATION) return 0L;
+			if (command >= TOOLBAR_MENU_CURL_SYNTAX && command <= TOOLBAR_MENU_CSV_TABLE) return 0L;
 		}
 		if (self && HIWORD(wParam) == 0) {
 			const UINT command = LOWORD(wParam);
@@ -425,6 +420,11 @@ LRESULT CALLBACK CMainToolBar::ToolBarWndProc(HWND hWnd, UINT msg, WPARAM wParam
 				return 0;
 			}
 			if (command == CSV_TABLE_COMMAND) {
+				self->m_pOwner->ToggleCSVTableMode();
+				self->RefreshCurlSyntaxControl();
+				return 0;
+			}
+			if (command == CSV_TABLE_BUTTON && fromEnhancementToolbar) {
 				self->m_pOwner->ToggleCSVTableMode();
 				self->RefreshCurlSyntaxControl();
 				return 0;
@@ -488,6 +488,10 @@ LRESULT CALLBACK CMainToolBar::ToolBarWndProc(HWND hWnd, UINT msg, WPARAM wParam
 					hitCommand = button.idCommand;
 					break;
 				}
+			}
+			if (hitCommand == CSV_TABLE_BUTTON) {
+				self->m_pOwner->ShowCSVOperationsDialog();
+				return 0L;
 			}
 			if (hitCommand == RAINBOW_BRACKET_BUTTON) {
 				HMENU menu = ::CreatePopupMenu();
@@ -1329,6 +1333,8 @@ void CMainToolBar::RefreshCurlSyntaxControl()
 		labels.push_back(L'\0');
 		labels.append(L"\u2009フィルター");
 		labels.push_back(L'\0');
+		labels.append(L"CSV表示");
+		labels.push_back(L'\0');
 		labels.append(L"前へ");
 		labels.push_back(L'\0');
 		labels.append(L"次へ");
@@ -1336,7 +1342,7 @@ void CMainToolBar::RefreshCurlSyntaxControl()
 		labels.push_back(L'\0');
 		const int stringBase = static_cast<int>(::SendMessageW(m_hwndEnhancementToolBar,
 			TB_ADDSTRINGW, 0, reinterpret_cast<LPARAM>(labels.c_str())));
-		TBBUTTON buttons[9]{};
+		TBBUTTON buttons[10]{};
 		buttons[0].iBitmap = DpiScaleX(3);
 		buttons[0].fsStyle = BTNS_SEP;
 		buttons[1].iBitmap = I_IMAGENONE;
@@ -1359,23 +1365,28 @@ void CMainToolBar::RefreshCurlSyntaxControl()
 		buttons[4].fsState = TBSTATE_ENABLED;
 		buttons[4].fsStyle = BTNS_CHECK | BTNS_AUTOSIZE | BTNS_SHOWTEXT;
 		buttons[4].iString = stringBase + 3;
-		buttons[5].iBitmap = DpiScaleX(3);
-		buttons[5].fsStyle = BTNS_SEP;
-		buttons[6].iBitmap = 0;
-		buttons[6].idCommand = WORDMARKER_PREVIOUS_BUTTON;
-		buttons[6].fsState = 0;
-		buttons[6].fsStyle = BTNS_BUTTON | BTNS_AUTOSIZE | BTNS_SHOWTEXT;
-		buttons[6].iString = stringBase + 4;
-		buttons[7].iBitmap = 1;
-		buttons[7].idCommand = WORDMARKER_NEXT_BUTTON;
+		buttons[5].iBitmap = I_IMAGENONE;
+		buttons[5].idCommand = CSV_TABLE_BUTTON;
+		buttons[5].fsState = TBSTATE_ENABLED;
+		buttons[5].fsStyle = BTNS_CHECK | BTNS_AUTOSIZE | BTNS_SHOWTEXT;
+		buttons[5].iString = stringBase + 4;
+		buttons[6].iBitmap = DpiScaleX(3);
+		buttons[6].fsStyle = BTNS_SEP;
+		buttons[7].iBitmap = 0;
+		buttons[7].idCommand = WORDMARKER_PREVIOUS_BUTTON;
 		buttons[7].fsState = 0;
 		buttons[7].fsStyle = BTNS_BUTTON | BTNS_AUTOSIZE | BTNS_SHOWTEXT;
 		buttons[7].iString = stringBase + 5;
-		buttons[8].iBitmap = DpiScaleX(3);
-		buttons[8].idCommand = WORDMARKER_SPACER_BUTTON;
-		buttons[8].fsStyle = BTNS_SEP;
-		::SendMessage(m_hwndEnhancementToolBar, TB_ADDBUTTONS, 9, reinterpret_cast<LPARAM>(buttons));
-		m_nEnhancementMarkerStart = 9;
+		buttons[8].iBitmap = 1;
+		buttons[8].idCommand = WORDMARKER_NEXT_BUTTON;
+		buttons[8].fsState = 0;
+		buttons[8].fsStyle = BTNS_BUTTON | BTNS_AUTOSIZE | BTNS_SHOWTEXT;
+		buttons[8].iString = stringBase + 6;
+		buttons[9].iBitmap = DpiScaleX(3);
+		buttons[9].idCommand = WORDMARKER_SPACER_BUTTON;
+		buttons[9].fsStyle = BTNS_SEP;
+		::SendMessage(m_hwndEnhancementToolBar, TB_ADDBUTTONS, 10, reinterpret_cast<LPARAM>(buttons));
+		m_nEnhancementMarkerStart = 10;
 		::SendMessage(m_hwndEnhancementToolBar, TB_AUTOSIZE, 0, 0);
 	}
 	if (!m_hwndEnhancementToolBar) return;
@@ -1389,6 +1400,7 @@ void CMainToolBar::RefreshCurlSyntaxControl()
 	setGroupVisibility(WORDMARKER_PREVIOUS_BUTTON, enhancementtoolbar::Group::MarkerNavigationButtons);
 	setGroupVisibility(WORDMARKER_NEXT_BUTTON, enhancementtoolbar::Group::MarkerNavigationButtons);
 	setGroupVisibility(REALTIME_FILTER_BUTTON, enhancementtoolbar::Group::RealtimeFilter);
+	setGroupVisibility(CSV_TABLE_BUTTON, enhancementtoolbar::Group::CSVTable);
 	const bool supported = m_pOwner->IsCurlSyntaxDocument();
 	const bool enabled = curlsyntax::IsRealtimeEnabled();
 	const CEditDoc* document = m_pOwner->GetActiveView().GetDocument();
@@ -1420,6 +1432,12 @@ void CMainToolBar::RefreshCurlSyntaxControl()
 		MAKELONG(m_pOwner->IsRealtimeFilterEnabled(), 0));
 	::SendMessage(m_hwndEnhancementToolBar, TB_PRESSBUTTON, REALTIME_FILTER_BUTTON,
 		MAKELONG(m_pOwner->IsRealtimeFilterEnabled(), 0));
+	const bool csvEnabled = enhancementtoolbar::IsEnabled(enhancementtoolbar::Group::CSVTable);
+	::SendMessage(m_hwndEnhancementToolBar, TB_ENABLEBUTTON, CSV_TABLE_BUTTON, csvEnabled);
+	::SendMessage(m_hwndEnhancementToolBar, TB_CHECKBUTTON, CSV_TABLE_BUTTON,
+		MAKELONG(m_pOwner->IsCSVTableMode(), 0));
+	::SendMessage(m_hwndEnhancementToolBar, TB_PRESSBUTTON, CSV_TABLE_BUTTON,
+		MAKELONG(m_pOwner->IsCSVTableMode(), 0));
 	for (const UINT command : { WORDMARKER_PREVIOUS_BUTTON, WORDMARKER_NEXT_BUTTON })
 		::SendMessage(m_hwndEnhancementToolBar, TB_ENABLEBUTTON, command, markerFeatureEnabled);
 	LayoutMarkerControls();
@@ -1449,6 +1467,7 @@ void CMainToolBar::ShowEnhancementToolbarMenu(POINT clientPoint)
 	addItem(TOOLBAR_MENU_RAINBOW, enhancementtoolbar::Group::RainbowBracket, L"括弧色を表示");
 	addItem(TOOLBAR_MENU_CODEFOLD, enhancementtoolbar::Group::CodeFolding, L"折りたたみを表示");
 	addItem(TOOLBAR_MENU_FILTER, enhancementtoolbar::Group::RealtimeFilter, L"フィルターを表示");
+	addItem(TOOLBAR_MENU_CSV_TABLE, enhancementtoolbar::Group::CSVTable, L"CSV表示を表示");
 	::AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
 	addItem(TOOLBAR_MENU_MARKER_NAVIGATION, enhancementtoolbar::Group::MarkerNavigationButtons,
 		L"前へ／次へを表示");
@@ -1468,6 +1487,7 @@ void CMainToolBar::ShowEnhancementToolbarMenu(POINT clientPoint)
 	case TOOLBAR_MENU_CODEFOLD: group = enhancementtoolbar::Group::CodeFolding; break;
 	case TOOLBAR_MENU_MARKER_NAVIGATION: group = enhancementtoolbar::Group::MarkerNavigationButtons; break;
 	case TOOLBAR_MENU_MARKER: group = enhancementtoolbar::Group::MarkerNavigation; break;
+	case TOOLBAR_MENU_CSV_TABLE: group = enhancementtoolbar::Group::CSVTable; break;
 	default: return;
 	}
 	const bool visible = !enhancementtoolbar::IsVisible(group);
@@ -1491,6 +1511,7 @@ void CMainToolBar::ApplyEnhancementToolbarVisibility(enhancementtoolbar::Group g
 	case enhancementtoolbar::Group::MarkerNavigationButtons:
 	case enhancementtoolbar::Group::RealtimeFilter:
 	case enhancementtoolbar::Group::CodeFolding:
+	case enhancementtoolbar::Group::CSVTable:
 		break;
 	default:
 		return;
@@ -1509,6 +1530,9 @@ void CMainToolBar::ApplyEnhancementToolbarVisibility(enhancementtoolbar::Group g
 	case enhancementtoolbar::Group::RealtimeFilter:
 		setButtonVisibility(REALTIME_FILTER_BUTTON);
 		break;
+	case enhancementtoolbar::Group::CSVTable:
+		setButtonVisibility(CSV_TABLE_BUTTON);
+		break;
 	case enhancementtoolbar::Group::MarkerNavigation:
 		m_nLastMarkerAvailableWidth = -1;
 		m_nVisibleMarkerCount = static_cast<size_t>(-1);
@@ -1526,31 +1550,9 @@ void CMainToolBar::ShowCSVOptionsMenu()
 	if (!m_pOwner || !m_pOwner->IsCSVTableMode()) return;
 	HMENU menu = ::CreatePopupMenu();
 	if (!menu) return;
-	::AppendMenuW(menu, MF_STRING, CSV_MENU_AUTO, L"区切り文字を自動判定");
-	::AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
-	::AppendMenuW(menu, MF_STRING, CSV_MENU_COMMA, L"カンマ (,)");
-	::AppendMenuW(menu, MF_STRING, CSV_MENU_TAB, L"タブ");
-	::AppendMenuW(menu, MF_STRING, CSV_MENU_SEMICOLON, L"セミコロン (;)");
-	::AppendMenuW(menu, MF_STRING, CSV_MENU_PIPE, L"縦棒 (|)");
-	::AppendMenuW(menu, MF_STRING, CSV_MENU_CUSTOM, L"その他の1文字...");
-	::AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
 	::AppendMenuW(menu, MF_STRING, CSV_MENU_HEADER, L"ヘッダーあり");
 	::AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
 	::AppendMenuW(menu, MF_STRING, CSV_MENU_AUTOSIZE, L"列幅を自動調整（先頭 200 件）");
-	const wchar_t delimiter = m_pOwner->GetCSVDelimiter();
-	const bool autoDetect = m_pOwner->IsCSVAutoDelimiterEnabled();
-	::CheckMenuItem(menu, CSV_MENU_AUTO, MF_BYCOMMAND | (autoDetect ? MF_CHECKED : MF_UNCHECKED));
-	const UINT delimiterCommand = delimiter == L'\t' ? CSV_MENU_TAB
-		: delimiter == L';' ? CSV_MENU_SEMICOLON
-		: delimiter == L'|' ? CSV_MENU_PIPE : CSV_MENU_COMMA;
-	::CheckMenuRadioItem(menu, CSV_MENU_COMMA, CSV_MENU_PIPE, delimiterCommand, MF_BYCOMMAND);
-	if (!autoDetect && delimiter != L',' && delimiter != L'\t' &&
-		delimiter != L';' && delimiter != L'|') {
-		::CheckMenuItem(menu, CSV_MENU_CUSTOM, MF_BYCOMMAND | MF_CHECKED);
-	}
-	for (UINT item = CSV_MENU_COMMA; item <= CSV_MENU_PIPE; ++item) {
-		::EnableMenuItem(menu, item, MF_BYCOMMAND | (autoDetect ? MF_GRAYED : MF_ENABLED));
-	}
 	::CheckMenuItem(menu, CSV_MENU_HEADER,
 		MF_BYCOMMAND | (m_pOwner->IsCSVHeaderEnabled() ? MF_CHECKED : MF_UNCHECKED));
 
@@ -1561,28 +1563,6 @@ void CMainToolBar::ShowCSVOptionsMenu()
 		point.x, point.y, 0, m_pOwner->GetHwnd(), nullptr);
 	::DestroyMenu(menu);
 	switch (command) {
-	case CSV_MENU_AUTO: m_pOwner->SetCSVDelimiter(delimiter, true); break;
-	case CSV_MENU_COMMA: m_pOwner->SetCSVDelimiter(L',', false); break;
-	case CSV_MENU_TAB: m_pOwner->SetCSVDelimiter(L'\t', false); break;
-	case CSV_MENU_SEMICOLON: m_pOwner->SetCSVDelimiter(L';', false); break;
-	case CSV_MENU_PIPE: m_pOwner->SetCSVDelimiter(L'|', false); break;
-	case CSV_MENU_CUSTOM: {
-		WCHAR value[16]{};
-		CDlgInput1 dialog;
-		if (dialog.DoModal(CEditApp::getInstance()->GetAppInstance(), m_pOwner->GetHwnd(),
-			L"CSV区切り文字", L"区切り文字を1文字入力してください（Tab は \\t）。",
-			_countof(value) - 1, value)) {
-			wchar_t delimiter = 0;
-			if (wcscmp(value, L"\\t") == 0) delimiter = L'\t';
-			else if (value[0] != L'\0' && value[1] == L'\0') delimiter = value[0];
-			if (delimiter == 0 || delimiter == L'"' || delimiter == L'\r' || delimiter == L'\n') {
-				m_pOwner->SendStatusMessage(L"CSV 区切り文字は引用符以外の1文字にしてください。");
-			} else {
-				m_pOwner->SetCSVDelimiter(delimiter, false);
-			}
-		}
-		break;
-	}
 	case CSV_MENU_HEADER: m_pOwner->ToggleCSVHeader(); break;
 	case CSV_MENU_AUTOSIZE: m_pOwner->AutoSizeCSVTableColumns(); break;
 	default: break;
@@ -1603,6 +1583,8 @@ bool CMainToolBar::GetEnhancementTooltipText(HWND hwndTooltip, UINT_PTR idFrom, 
 		text = L"コード折りたたみ機能の有効／無効を切り替えます";
 	} else if (id == REALTIME_FILTER_BUTTON) {
 		text = L"文書を変更せず、条件に一致する行だけを表示します";
+	} else if (id == CSV_TABLE_BUTTON) {
+		text = L"CSV テーブル表示の切替（再クリックでテキスト表示へ戻ります）";
 	} else if (id == WORDMARKER_PREVIOUS_BUTTON) {
 		text = L"前へ：前の自動 Marker に移動";
 	} else if (id == WORDMARKER_NEXT_BUTTON) {

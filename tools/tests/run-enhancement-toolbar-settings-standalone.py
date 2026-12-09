@@ -136,14 +136,16 @@ def check_toolbar_wiring() -> None:
     assert "WORDMARKER_NEXT_BUTTON" not in draw_filter
     assert "WORDMARKER_OVERFLOW_BUTTON" in draw_filter
     for group in ("CurlSyntax", "RainbowBracket", "MarkerNavigation", "MarkerNavigationButtons",
-                  "RealtimeFilter", "CodeFolding"):
+                  "RealtimeFilter", "CodeFolding", "CSVTable"):
         assert f"enhancementtoolbar::Group::{group}" in toolbar
     assert "buttons[3].idCommand = CODEFOLD_BUTTON" in toolbar
     assert "buttons[3].fsStyle = BTNS_CHECK | BTNS_AUTOSIZE | BTNS_SHOWTEXT;" in toolbar
     assert "buttons[4].idCommand = REALTIME_FILTER_BUTTON" in toolbar
-    assert "buttons[6].idCommand = WORDMARKER_PREVIOUS_BUTTON" in toolbar
+    assert "buttons[7].idCommand = WORDMARKER_PREVIOUS_BUTTON" in toolbar
     assert toolbar.index('labels.append(L"\\u2009折りたたみ")') < toolbar.index('labels.append(L"\\u2009フィルター")')
     assert toolbar.index('labels.append(L"\\u2009フィルター")') < toolbar.index('labels.append(L"前へ")')
+    assert toolbar.index('labels.append(L"\\u2009フィルター")') < toolbar.index('labels.append(L"CSV表示")') < toolbar.index('labels.append(L"前へ")')
+    assert "buttons[5].idCommand = CSV_TABLE_BUTTON" in toolbar
     assert "MULTICURSOR_BUTTON" not in toolbar
     assert "ShowMultiCursorMenu" not in toolbar
     commander = (ROOT / "sakura_core/cmd/CViewCommander.cpp").read_text(encoding="utf-8-sig")
@@ -179,12 +181,9 @@ def check_toolbar_wiring() -> None:
     assert "WM_CLOSE" in edit_window and "SW_HIDE" in edit_window
     assert "ShowCSVOperationsDialog()" in edit_window
     assert "if (fromCSVMenu) self->m_pOwner->ShowCSVOperationsDialog()" in toolbar
-    csv_menu_migration = settings_io.split("Migrate the CSV submenu inserted by older enhancement builds", 1)[1].split(
-        "if (hasCSVMenu) nVersion", 1
-    )[0]
-    assert "isGeneratedOldCSVMenu" in csv_menu_migration
-    assert "removeCount = childCount - 1" in csv_menu_migration
-    assert "const int csvCommands[] = { F_CSV_EDIT };" in settings_io
+    assert "const int removeCount = end - start;" in settings_io
+    assert "mainmenu.m_cMainMenuTbl[start].m_nFunc != F_CSV_TOPMENU" in settings_io
+    assert "CSV_TABLE_BUTTON" in toolbar
     rc_text = (ROOT / "sakura_core/sakura_rc.rc").read_text(encoding="utf-16")
     assert 'F_CSV_EDIT               "CSV 操作..."' in rc_text
     fold_click = toolbar.split("if (command == CODEFOLD_BUTTON && fromEnhancementToolbar)", 1)[1].split(
@@ -229,9 +228,9 @@ def check_toolbar_wiring() -> None:
     assert "setButtonVisibility(WORDMARKER_PREVIOUS_BUTTON)" in marker_visibility
     assert "setButtonVisibility(WORDMARKER_NEXT_BUTTON)" in marker_visibility
     assert "LayoutMarkerControls();" in visibility_apply
-    assert "command >= TOOLBAR_MENU_CURL_SYNTAX && command <= TOOLBAR_MENU_MARKER_NAVIGATION) return 0L" in toolbar
+    assert "command >= TOOLBAR_MENU_CURL_SYNTAX && command <= TOOLBAR_MENU_CSV_TABLE) return 0L" in toolbar
     menu_labels = ['L"構文チェックを表示"', 'L"括弧色を表示"', 'L"折りたたみを表示"',
-                   'L"フィルターを表示"', 'L"前へ／次へを表示"', 'L"Markerを表示"']
+                   'L"フィルターを表示"', 'L"CSV表示を表示"', 'L"前へ／次へを表示"', 'L"Markerを表示"']
     menu_positions = [menu_layout.index(label) for label in menu_labels]
     assert menu_positions == sorted(menu_positions)
     assert "Group::MarkerNavigationButtons" in menu_layout
@@ -239,7 +238,7 @@ def check_toolbar_wiring() -> None:
     assert menu_layout.count("AppendMenuW(menu, MF_SEPARATOR") == 2
     assert "clientPoint.x, clientPoint.y, 0, m_hwndEnhancementToolBar, nullptr" in toolbar
     edit_window = (ROOT / "sakura_core/window/CEditWnd.cpp").read_text(encoding="utf-8-sig")
-    assert "LOWORD(wParam) >= 0xE601 && LOWORD(wParam) <= 0xE606) return 0L" in edit_window
+    assert "LOWORD(wParam) >= 0xE601 && LOWORD(wParam) <= 0xE607) return 0L" in edit_window
     assert 'L"EnhancementToolbar", L"VisibilityMask"' in settings_io
     assert 'L"EnhancementToolbar", L"MarkerNavigationVisibilityVersion"' in settings_io
     assert "NeedsMarkerNavigationVisibilityMigration" in settings_io

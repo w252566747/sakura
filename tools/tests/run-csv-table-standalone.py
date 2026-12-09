@@ -11,28 +11,41 @@ ROOT = Path(__file__).resolve().parents[2]
 def main() -> None:
     dialog_source = (ROOT / "sakura_core/window/CEditWnd.cpp").read_text(encoding="utf-8-sig")
     assert "if (message == WM_CTLCOLORLISTBOX)" in dialog_source
-    assert dialog_source.count("CBS_DROPDOWN | CBS_AUTOHSCROLL | WS_VSCROLL") == 7
+    assert dialog_source.count("CBS_DROPDOWN | CBS_AUTOHSCROLL | WS_VSCROLL") == 6
     assert "IsCSVOperationsComboControl(control.id) ? WS_EX_CLIENTEDGE : 0" in dialog_source
     assert "CB_SETITEMHEIGHT, 1, itemHeight" in dialog_source
     assert "Match the search dialog: frame both the combo and its selection" in dialog_source
     assert "SetWindowLongPtrW(edit, GWL_EXSTYLE, editExtendedStyle | WS_EX_CLIENTEDGE)" in dialog_source
     assert "CB_SETITEMHEIGHT, 0, itemHeight" not in dialog_source
     assert dialog_source.count('L"EDIT", L"') >= 10
-    assert dialog_source.count("ES_AUTOHSCROLL | ES_READONLY | WS_BORDER") == 10
+    assert dialog_source.count("ES_AUTOHSCROLL | ES_READONLY | WS_BORDER") == 9
     assert "IsCSVOperationsLabelControl(control.id) ? 0 : WS_TABSTOP" in dialog_source
     assert "EM_SETREADONLY, TRUE, 0" in dialog_source
     assert "CB_SETEXTENDEDUI, TRUE, 0" in dialog_source
     assert "SendMessageW(tabs, WM_SETFONT" in dialog_source
-    delimiter_initialization = dialog_source.split("const wchar_t* delimiterLabels[]", 1)[1].split(
-        "const wchar_t* operators[]", 1
-    )[0]
-    assert "CB_SETCURSEL, 0, 0" in delimiter_initialization
+    assert 'L"区切り文字：自動判定（バックグラウンド）"' in dialog_source
+    assert "CSV_OP_DELIMITER, CB_ADDSTRING" not in dialog_source
+    assert "CSV_OP_DELIMITER_APPLY" not in dialog_source
+    assert "m_bCSVAutoDetectDelimiter = true;" in dialog_source
+    assert "CDDS_ITEMPREPAINT | CDDS_SUBITEM" in dialog_source
+    assert "((subItem - 1) % 2) == 1" in dialog_source
+    assert "ScheduleCSVTablePatchedSnapshot(patch, dataRow, dataColumn, value)" in dialog_source
+    assert "m_strCSVOptimisticCellValue = std::move(value)" in dialog_source
+    assert "m_nCSVOptimisticSourceRow" in dialog_source
+    assert "LVS_EX_FULLROWSELECT" in dialog_source
+    assert "ShowCSVTableContextMenu(screenPoint, activate->iItem, activate->iSubItem)" in dialog_source
+    assert "CSVTableProc" in dialog_source
+    assert "!m_bCSVFastTableEditInProgress" in dialog_source
     assert "SetBkColor(dc, ::GetSysColor(COLOR_WINDOW))" in dialog_source
     menu_source = (ROOT / "sakura_core/env/CShareData_IO.cpp").read_text(encoding="utf-8-sig")
-    assert "mainmenu.m_cMainMenuTbl[i].m_nFunc == F_CSV_TOPMENU" in menu_source
-    assert "for (int index = 0; index < mainmenu.m_nMainMenuNum; ++index)" in menu_source
-    assert "item.m_nType == T_SEPARATOR || item.m_nFunc == F_SEPARATOR" in menu_source
-    assert "expectedCommand == static_cast<int>(std::size(expected))" in menu_source
+    assert "mainmenu.m_cMainMenuTbl[start].m_nFunc != F_CSV_TOPMENU" in menu_source
+    assert "const int removeCount = end - start;" in menu_source
+    toolbar_source = (ROOT / "sakura_core/window/CMainToolBar.cpp").read_text(encoding="utf-8-sig")
+    assert 'labels.append(L"\\u2009フィルター")' in toolbar_source
+    assert 'labels.append(L"CSV表示")' in toolbar_source
+    assert toolbar_source.index('labels.append(L"\\u2009フィルター")') < toolbar_source.index('labels.append(L"CSV表示")')
+    assert "buttons[5].idCommand = CSV_TABLE_BUTTON" in toolbar_source
+    assert "SchedulePatchedFromSnapshot" in (ROOT / "sakura_core/parse/CSVTableParseService.cpp").read_text(encoding="utf-8-sig")
     assert "pcMenu->m_cMainMenuTbl[nIdxStr].m_nFunc == F_CSV_TOPMENU" in dialog_source
     assert "InitMenu_Function(hMenu, static_cast<EFunctionCode>(F_CSV_EDIT), LS(F_CSV_EDIT), L\"\")" in dialog_source
     with tempfile.TemporaryDirectory(prefix="sakura-csv-table-") as temp:

@@ -62,7 +62,23 @@ int main() {
   assert(reparsed.snapshot->Text() == original);
   assert(reparsed.snapshot->Options().delimiter == L'\t');
   assert(reparsed.snapshot->Parsed().maxFieldCount == 1);
-  std::cout << "CSV parse worker reuses immutable source text when delimiter changes\n";
+
+  TextEditPatch patch{12, 3, L"ONE", true};
+  service.SchedulePatchedFromSnapshot(41, 10, initial.snapshot, patch, comma, receive, true);
+  TableParseResult patched = waitForResult();
+  assert(!patched.failed && patched.snapshot);
+  assert(patched.documentVersion == 10);
+  assert(patched.snapshot->Text() == L"left,right\r\nONE,two\r\n");
+  assert(patched.snapshot->Parsed().records.size() == 2);
+
+  ParseOptions automatic;
+  automatic.autoDetectDelimiter = true;
+  service.Schedule(41, 11, L"a\tb\r\n1\t2\r\n", automatic, receive, true);
+  TableParseResult detected = waitForResult();
+  assert(!detected.failed && detected.snapshot);
+  assert(detected.snapshot->Options().delimiter == L'\t');
+  assert(detected.snapshot->Parsed().maxFieldCount == 2);
+  std::cout << "CSV parse worker supports patched cell edits and background delimiter detection\n";
 }
 ''', encoding="utf-8")
         subprocess.run([
