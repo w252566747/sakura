@@ -227,13 +227,15 @@ def main() -> int:
         editor_hwnd = edit.handle
         if win32gui.GetParent(editor_hwnd) != hwnd:
             raise AssertionError("the visible Edit control is not the CSV cell editor")
-        # Use the explicit Unicode Win32 entry point; the UI automation
-        # keyboard helpers can target the editor pane instead of this short-
-        # lived child control on the hosted desktop.
-        entered_text = ctypes.create_unicode_buffer("  added spaces  ")
-        set_text_result = SEND_MESSAGE(editor_hwnd, win32con.WM_SETTEXT, 0,
-                                       ctypes.addressof(entered_text))
-        evidence["cell_editor_set_text_result"] = set_text_result
+        # WM_SETTEXT pointers cannot be dereferenced across process boundaries.
+        # Bring Sakura forward, click its short-lived EDIT child, then type as
+        # a user so the actual control receives the input.
+        win32gui.SetForegroundWindow(window.handle)
+        time.sleep(0.1)
+        edit.click_input()
+        send_keys("^a")
+        send_keys("  added spaces  ", with_spaces=True)
+        time.sleep(0.1)
         entered = win32gui.GetWindowText(editor_hwnd)
         evidence["cell_editor_text_before_commit"] = entered
         if entered != "  added spaces  ":
