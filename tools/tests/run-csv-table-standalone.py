@@ -32,10 +32,12 @@ def main() -> None:
     assert "void CEditWnd::PaintCSVTableBands(HDC hdc, const RECT& invalidRect)" in dialog_source
     assert "GetUpdateRect(hwnd, &invalidRect, FALSE)" in dialog_source
     assert "m_bCSVCollectingPaintCellText = true" in dialog_source
-    assert "std::lower_bound(m_vCSVTablePaintCellText.begin()" in dialog_source
+    assert "m_csvTablePaintCellText.find({ item, subItem })" in dialog_source
     assert "GetItemRect(m_hwndCSVTable, item, &rowRect, LVIR_BOUNDS)" in dialog_source
     assert "::FillRect(hdc, &fillRect, background)" in dialog_source
     assert "::DrawTextW(hdc, cellText->c_str(), -1, &textRect" in dialog_source
+    assert "DT_END_ELLIPSIS" not in dialog_source.split("void CEditWnd::PaintCSVTableBands", 1)[1].split(
+        "LRESULT CALLBACK CEditWnd::CSVCellEditProc", 1)[0]
     assert "owner->PaintCSVTableBands(dc, invalidRect);" in dialog_source
     assert "m_nCSVSelectedColumn = headerClick->iItem;" in dialog_source
     header_click = dialog_source.split("pnmh->code == HDN_ITEMCLICKW", 1)[1].split(
@@ -97,6 +99,11 @@ int main() {
   CSVTableModel model(snapshot, true);
   assert(model.RowCount() == 2 && model.ColumnCount() == 3);
   assert(model.CellText(0, 1) == L"A, one");
+
+  const std::wstring quotedText = L"id,value\r\n1,\"  keep  spaces, \"\"double\"\" and 'single'  \"";
+  auto quotedSnapshot = CSVTableSnapshot::Create(quotedText);
+  CSVTableModel quotedModel(quotedSnapshot, true);
+  assert(quotedModel.CellText(0, 1) == L"  keep  spaces, \"double\" and 'single'  ");
 
   const auto edit = model.PrepareCellEdit(0, 1, L"A, one, revised");
   const auto edited = Apply(text, edit);

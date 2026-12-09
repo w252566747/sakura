@@ -3152,19 +3152,15 @@ LRESULT CALLBACK CEditWnd::CSVTableProc(HWND hwnd, UINT message, WPARAM wParam, 
 			const int firstItem = std::max(0, ListView_GetTopIndex(hwnd));
 			const int visibleRows = std::max(1, ListView_GetCountPerPage(hwnd)) + 2;
 			const int lastItem = std::min(ListView_GetItemCount(hwnd), firstItem + visibleRows);
-			std::vector<CSVTablePaintCellText>& paintText = owner->m_vCSVTablePaintCellText;
-			paintText.erase(std::remove_if(paintText.begin(), paintText.end(),
-				[firstItem, lastItem](const CSVTablePaintCellText& cell) {
-					return cell.item < firstItem || cell.item >= lastItem;
-				}), paintText.end());
-			try {
-				const int columns = Header_GetItemCount(ListView_GetHeader(hwnd));
-				paintText.reserve(static_cast<std::size_t>(visibleRows) *
-					static_cast<std::size_t>(std::max(0, columns - 1)));
-				owner->m_bCSVCollectingPaintCellText = true;
-			} catch (...) {
-				owner->m_bCSVCollectingPaintCellText = false;
+			auto& paintText = owner->m_csvTablePaintCellText;
+			for (auto cell = paintText.begin(); cell != paintText.end();) {
+				if (cell->first.first < firstItem || cell->first.first >= lastItem) {
+					cell = paintText.erase(cell);
+				} else {
+					++cell;
+				}
 			}
+			owner->m_bCSVCollectingPaintCellText = true;
 		}
 		const LRESULT result = ::DefSubclassProc(hwnd, message, wParam, lParam);
 		if (paintCSVBands) {
@@ -3255,16 +3251,11 @@ void CEditWnd::PaintCSVTableBands(HDC hdc, const RECT& invalidRect)
 			HBRUSH background = selectedColumn ? selectedColumnBrush : stripeBrush;
 			if (background) ::FillRect(hdc, &fillRect, background);
 
-			const auto cachedText = std::lower_bound(m_vCSVTablePaintCellText.begin(),
-				m_vCSVTablePaintCellText.end(), std::pair{ item, subItem },
-				[](const CSVTablePaintCellText& cell, const std::pair<int, int>& key) {
-					return cell.item != key.first ? cell.item < key.first : cell.subItem < key.second;
-				});
 			std::wstring fallbackText;
 			const std::wstring* cellText = nullptr;
-			if (cachedText != m_vCSVTablePaintCellText.end() &&
-				cachedText->item == item && cachedText->subItem == subItem) {
-				cellText = &cachedText->text;
+			const auto cachedText = m_csvTablePaintCellText.find({ item, subItem });
+			if (cachedText != m_csvTablePaintCellText.end()) {
+				cellText = &cachedText->second;
 			} else {
 				try {
 					const std::size_t sourceRow = CSVSourceRow(static_cast<std::size_t>(item));
@@ -3285,7 +3276,7 @@ void CEditWnd::PaintCSVTableBands(HDC hdc, const RECT& invalidRect)
 			textRect.left += 6;
 			textRect.right -= 4;
 			if (cellText) ::DrawTextW(hdc, cellText->c_str(), -1, &textRect,
-				DT_SINGLELINE | DT_VCENTER | DT_END_ELLIPSIS | DT_NOPREFIX);
+				DT_SINGLELINE | DT_VCENTER | DT_NOPREFIX);
 		}
 	}
 	if (stripeBrush) ::DeleteObject(stripeBrush);
@@ -5210,19 +5201,10 @@ LRESULT CEditWnd::DispatchEvent(
 				}
 				if (m_bCSVCollectingPaintCellText && display->item.iSubItem > 0) {
 					try {
-						auto cell = std::lower_bound(m_vCSVTablePaintCellText.begin(),
-							m_vCSVTablePaintCellText.end(), std::pair{ display->item.iItem, display->item.iSubItem },
-							[](const CSVTablePaintCellText& cached, const std::pair<int, int>& key) {
-								return cached.item != key.first ? cached.item < key.first : cached.subItem < key.second;
-							});
-						if (cell != m_vCSVTablePaintCellText.end() && cell->item == display->item.iItem &&
-							cell->subItem == display->item.iSubItem) {
-							cell->text.assign(m_csvTableDisplayText);
-						} else {
-							cell = m_vCSVTablePaintCellText.insert(cell, { display->item.iItem,
-								display->item.iSubItem, std::move(m_csvTableDisplayText) });
-						}
-						display->item.pszText = cell->text.data();
+						auto& cachedText = m_csvTablePaintCellText[
+							{ display->item.iItem, display->item.iSubItem }];
+						cachedText.assign(m_csvTableDisplayText);
+						display->item.pszText = cachedText.data();
 					} catch (...) {
 						display->item.pszText = m_csvTableDisplayText.data();
 					}

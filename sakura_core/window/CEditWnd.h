@@ -59,6 +59,7 @@
 #include "parse/RealtimeTextFilter.h"
 
 #include <mutex>
+#include <map>
 #include <optional>
 #include <cstdint>
 #include <string>
@@ -113,11 +114,6 @@ private:
 	using SelectionHolder = cxx::ResourceHolder<&::SelectObject>;
 	using SMenubarMessage = StaticString<MENUBAR_MESSAGE_MAX_LEN>;
 	using WindowDcHolder = cxx::ResourceHolder<&::ReleaseDC>;
-	struct CSVTablePaintCellText {
-		int item = -1;
-		int subItem = -1;
-		std::wstring text;
-	};
 
 public:
 	CEditWnd();
@@ -566,7 +562,7 @@ private:
 	FontHolder m_hCSVTableFont = nullptr;
 	int m_nCSVZoomWheelDelta = 0;
 	bool m_bCSVCollectingPaintCellText = false;
-	std::vector<CSVTablePaintCellText> m_vCSVTablePaintCellText;
+	std::map<std::pair<int, int>, std::wstring> m_csvTablePaintCellText;
 	HWND m_hwndCSVOperationsDialog = nullptr;
 	HWND m_hwndCSVCellEdit = nullptr;
 	std::uintptr_t m_uCSVTableSnapshotDocumentIdentity = 0;
