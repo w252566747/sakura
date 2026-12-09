@@ -2328,11 +2328,20 @@ def main() -> int:
         if csv_sample.read_bytes() != csv_original:
             raise AssertionError("Entering CSV mode changed the source file")
 
-        edit_rect = wintypes.RECT()
-        edit_rect.left = 1  # first CSV data column
-        edit_rect.top = 0   # LVIR_BOUNDS
-        if not win32gui.SendMessage(csv_table_hwnd, 0x1038, 0, ctypes.addressof(edit_rect)):
-            raise AssertionError("CSV cell rectangle is unavailable for the edit latency check")
+        def csv_cell_rect(row: int, subitem: int) -> wintypes.RECT:
+            # LVM_GETSUBITEMRECT is unreliable for this owner-data list view on
+            # some Windows common-control builds. Get the native row bounds and
+            # use the list view's own column widths to derive the cell bounds.
+            row_rect = wintypes.RECT()
+            row_rect.top = 0  # LVIR_BOUNDS
+            if not win32gui.SendMessage(csv_table_hwnd, 0x100E, row, ctypes.addressof(row_rect)):
+                raise AssertionError(f"CSV row rectangle is unavailable for row={row}")
+            left = sum(int(win32gui.SendMessage(csv_table_hwnd, 0x101D, column, 0))
+                       for column in range(subitem))
+            width = int(win32gui.SendMessage(csv_table_hwnd, 0x101D, subitem, 0))
+            return wintypes.RECT(left, row_rect.top, left + width, row_rect.bottom)
+
+        edit_rect = csv_cell_rect(0, 1)
         csv_table.double_click_input(coords=(
             edit_rect.left + (edit_rect.right - edit_rect.left) // 2,
             edit_rect.top + (edit_rect.bottom - edit_rect.top) // 2,
@@ -2370,11 +2379,7 @@ def main() -> int:
             raise AssertionError(f"CSV edited value took visibly long to return: {edit_display_latency:.3f}s")
 
         def csv_cell_pixel(row: int, subitem: int) -> tuple[int, int, int]:
-            rect = wintypes.RECT()
-            rect.left = subitem
-            rect.top = 0  # LVIR_BOUNDS
-            if not win32gui.SendMessage(csv_table_hwnd, 0x1038, row, ctypes.addressof(rect)):
-                raise AssertionError(f"CSV cell rectangle missing for row={row}, column={subitem}")
+            rect = csv_cell_rect(row, subitem)
             top_left = win32gui.ClientToScreen(csv_table_hwnd, (rect.left, rect.top))
             bottom_right = win32gui.ClientToScreen(csv_table_hwnd, (rect.right, rect.bottom))
             x = top_left[0] + max(5, (bottom_right[0] - top_left[0]) - 7)
@@ -2415,11 +2420,7 @@ def main() -> int:
         win32api.keybd_event(win32con.VK_ESCAPE, 0, 0, 0)
         win32api.keybd_event(win32con.VK_ESCAPE, 0, win32con.KEYEVENTF_KEYUP, 0)
 
-        row_rect = wintypes.RECT()
-        row_rect.left = 0
-        row_rect.top = 0
-        if not win32gui.SendMessage(csv_table_hwnd, 0x1038, 0, ctypes.addressof(row_rect)):
-            raise AssertionError("CSV row-number cell rectangle is unavailable")
+        row_rect = csv_cell_rect(0, 0)
         row_top_left = win32gui.ClientToScreen(csv_table_hwnd, (row_rect.left, row_rect.top))
         row_bottom_right = win32gui.ClientToScreen(csv_table_hwnd, (row_rect.right, row_rect.bottom))
         row_point = (row_top_left[0] + 8, (row_top_left[1] + row_bottom_right[1]) // 2)
