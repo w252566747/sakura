@@ -27,15 +27,16 @@ def main() -> None:
     assert "CSV_OP_DELIMITER, CB_ADDSTRING" not in dialog_source
     assert "CSV_OP_DELIMITER_APPLY" not in dialog_source
     assert "m_bCSVAutoDetectDelimiter = true;" in dialog_source
-    assert "pnmh->code == NM_CUSTOMDRAW" in dialog_source
-    assert "CDDS_ITEMPREPAINT | CDDS_SUBITEM" in dialog_source
+    assert "if (message == WM_PAINT)" in dialog_source
+    assert "void CEditWnd::PaintCSVTableBands(HDC hdc, const RECT& invalidRect)" in dialog_source
+    assert "GetUpdateRect(hwnd, &invalidRect, FALSE)" in dialog_source
+    assert "m_bCSVCollectingPaintCellText = true" in dialog_source
+    assert "m_csvTablePaintCellText.find({ item, subItem })" in dialog_source
     assert "m_ColorInfoArr[COLORIDX_SEARCH].m_sColorAttr.m_cBACK" in dialog_source
-    assert "RECT cellRect = draw->nmcd.rc" in dialog_source
-    assert "SetDCBrushColor(draw->nmcd.hdc, background)" in dialog_source
-    assert "GetStockObject(DC_BRUSH)" in dialog_source
+    assert "::DrawTextW(hdc, cellText->c_str(), -1, &textRect" in dialog_source
+    assert "DT_END_ELLIPSIS" not in dialog_source.split("void CEditWnd::PaintCSVTableBands", 1)[1].split(
+        "LRESULT CALLBACK CEditWnd::CSVCellEditProc", 1)[0]
     assert "void CEditWnd::InvalidateCSVTableColumn(int subItem)" in dialog_source
-    assert "std::wstring CEditWnd::PaintCSVTableBands" not in dialog_source
-    assert "m_csvTablePaintCellText" not in dialog_source
     assert "expectedTitles.push_back(L\"列\" + std::to_wstring(index + 1))" in dialog_source
     assert "title = L\"列\" + std::to_wstring(index + 1)" in dialog_source
     populate_columns = dialog_source.split("void CEditWnd::PopulateCSVTableColumns", 1)[1].split(

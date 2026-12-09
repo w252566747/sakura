@@ -3148,6 +3148,34 @@ LRESULT CALLBACK CEditWnd::CSVTableProc(HWND hwnd, UINT message, WPARAM wParam, 
 	[[maybe_unused]] UINT_PTR subclassId, DWORD_PTR referenceData)
 {
 	auto* owner = reinterpret_cast<CEditWnd*>(referenceData);
+	if (message == WM_PAINT) {
+		RECT invalidRect{};
+		const bool paintCSVBands = owner && owner->m_bCSVTableMode &&
+			::GetUpdateRect(hwnd, &invalidRect, FALSE) != FALSE;
+		if (paintCSVBands) {
+			const int firstItem = std::max(0, ListView_GetTopIndex(hwnd));
+			const int visibleRows = std::max(1, ListView_GetCountPerPage(hwnd)) + 2;
+			const int lastItem = std::min(ListView_GetItemCount(hwnd), firstItem + visibleRows);
+			auto& paintText = owner->m_csvTablePaintCellText;
+			for (auto cell = paintText.begin(); cell != paintText.end();) {
+				if (cell->first.first < firstItem || cell->first.first >= lastItem) {
+					cell = paintText.erase(cell);
+				} else {
+					++cell;
+				}
+			}
+			owner->m_bCSVCollectingPaintCellText = true;
+		}
+		const LRESULT result = ::DefSubclassProc(hwnd, message, wParam, lParam);
+		if (paintCSVBands) {
+			owner->m_bCSVCollectingPaintCellText = false;
+			if (HDC dc = ::GetDC(hwnd)) {
+				owner->PaintCSVTableBands(dc, invalidRect);
+				::ReleaseDC(hwnd, dc);
+			}
+		}
+		return result;
+	}
 	if (message == WM_MOUSEWHEEL && owner && (LOWORD(wParam) & MK_CONTROL) != 0) {
 		// WM_MOUSEWHEEL's key-state bits are authoritative for this event. Route
 		// Ctrl+wheel through Sakura's configured wheel binding instead of asking
@@ -3184,6 +3212,84 @@ LRESULT CALLBACK CEditWnd::CSVTableProc(HWND hwnd, UINT message, WPARAM wParam, 
 		}
 	}
 	return ::DefSubclassProc(hwnd, message, wParam, lParam);
+}
+
+void CEditWnd::PaintCSVTableBands(HDC hdc, const RECT& invalidRect)
+{
+	if (!hdc || !m_hwndCSVTable || !m_csvTableModel) return;
+	HWND header = ListView_GetHeader(m_hwndCSVTable);
+	const int columnCount = header ? Header_GetItemCount(header) : 0;
+	const int itemCount = ListView_GetItemCount(m_hwndCSVTable);
+	if (columnCount <= 1 || itemCount <= 0) return;
+
+	const int firstItem = std::max(0, ListView_GetTopIndex(m_hwndCSVTable));
+	const int visibleCount = std::max(1, ListView_GetCountPerPage(m_hwndCSVTable)) + 2;
+	const int lastItem = std::min(itemCount, firstItem + visibleCount);
+	const COLORREF textColor = ListView_GetTextColor(m_hwndCSVTable);
+	const int savedDC = ::SaveDC(hdc);
+	::IntersectClipRect(hdc, invalidRect.left, invalidRect.top, invalidRect.right, invalidRect.bottom);
+	if (HFONT font = reinterpret_cast<HFONT>(::SendMessageW(m_hwndCSVTable, WM_GETFONT, 0, 0))) {
+		::SelectObject(hdc, font);
+	}
+	::SetBkMode(hdc, TRANSPARENT);
+	::SetTextColor(hdc, textColor);
+	HBRUSH stripeBrush = ::CreateSolidBrush(RGB(230, 238, 247));
+	const CEditView& view = GetActiveView();
+	const auto* typeData = view.m_pTypeData;
+	const COLORREF selectedColumnColor = typeData && typeData->m_ColorInfoArr[COLORIDX_SEARCH].m_bDisp
+		? typeData->m_ColorInfoArr[COLORIDX_SEARCH].m_sColorAttr.m_cBACK : RGB(255, 255, 0);
+	HBRUSH selectedColumnBrush = ::CreateSolidBrush(selectedColumnColor);
+	for (int item = firstItem; item < lastItem; ++item) {
+		RECT rowRect{};
+		if (!ListView_GetItemRect(m_hwndCSVTable, item, &rowRect, LVIR_BOUNDS)) continue;
+		RECT visibleRow{};
+		if (!::IntersectRect(&visibleRow, &rowRect, &invalidRect)) continue;
+		if ((ListView_GetItemState(m_hwndCSVTable, item, LVIS_SELECTED) & LVIS_SELECTED) != 0) continue;
+
+		for (int subItem = 1; subItem < columnCount; ++subItem) {
+			const bool selectedColumn = subItem == m_nCSVSelectedColumn;
+			if (!selectedColumn && ((subItem - 1) % 2) != 1) continue;
+			RECT cellRect{};
+			if (!ListView_GetSubItemRect(m_hwndCSVTable, item, subItem, LVIR_BOUNDS, &cellRect)) continue;
+			RECT visibleCell{};
+			if (!::IntersectRect(&visibleCell, &cellRect, &invalidRect)) continue;
+			RECT fillRect = cellRect;
+			fillRect.right = std::max(fillRect.left, fillRect.right - 1);
+			fillRect.bottom = std::max(fillRect.top, fillRect.bottom - 1);
+			HBRUSH background = selectedColumn ? selectedColumnBrush : stripeBrush;
+			if (background) ::FillRect(hdc, &fillRect, background);
+
+			std::wstring fallbackText;
+			const std::wstring* cellText = nullptr;
+			const auto cachedText = m_csvTablePaintCellText.find({ item, subItem });
+			if (cachedText != m_csvTablePaintCellText.end()) {
+				cellText = &cachedText->second;
+			} else {
+				try {
+					const std::size_t sourceRow = CSVSourceRow(static_cast<std::size_t>(item));
+					if (sourceRow == static_cast<std::size_t>(m_nCSVOptimisticSourceRow) &&
+						subItem == m_nCSVOptimisticSubItem) {
+						cellText = &m_strCSVOptimisticCellValue;
+					} else if (sourceRow < m_csvTableModel->RowCount()) {
+						fallbackText = m_csvTableModel->CellText(sourceRow, static_cast<std::size_t>(subItem - 1));
+						std::replace(fallbackText.begin(), fallbackText.end(), L'\r', L' ');
+						std::replace(fallbackText.begin(), fallbackText.end(), L'\n', L' ');
+						cellText = &fallbackText;
+					}
+				} catch (...) {
+					fallbackText.clear();
+				}
+			}
+			RECT textRect = cellRect;
+			textRect.left += 6;
+			textRect.right -= 4;
+			if (cellText) ::DrawTextW(hdc, cellText->c_str(), -1, &textRect,
+				DT_SINGLELINE | DT_VCENTER | DT_NOPREFIX);
+		}
+	}
+	if (stripeBrush) ::DeleteObject(stripeBrush);
+	if (selectedColumnBrush) ::DeleteObject(selectedColumnBrush);
+	if (savedDC != 0) ::RestoreDC(hdc, savedDC);
 }
 
 LRESULT CALLBACK CEditWnd::CSVCellEditProc(HWND hwnd, UINT message, WPARAM wParam, LPARAM lParam,
@@ -5078,44 +5184,6 @@ LRESULT CEditWnd::DispatchEvent(
 			}
 			return 0;
 		}
-		if (m_hwndCSVTable && pnmh->hwndFrom == m_hwndCSVTable && pnmh->code == NM_CUSTOMDRAW) {
-			auto* draw = reinterpret_cast<NMLVCUSTOMDRAW*>(lParam);
-			if (draw->nmcd.dwDrawStage == CDDS_PREPAINT) return CDRF_NOTIFYITEMDRAW;
-			if (draw->nmcd.dwDrawStage == CDDS_ITEMPREPAINT) return CDRF_NOTIFYSUBITEMDRAW;
-			if (draw->nmcd.dwDrawStage == (CDDS_ITEMPREPAINT | CDDS_SUBITEM)) {
-				const int item = static_cast<int>(draw->nmcd.dwItemSpec);
-				const int subItem = draw->iSubItem;
-				if (item < 0 || subItem <= 0 ||
-					(draw->nmcd.uItemState & CDIS_SELECTED) != 0) {
-					return CDRF_DODEFAULT;
-				}
-				COLORREF background = CLR_INVALID;
-				if (subItem == m_nCSVSelectedColumn) {
-					const CEditView& view = GetActiveView();
-					const auto* typeData = view.m_pTypeData;
-					if (typeData && typeData->m_ColorInfoArr[COLORIDX_SEARCH].m_bDisp) {
-						background = typeData->m_ColorInfoArr[COLORIDX_SEARCH].m_sColorAttr.m_cBACK;
-					} else {
-						background = RGB(255, 255, 0);
-					}
-				} else if (((subItem - 1) % 2) == 1) {
-					background = RGB(230, 238, 247);
-				}
-				if (background != CLR_INVALID) {
-					RECT cellRect = draw->nmcd.rc;
-					cellRect.right = std::max(cellRect.left, cellRect.right - 1);
-					cellRect.bottom = std::max(cellRect.top, cellRect.bottom - 1);
-					const int savedDC = ::SaveDC(draw->nmcd.hdc);
-					::SetDCBrushColor(draw->nmcd.hdc, background);
-					::FillRect(draw->nmcd.hdc, &cellRect,
-						reinterpret_cast<HBRUSH>(::GetStockObject(DC_BRUSH)));
-					if (savedDC != 0) ::RestoreDC(draw->nmcd.hdc, savedDC);
-					draw->clrTextBk = background;
-					return CDRF_NEWFONT;
-				}
-			}
-			return CDRF_DODEFAULT;
-		}
 		if (m_hwndCSVTable && pnmh->hwndFrom == m_hwndCSVTable && pnmh->code == NM_RCLICK) {
 			const auto* activate = reinterpret_cast<const NMITEMACTIVATE*>(lParam);
 			const int previouslySelectedColumn = m_nCSVSelectedColumn;
@@ -5155,7 +5223,18 @@ LRESULT CEditWnd::DispatchEvent(
 				} catch (...) {
 					m_csvTableDisplayText.clear();
 				}
-				display->item.pszText = m_csvTableDisplayText.data();
+				if (m_bCSVCollectingPaintCellText && display->item.iSubItem > 0) {
+					try {
+						auto& cachedText = m_csvTablePaintCellText[
+							{ display->item.iItem, display->item.iSubItem }];
+						cachedText.assign(m_csvTableDisplayText);
+						display->item.pszText = cachedText.data();
+					} catch (...) {
+						display->item.pszText = m_csvTableDisplayText.data();
+					}
+				} else {
+					display->item.pszText = m_csvTableDisplayText.data();
+				}
 			}
 			return 0;
 		}
