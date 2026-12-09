@@ -105,6 +105,10 @@ static void EnsureTitleBarCopyMenu(HWND hwnd, bool hasFilePath)
 
 static constexpr std::size_t CSV_BATCH_EDIT_MAX_SOURCE_CHARS = 8u * 1024u * 1024u;
 static constexpr std::size_t CSV_BATCH_EDIT_MAX_RECORDS = 100000u;
+// Keep document copying cooperative: bounded work followed by an idle interval
+// gives input, painting, and the modeless CSV dialog time on the UI thread.
+static constexpr UINT CSV_SNAPSHOT_TIMER_INTERVAL_MS = 8;
+static constexpr auto CSV_SNAPSHOT_UI_BUDGET = std::chrono::milliseconds(2);
 static INT_PTR CALLBACK RealtimeFilterDialogProc(HWND hwnd, UINT message, WPARAM wParam, LPARAM lParam)
 {
 	HWND owner = reinterpret_cast<HWND>(::GetWindowLongPtrW(hwnd, GWLP_USERDATA));
@@ -377,22 +381,37 @@ LRESULT CALLBACK CSVOperationsWindowProc(HWND window, UINT message, WPARAM wPara
 			if (child) ::SendMessageW(child, WM_SETFONT,
 				reinterpret_cast<WPARAM>(::GetStockObject(DEFAULT_GUI_FONT)), FALSE);
 			if (child && IsCSVOperationsComboControl(control.id)) {
-				// Apply the client edge after control creation and force a
-				// non-client recalculation so the closed field keeps its outline.
-				const LONG_PTR currentExtendedStyle = ::GetWindowLongPtrW(child, GWL_EXSTYLE);
-				::SetWindowLongPtrW(child, GWL_EXSTYLE, currentExtendedStyle | WS_EX_CLIENTEDGE);
-				::SetWindowPos(child, nullptr, 0, 0, 0, 0,
-					SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_FRAMECHANGED);
+				// Keep the native combo's single outer frame. Adding a second
+				// client edge to its internal edit shrinks the text area and can
+				// make the frame look detached from the displayed value.
 				::SendMessageW(child, CB_SETEXTENDEDUI, TRUE, 0);
 				HWND edit = ::FindWindowExW(child, nullptr, L"Edit", nullptr);
 				if (!edit) edit = ::GetWindow(child, GW_CHILD);
 				if (edit) {
-					const LONG_PTR editExtendedStyle = ::GetWindowLongPtrW(edit, GWL_EXSTYLE);
-					::SetWindowLongPtrW(edit, GWL_EXSTYLE, editExtendedStyle | WS_EX_CLIENTEDGE);
-					::SetWindowPos(edit, nullptr, 0, 0, 0, 0,
-						SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_FRAMECHANGED);
+					::SendMessageW(edit, WM_SETFONT,
+						reinterpret_cast<WPARAM>(::GetStockObject(DEFAULT_GUI_FONT)), FALSE);
 					::SendMessageW(edit, EM_SETREADONLY, TRUE, 0);
 				}
+				HWND list = ::FindWindowExW(child, nullptr, L"ComboLBox", nullptr);
+				if (list) ::SendMessageW(list, WM_SETFONT,
+					reinterpret_cast<WPARAM>(::GetStockObject(DEFAULT_GUI_FONT)), FALSE);
+
+				// Match the selection field and popup list to the same font metrics.
+				// The combo window height controls its popup area; keep that separate
+				// from the one-line selection field height.
+				HDC dc = ::GetDC(child);
+				TEXTMETRICW metrics{};
+				int itemHeight = 20;
+				if (dc) {
+					HFONT font = reinterpret_cast<HFONT>(::GetStockObject(DEFAULT_GUI_FONT));
+					HGDIOBJ previousFont = ::SelectObject(dc, font);
+					if (::GetTextMetricsW(dc, &metrics))
+						itemHeight = metrics.tmHeight + metrics.tmExternalLeading + 4;
+					if (previousFont && previousFont != HGDI_ERROR) ::SelectObject(dc, previousFont);
+					::ReleaseDC(child, dc);
+				}
+				itemHeight = (std::max)(18, (std::min)(itemHeight, 32));
+				::SendMessageW(child, CB_SETITEMHEIGHT, 1, itemHeight);
 			}
 		}
 		const wchar_t* delimiterLabels[] = { L"自動判定", L"カンマ (,)", L"タブ", L"セミコロン (;)", L"縦棒 (|)", L"その他" };
@@ -852,6 +871,8 @@ void CEditWnd::NotifyRealtimeFilterDocumentLoading(CEditDoc* document)
 		m_pCSVTableSnapshotScanLine = nullptr;
 		m_nCSVTableSnapshotLineOffset = 0;
 		m_strCSVTableSnapshotText.clear();
+		++m_uCSVTableParseRequestGeneration;
+		m_bCSVTableParseInFlight = false;
 		FinishCSVCellEdit(false);
 		++m_uCSVQueryGeneration;
 		m_nCSVPendingEditRow = m_nCSVPendingEditColumn = -1;
@@ -861,7 +882,10 @@ void CEditWnd::NotifyRealtimeFilterDocumentLoading(CEditDoc* document)
 		if (m_pCSVTableQueryService) m_pCSVTableQueryService->Cancel();
 		if (m_pCSVValidationService) m_pCSVValidationService->Cancel();
 		m_csvTableModel.reset();
+		++m_uCSVTableModelGeneration;
 		m_csvTableSnapshot.reset();
+		m_uCSVTableSnapshotDocumentIdentity = 0;
+		m_uCSVTableScanDocumentIdentity = 0;
 		m_vCSVTableViewRows.clear();
 		m_bCSVTableViewOrderIdentity = true;
 		m_bCSVValidationStale = true;
@@ -872,6 +896,21 @@ void CEditWnd::NotifyRealtimeFilterDocumentLoading(CEditDoc* document)
 			::InvalidateRect(m_hwndCSVTable, nullptr, TRUE);
 		}
 		RefreshCurlSyntaxErrorList();
+	} else {
+		// A document replacement invalidates cached line pointers and snapshots
+		// even when the CSV table view is currently hidden.
+		::KillTimer(GetHwnd(), IDT_CSV_TABLE_SNAPSHOT);
+		m_pCSVTableSnapshotScanLine = nullptr;
+		m_nCSVTableSnapshotLineOffset = 0;
+		m_strCSVTableSnapshotText.clear();
+		++m_uCSVTableParseRequestGeneration;
+		m_bCSVTableParseInFlight = false;
+		if (m_pCSVTableParseService) m_pCSVTableParseService->Cancel();
+		m_csvTableModel.reset();
+		m_csvTableSnapshot.reset();
+		m_uCSVTableSnapshotDocumentIdentity = 0;
+		m_uCSVTableScanDocumentIdentity = 0;
+		++m_uCSVTableModelGeneration;
 	}
 	if (!m_bRealtimeFilterMode) return;
 	// Preserve the current query and options across an external reload.
@@ -1391,9 +1430,6 @@ void CEditWnd::ToggleCSVTableMode()
 {
 	if (m_bCSVTableMode) {
 		::KillTimer(GetHwnd(), IDT_CSV_TABLE_SNAPSHOT);
-		m_pCSVTableSnapshotScanLine = nullptr;
-		m_nCSVTableSnapshotLineOffset = 0;
-		m_strCSVTableSnapshotText.clear();
 		FinishCSVCellEdit(true);
 		m_nCSVPendingEditRow = m_nCSVPendingEditColumn = -1;
 		m_nCSVSortPendingSourceRow = -1;
@@ -1401,7 +1437,6 @@ void CEditWnd::ToggleCSVTableMode()
 		::KillTimer(GetHwnd(), IDT_CSV_SELECTION_STATS);
 		m_bCSVTableMode = false;
 		++m_uCSVQueryGeneration;
-		if (m_pCSVTableParseService) m_pCSVTableParseService->Cancel();
 		if (m_pCSVTableQueryService) m_pCSVTableQueryService->Cancel();
 		if (m_pCSVValidationService) m_pCSVValidationService->Cancel();
 		m_bCSVValidationListActive = false;
@@ -1411,8 +1446,6 @@ void CEditWnd::ToggleCSVTableMode()
 		RefreshCurlSyntaxErrorList();
 		if (m_hwndCSVTable) ::ShowWindow(m_hwndCSVTable, SW_HIDE);
 		if (m_cSplitterWnd.GetHwnd()) ::ShowWindow(m_cSplitterWnd.GetHwnd(), SW_SHOW);
-		m_csvTableModel.reset();
-		m_csvTableSnapshot.reset();
 		m_vCSVTableViewRows.clear();
 		m_bCSVTableViewOrderIdentity = true;
 		GetActiveView().SetFocus();
@@ -1583,6 +1616,7 @@ void CEditWnd::ToggleCSVHeader()
 	}
 	try {
 		m_csvTableModel = std::make_unique<csvtable::CSVTableModel>(m_csvTableSnapshot, m_bCSVHasHeader);
+		++m_uCSVTableModelGeneration;
 	} catch (...) {
 		m_bCSVHasHeader = !m_bCSVHasHeader;
 		csvtable::GetUserSettings().hasHeader = m_bCSVHasHeader;
@@ -1597,17 +1631,89 @@ void CEditWnd::ToggleCSVHeader()
 void CEditWnd::ScheduleCSVTableParse()
 {
 	if (!m_bCSVTableMode || !GetDocument()) return;
+	const CEditDoc* document = GetDocument();
+	const std::uint64_t documentVersion = document->m_uCurlSyntaxVersion;
+	const std::uintptr_t documentIdentity = reinterpret_cast<std::uintptr_t>(document);
+	csvtable::ParseOptions options;
+	options.delimiter = m_chCSVDelimiter;
+	options.autoDetectDelimiter = m_bCSVAutoDetectDelimiter;
+
+	// A paused scan or worker parse already owns this exact document version.
+	// Resume it instead of restarting the source walk.
+	if (m_uCSVTableSnapshotVersion == documentVersion &&
+		m_uCSVTableScanDocumentIdentity == documentIdentity) {
+		if (m_bCSVTableParseInFlight) {
+			RefreshCSVOperationsDialog();
+			return;
+		}
+		if (m_pCSVTableSnapshotScanLine) {
+			if (!::SetTimer(GetHwnd(), IDT_CSV_TABLE_SNAPSHOT, CSV_SNAPSHOT_TIMER_INTERVAL_MS, nullptr)) {
+				SendStatusMessage(L"CSV データの読み込みを継続できませんでした。");
+			}
+			RefreshCSVOperationsDialog();
+			return;
+		}
+	}
+
+	const bool cachedSourceIsCurrent = m_csvTableSnapshot &&
+		m_uCSVTableSnapshotDocumentIdentity == documentIdentity &&
+		m_csvTableSnapshot->DocumentVersion() == documentVersion;
+	if (cachedSourceIsCurrent) {
+		const csvtable::ParseOptions cachedOptions = m_csvTableSnapshot->Options();
+		const bool parseOptionsMatch = cachedOptions.delimiter == options.delimiter &&
+			cachedOptions.autoDetectDelimiter == options.autoDetectDelimiter;
+		::KillTimer(GetHwnd(), IDT_CSV_TABLE_SNAPSHOT);
+		++m_uCSVQueryGeneration;
+		if (m_pCSVTableQueryService) m_pCSVTableQueryService->Cancel();
+		m_vCSVTableViewRows.clear();
+		m_bCSVTableViewOrderIdentity = true;
+		if (m_hwndCSVTable) ListView_SetItemCountEx(m_hwndCSVTable, 0, LVSICF_NOINVALIDATEALL | LVSICF_NOSCROLL);
+		if (parseOptionsMatch) {
+			if (!m_csvTableModel || m_csvTableModel->HasHeader() != m_bCSVHasHeader) {
+				try {
+					m_csvTableModel = std::make_unique<csvtable::CSVTableModel>(m_csvTableSnapshot, m_bCSVHasHeader);
+					++m_uCSVTableModelGeneration;
+					PopulateCSVTableColumns();
+				} catch (...) {
+					m_csvTableModel.reset();
+					++m_uCSVTableModelGeneration;
+					SendStatusMessage(L"CSV テーブルを再利用できませんでした。");
+					RefreshCSVOperationsDialog();
+					return;
+				}
+			}
+			if (m_bCSVTableMode && m_csvTableModel) ScheduleCSVTableQuery();
+			RefreshCSVOperationsDialog();
+			return;
+		}
+
+		m_csvTableModel.reset();
+		++m_uCSVTableModelGeneration;
+		m_uCSVTableSnapshotVersion = documentVersion;
+		m_uCSVTableScanDocumentIdentity = documentIdentity;
+		m_strCSVTableSnapshotText.clear();
+		m_pCSVTableSnapshotScanLine = nullptr;
+		m_nCSVTableSnapshotLineOffset = 0;
+		SubmitCSVTableParseSnapshot(m_csvTableSnapshot);
+		RefreshCSVOperationsDialog();
+		return;
+	}
+
 	::KillTimer(GetHwnd(), IDT_CSV_TABLE_SNAPSHOT);
 	++m_uCSVQueryGeneration;
 	if (m_pCSVTableQueryService) m_pCSVTableQueryService->Cancel();
 	if (m_pCSVTableParseService) m_pCSVTableParseService->Cancel();
+	++m_uCSVTableParseRequestGeneration;
+	m_bCSVTableParseInFlight = false;
 	m_csvTableModel.reset();
+	++m_uCSVTableModelGeneration;
 	m_csvTableSnapshot.reset();
+	m_uCSVTableSnapshotDocumentIdentity = 0;
 	m_vCSVTableViewRows.clear();
 	m_bCSVTableViewOrderIdentity = true;
 	if (m_hwndCSVTable) ListView_SetItemCountEx(m_hwndCSVTable, 0, LVSICF_NOINVALIDATEALL | LVSICF_NOSCROLL);
-	const CEditDoc* document = GetDocument();
-	m_uCSVTableSnapshotVersion = document->m_uCurlSyntaxVersion;
+	m_uCSVTableSnapshotVersion = documentVersion;
+	m_uCSVTableScanDocumentIdentity = documentIdentity;
 	m_pCSVTableSnapshotScanLine = document->m_cDocLineMgr.GetDocLineTop();
 	m_nCSVTableSnapshotLineOffset = 0;
 	m_strCSVTableSnapshotText.clear();
@@ -1616,7 +1722,7 @@ void CEditWnd::ScheduleCSVTableParse()
 		RefreshCSVOperationsDialog();
 		return;
 	}
-	if (!::SetTimer(GetHwnd(), IDT_CSV_TABLE_SNAPSHOT, 1, nullptr)) {
+	if (!::SetTimer(GetHwnd(), IDT_CSV_TABLE_SNAPSHOT, CSV_SNAPSHOT_TIMER_INTERVAL_MS, nullptr)) {
 		m_pCSVTableSnapshotScanLine = nullptr;
 		SendStatusMessage(L"CSV データの読み込みを開始できませんでした。");
 	}
@@ -1640,7 +1746,7 @@ void CEditWnd::ContinueCSVTableSnapshot()
 	std::size_t processedLines = 0;
 	try {
 		while (m_pCSVTableSnapshotScanLine && processedLines < 2048 &&
-			std::chrono::steady_clock::now() - started < std::chrono::milliseconds(4)) {
+			std::chrono::steady_clock::now() - started < CSV_SNAPSHOT_UI_BUDGET) {
 			const CDocLine* line = m_pCSVTableSnapshotScanLine;
 			const int lineLength = static_cast<int>(line->GetLengthWithEOL());
 			if (lineLength < 0 || !csvtable::snapshot::AppendNextChunk(
@@ -1675,7 +1781,7 @@ void CEditWnd::ContinueCSVTableSnapshot()
 		return;
 	}
 	if (m_pCSVTableSnapshotScanLine) {
-		if (!::SetTimer(GetHwnd(), IDT_CSV_TABLE_SNAPSHOT, 1, nullptr)) {
+		if (!::SetTimer(GetHwnd(), IDT_CSV_TABLE_SNAPSHOT, CSV_SNAPSHOT_TIMER_INTERVAL_MS, nullptr)) {
 			m_pCSVTableSnapshotScanLine = nullptr;
 			m_nCSVTableSnapshotLineOffset = 0;
 			m_strCSVTableSnapshotText.clear();
@@ -1691,6 +1797,11 @@ void CEditWnd::ContinueCSVTableSnapshot()
 
 void CEditWnd::SubmitCSVTableParseSnapshot()
 {
+	SubmitCSVTableParseSnapshot({});
+}
+
+void CEditWnd::SubmitCSVTableParseSnapshot(std::shared_ptr<const csvtable::CSVTableSnapshot> sourceSnapshot)
+{
 	if (!m_bCSVTableMode || !GetDocument()) return;
 	if (GetDocument()->m_uCurlSyntaxVersion != m_uCSVTableSnapshotVersion) {
 		ScheduleCSVTableParse();
@@ -1699,60 +1810,87 @@ void CEditWnd::SubmitCSVTableParseSnapshot()
 	try {
 		if (!m_pCSVTableParseService) m_pCSVTableParseService = std::make_unique<csvtable::CSVTableParseService>();
 	} catch (...) {
+		m_bCSVTableParseInFlight = false;
 		m_strCSVTableSnapshotText.clear();
 		SendStatusMessage(L"CSV テーブル解析を開始できませんでした。");
 		return;
 	}
 	std::wstring text;
-	text.swap(m_strCSVTableSnapshotText);
+	if (!sourceSnapshot) text.swap(m_strCSVTableSnapshotText);
 	csvtable::ParseOptions options;
 	options.delimiter = m_chCSVDelimiter;
 	options.autoDetectDelimiter = m_bCSVAutoDetectDelimiter;
 	const std::uint64_t documentId = static_cast<std::uint64_t>(reinterpret_cast<std::uintptr_t>(GetDocument()));
 	const std::uint64_t version = m_uCSVTableSnapshotVersion;
+	const std::uint64_t requestGeneration = ++m_uCSVTableParseRequestGeneration;
 	const HWND resultWindow = GetHwnd();
 	try {
-		m_pCSVTableParseService->Schedule(documentId, version, std::move(text), options,
-			[this, resultWindow](csvtable::TableParseResult result) {
+		auto completion = [this, resultWindow, requestGeneration](csvtable::TableParseResult result) {
 				{
 					std::lock_guard<std::mutex> lock(m_csvTableMailboxMutex);
-					m_csvTableMailbox = std::move(result);
+					m_csvTableMailbox = CSVTableParseMailboxItem{ requestGeneration, std::move(result) };
 				}
 				if (!::PostMessage(resultWindow, MYWM_CSV_TABLE_PARSE_RESULT, 0, 0)) {
 					std::lock_guard<std::mutex> lock(m_csvTableMailboxMutex);
 					m_csvTableMailbox.reset();
 				}
-			}, true);
+			};
+		m_bCSVTableParseInFlight = true;
+		if (sourceSnapshot) {
+			m_pCSVTableParseService->ScheduleFromSnapshot(documentId, version, std::move(sourceSnapshot),
+				options, std::move(completion), true);
+		} else {
+			m_pCSVTableParseService->Schedule(documentId, version, std::move(text),
+				options, std::move(completion), true);
+		}
 	} catch (...) {
+		m_bCSVTableParseInFlight = false;
 		SendStatusMessage(L"CSV テーブル解析要求を作成できませんでした。");
 	}
 }
 
 void CEditWnd::AcceptCSVTableParseResult()
 {
-	std::optional<csvtable::TableParseResult> result;
+	std::optional<CSVTableParseMailboxItem> mailbox;
 	{
 		std::lock_guard<std::mutex> lock(m_csvTableMailboxMutex);
-		result.swap(m_csvTableMailbox);
+		mailbox.swap(m_csvTableMailbox);
 	}
-	if (!m_bCSVTableMode || !result) return;
+	if (!mailbox || mailbox->requestGeneration != m_uCSVTableParseRequestGeneration) return;
+	csvtable::TableParseResult result = std::move(mailbox->result);
+	m_bCSVTableParseInFlight = false;
 	const CEditDoc* document = GetDocument();
 	const std::uint64_t documentId = static_cast<std::uint64_t>(reinterpret_cast<std::uintptr_t>(document));
-	if (!document || result->documentId != documentId || result->documentVersion != document->m_uCurlSyntaxVersion) {
-		ScheduleCSVTableParse();
+	if (!document || result.documentId != documentId || result.documentVersion != document->m_uCurlSyntaxVersion) {
+		if (m_bCSVTableMode) ScheduleCSVTableParse();
 		return;
 	}
-	if (result->failed || !result->snapshot) {
+	if (result.failed || !result.snapshot) {
 		m_csvTableModel.reset();
+		++m_uCSVTableModelGeneration;
 		m_csvTableSnapshot.reset();
+		m_uCSVTableSnapshotDocumentIdentity = 0;
 		if (m_hwndCSVTable) ListView_SetItemCountEx(m_hwndCSVTable, 0, LVSICF_NOINVALIDATEALL | LVSICF_NOSCROLL);
 		SendStatusMessage(L"CSV テーブルの解析に失敗しました。テキスト表示へ戻してください。");
 		RefreshCSVOperationsDialog();
 		return;
 	}
 	try {
-		m_csvTableSnapshot = std::move(result->snapshot);
+		m_csvTableSnapshot = std::move(result.snapshot);
+		m_uCSVTableSnapshotDocumentIdentity = documentId;
+		m_uCSVTableSnapshotVersion = document->m_uCurlSyntaxVersion;
+		m_uCSVTableScanDocumentIdentity = documentId;
+		const csvtable::ParseOptions parsedOptions = m_csvTableSnapshot->Options();
+		if (parsedOptions.delimiter != m_chCSVDelimiter ||
+			parsedOptions.autoDetectDelimiter != m_bCSVAutoDetectDelimiter) {
+			m_csvTableModel.reset();
+			++m_uCSVTableModelGeneration;
+			if (m_bCSVTableMode) ScheduleCSVTableParse();
+			else RefreshCSVOperationsDialog();
+			return;
+		}
 		m_csvTableModel = std::make_unique<csvtable::CSVTableModel>(m_csvTableSnapshot, m_bCSVHasHeader);
+		++m_uCSVTableModelGeneration;
 		const auto previousFilterCount = m_vCSVFilters.size();
 		m_vCSVFilters.erase(std::remove_if(m_vCSVFilters.begin(), m_vCSVFilters.end(),
 			[this](const csvtable::Filter& filter) { return filter.column >= m_csvTableModel->ColumnCount(); }),
@@ -1766,7 +1904,9 @@ void CEditWnd::AcceptCSVTableParseResult()
 		PopulateCSVTableColumns();
 	} catch (...) {
 		m_csvTableModel.reset();
+		++m_uCSVTableModelGeneration;
 		m_csvTableSnapshot.reset();
+		m_uCSVTableSnapshotDocumentIdentity = 0;
 		if (m_hwndCSVTable) ListView_SetItemCountEx(m_hwndCSVTable, 0, LVSICF_NOINVALIDATEALL | LVSICF_NOSCROLL);
 		SendStatusMessage(L"CSV テーブルの表示用メモリを確保できませんでした。テキスト表示へ戻してください。");
 		RefreshCSVOperationsDialog();
@@ -1776,6 +1916,10 @@ void CEditWnd::AcceptCSVTableParseResult()
 	if (errorCount != 0) {
 		const std::wstring message = L"CSV 構文エラー " + std::to_wstring(errorCount) + L" 件。原文は保持されています。";
 		SendStatusMessage(message.c_str());
+	}
+	if (!m_bCSVTableMode) {
+		RefreshCSVOperationsDialog();
+		return;
 	}
 	if (!m_vCSVSortKeys.empty() || !m_vCSVFilters.empty()) {
 		ScheduleCSVTableQuery();
@@ -2474,7 +2618,7 @@ void CEditWnd::RefreshCSVOperationsDialog()
 		? L"テーブル表示はオフです。切り替え後、解析が完了すると表を操作できます。"
 		: !m_csvTableModel ? L"CSV を解析しています。完了後に列と行の操作が使えます。"
 		: L"行数: " + std::to_wstring(m_csvTableModel->RowCount()) + L"　列数: " +
-			std::to_wstring(m_csvTableModel->ColumnCount());
+			std::to_wstring(m_csvTableModel->ColumnCount()) + L"　セルをダブルクリックまたは F2 キーで編集できます。";
 	setText(CSV_OP_TABLE_TOGGLE, m_bCSVTableMode ? L"CSV テーブル表示を終了する" : L"CSV テーブル表示に切り替える");
 	setText(CSV_OP_TABLE_STATUS, tableStatus);
 	setText(CSV_OP_CHECK_STATUS, !m_bCSVTableMode ? L"先にテーブル表示へ切り替えてください。"
@@ -2532,10 +2676,22 @@ void CEditWnd::RefreshCSVOperationsDialog()
 		const std::size_t current = std::min(wanted, m_csvTableModel->ColumnCount() - 1);
 		::SendMessageW(combo, CB_SETCURSEL, static_cast<WPARAM>(current), 0);
 	};
-	fillColumns(CSV_OP_FILTER_COLUMN);
-	fillColumns(CSV_OP_SORT_COLUMN);
+	// Column labels only change with a new model; update the selected item below
+	// on every refresh without rebuilding both potentially large lists.
+	if (!m_bCSVOperationsColumnsInitialized ||
+		m_uCSVOperationsColumnsGeneration != m_uCSVTableModelGeneration) {
+		fillColumns(CSV_OP_FILTER_COLUMN);
+		fillColumns(CSV_OP_SORT_COLUMN);
+		m_uCSVOperationsColumnsGeneration = m_uCSVTableModelGeneration;
+		m_bCSVOperationsColumnsInitialized = true;
+	}
 	if (m_csvTableModel && m_csvTableModel->ColumnCount() != 0) {
 		const std::size_t filterColumn = static_cast<std::size_t>(std::max(0, m_nCSVCurrentColumn - 1));
+		const std::size_t selectedColumn = std::min(filterColumn, m_csvTableModel->ColumnCount() - 1);
+		::SendDlgItemMessageW(window, CSV_OP_FILTER_COLUMN, CB_SETCURSEL,
+			static_cast<WPARAM>(selectedColumn), 0);
+		::SendDlgItemMessageW(window, CSV_OP_SORT_COLUMN, CB_SETCURSEL,
+			static_cast<WPARAM>(selectedColumn), 0);
 		const auto filter = std::find_if(m_vCSVFilters.begin(), m_vCSVFilters.end(),
 			[filterColumn](const csvtable::Filter& item) { return item.column == filterColumn; });
 		if (filter != m_vCSVFilters.end()) {
@@ -4825,9 +4981,12 @@ LRESULT CEditWnd::DispatchEvent(
 		}
 		if (m_hwndCSVTable && pnmh->hwndFrom == m_hwndCSVTable && pnmh->code == NM_DBLCLK) {
 			const auto* activate = reinterpret_cast<const NMITEMACTIVATE*>(lParam);
-			if (activate->iItem >= 0 && activate->iSubItem > 0) {
-				m_nCSVCurrentColumn = activate->iSubItem;
-				BeginCSVCellEdit(activate->iItem, activate->iSubItem);
+			LVHITTESTINFO hit{};
+			hit.pt = activate->ptAction;
+			const int item = ListView_SubItemHitTest(m_hwndCSVTable, &hit);
+			if (item >= 0 && hit.iSubItem > 0) {
+				m_nCSVCurrentColumn = hit.iSubItem;
+				BeginCSVCellEdit(item, hit.iSubItem);
 			}
 			return 0;
 		}

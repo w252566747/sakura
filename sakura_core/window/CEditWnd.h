@@ -412,6 +412,7 @@ public:
 	void ScheduleCSVTableParse();
 	void ContinueCSVTableSnapshot();
 	void SubmitCSVTableParseSnapshot();
+	void SubmitCSVTableParseSnapshot(std::shared_ptr<const csvtable::CSVTableSnapshot> sourceSnapshot);
 	void AcceptCSVTableParseResult();
 	void ScheduleCSVTableQuery();
 	void AcceptCSVTableQueryResult();
@@ -517,12 +518,19 @@ private:
 	HWND m_hwndCurlSyntaxTooltip = nullptr;
 	std::wstring m_strCurlSyntaxTooltip;
 	std::mutex m_csvTableMailboxMutex;
-	std::optional<csvtable::TableParseResult> m_csvTableMailbox;
+	struct CSVTableParseMailboxItem {
+		std::uint64_t requestGeneration = 0;
+		csvtable::TableParseResult result;
+	};
+	std::optional<CSVTableParseMailboxItem> m_csvTableMailbox;
 	std::unique_ptr<csvtable::CSVTableParseService> m_pCSVTableParseService;
 	const CDocLine* m_pCSVTableSnapshotScanLine = nullptr;
 	std::size_t m_nCSVTableSnapshotLineOffset = 0;
 	std::wstring m_strCSVTableSnapshotText;
 	std::uint64_t m_uCSVTableSnapshotVersion = 0;
+	std::uintptr_t m_uCSVTableScanDocumentIdentity = 0;
+	std::uint64_t m_uCSVTableParseRequestGeneration = 0;
+	bool m_bCSVTableParseInFlight = false;
 	std::mutex m_csvTableQueryMailboxMutex;
 	std::optional<csvtable::TableQueryResult> m_csvTableQueryMailbox;
 	std::unique_ptr<csvtable::CSVTableQueryService> m_pCSVTableQueryService;
@@ -545,6 +553,10 @@ private:
 	HWND m_hwndCSVTable = nullptr;
 	HWND m_hwndCSVOperationsDialog = nullptr;
 	HWND m_hwndCSVCellEdit = nullptr;
+	std::uintptr_t m_uCSVTableSnapshotDocumentIdentity = 0;
+	std::uint64_t m_uCSVTableModelGeneration = 0;
+	std::uint64_t m_uCSVOperationsColumnsGeneration = 0;
+	bool m_bCSVOperationsColumnsInitialized = false;
 	std::wstring m_csvTableDisplayText;
 	int m_nCSVEditingRow = -1;
 	int m_nCSVEditingColumn = -1;

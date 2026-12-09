@@ -19,7 +19,26 @@ require(header, "void SubmitCSVTableParseSnapshot();", "worker submit entry poin
 require(source, "case IDT_CSV_TABLE_SNAPSHOT:", "timer dispatch")
 require(source, "processedLines < 2048", "bounded per-turn row count")
 require(source, "\n\t\t\t\t32768,", "bounded single-line copy size")
-require(source, "std::chrono::milliseconds(4)", "bounded per-turn time budget")
+require(source, "CSV_SNAPSHOT_UI_BUDGET = std::chrono::milliseconds(2)", "bounded per-turn time budget")
+require(source, "CSV_SNAPSHOT_TIMER_INTERVAL_MS = 8", "yield between bounded UI-thread snapshot batches")
+require(source, "IDT_CSV_TABLE_SNAPSHOT, CSV_SNAPSHOT_TIMER_INTERVAL_MS, nullptr",
+        "yield between bounded UI-thread snapshot batches")
+require((ROOT / "sakura_core/parse/CSVTableParseService.h").read_text(encoding="utf-8-sig"),
+        "ScheduleFromSnapshot", "reparse cached source text without copying document lines")
+require(source, "cachedSourceIsCurrent", "reuse a parsed snapshot when the document version is unchanged")
+require(source, "m_uCSVTableSnapshotDocumentIdentity == documentIdentity", "bind cached CSV data to its document")
+require(source, "m_bCSVTableParseInFlight", "reuse an in-flight parse when the source version is unchanged")
+table_mode = source[source.index("void CEditWnd::ToggleCSVTableMode()"):source.index("void CEditWnd::RunCSVCheck()")]
+if "m_csvTableModel.reset()" in table_mode or "m_csvTableSnapshot.reset()" in table_mode:
+    raise SystemExit("CSV view toggle must retain the current document snapshot")
+if "m_pCSVTableParseService->Cancel()" in table_mode:
+    raise SystemExit("CSV view toggle must not cancel a parse for an unchanged document")
+require(source, "m_uCSVTableSnapshotDocumentIdentity = 0", "invalidate snapshot identity after document replacement")
+require(source, "ListView_SubItemHitTest(m_hwndCSVTable, &hit)", "edit the subitem under the double-click")
+require(source, "m_bCSVOperationsColumnsInitialized", "cache CSV column combo population between tab changes")
+refresh_dialog = source[source.index("void CEditWnd::RefreshCSVOperationsDialog()"):source.index("void CEditWnd::HandleCSVOperationsCommand(")]
+require(refresh_dialog, "CSV_OP_FILTER_COLUMN, CB_SETCURSEL", "refresh selected column without rebuilding its list")
+require(refresh_dialog, "CSV_OP_SORT_COLUMN, CB_SETCURSEL", "refresh selected sort column without rebuilding its list")
 require(source, "GetDocument()->m_uCurlSyntaxVersion != m_uCSVTableSnapshotVersion", "restart when document changes")
 require(source, "csvtable::snapshot::AppendNextChunk(", "production bounded chunk helper")
 chunk_helper = (ROOT / "sakura_core/parse/CSVTableSnapshotChunk.h").read_text(encoding="utf-8")

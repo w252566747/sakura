@@ -42,6 +42,29 @@ void CSVTableParseService::Schedule(std::uint64_t documentId, std::uint64_t docu
 			documentVersion,
 			m_generation,
 			std::move(text),
+			{},
+			options,
+			std::move(completion),
+			std::chrono::steady_clock::now() + (immediate ? std::chrono::milliseconds(0) : m_debounce)
+		};
+	}
+	m_changed.notify_all();
+}
+
+void CSVTableParseService::ScheduleFromSnapshot(std::uint64_t documentId, std::uint64_t documentVersion,
+	std::shared_ptr<const CSVTableSnapshot> source, ParseOptions options, Completion completion, bool immediate)
+{
+	{
+		std::lock_guard<std::mutex> lock(m_mutex);
+		if (m_stopping) return;
+		++m_generation;
+		if (m_activeCancellation) m_activeCancellation->store(true, std::memory_order_relaxed);
+		m_pending = Request{
+			documentId,
+			documentVersion,
+			m_generation,
+			{},
+			std::move(source),
 			options,
 			std::move(completion),
 			std::chrono::steady_clock::now() + (immediate ? std::chrono::milliseconds(0) : m_debounce)
@@ -82,7 +105,9 @@ void CSVTableParseService::Run()
 		std::shared_ptr<const CSVTableSnapshot> snapshot;
 		bool failed = false;
 		try {
-			snapshot = CSVTableSnapshot::Create(std::move(request.text), request.options,
+			std::wstring text = request.sourceSnapshot
+				? std::wstring(request.sourceSnapshot->Text()) : std::move(request.text);
+			snapshot = CSVTableSnapshot::Create(std::move(text), request.options,
 				request.documentVersion, [cancellation] {
 					return cancellation->load(std::memory_order_relaxed);
 				});

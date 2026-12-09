@@ -2373,12 +2373,17 @@ def main() -> int:
                 edit_hwnd = win32gui.FindWindowEx(control_hwnd, 0, "Edit", None)
                 if not edit_hwnd:
                     raise AssertionError(f"CSV {label} has no selection edit to frame")
-                edit_extended_style = win32gui.GetWindowLong(edit_hwnd, -20)  # GWL_EXSTYLE
-                if not edit_extended_style & 0x00000200:  # WS_EX_CLIENTEDGE
+                combo_font = win32gui.SendMessage(control_hwnd, 0x0031, 0, 0)  # WM_GETFONT
+                edit_font = win32gui.SendMessage(edit_hwnd, 0x0031, 0, 0)
+                if combo_font != edit_font:
                     raise AssertionError(
-                        f"CSV {label} selection edit has no sunken frame: exstyle=0x{edit_extended_style:X}"
+                        f"CSV {label} selection text uses a mismatched font: combo={combo_font}, edit={edit_font}"
                     )
-                frame_hwnd = edit_hwnd
+                field_height = int(win32gui.SendMessage(control_hwnd, 0x0154, 0xFFFFFFFF, 0))
+                if not 18 <= field_height <= 32:
+                    raise AssertionError(
+                        f"CSV {label} selection field does not fit its font: field={field_height}"
+                    )
             win32api.SetCursorPos((win32api.GetSystemMetrics(0) - 8, win32api.GetSystemMetrics(1) - 8))
             time.sleep(0.1)
             rect = win32gui.GetWindowRect(frame_hwnd)
@@ -2472,7 +2477,10 @@ def main() -> int:
         if csv_sample.read_bytes() != csv_original:
             raise AssertionError("opening the CSV table rewrote the source document")
 
+        tab_started = time.monotonic()
         csv_tabs.select(1)  # 表示設定
+        if time.monotonic() - tab_started > 5:
+            raise AssertionError("CSV operations tab switching stalled after table parsing")
         assert_csv_control_frame(win32gui.GetDlgItem(dialog_hwnd, 0x7D23), "delimiter label")
         delimiter_combo = csv_dialog.child_window(control_id=0x7D24, class_name="ComboBox").wrapper_object()
         delimiter_selection = int(win32gui.SendMessage(delimiter_combo.handle, 0x0147, 0, 0))  # CB_GETCURSEL
@@ -2544,6 +2552,10 @@ def main() -> int:
             time.sleep(0.1)
         if int(csv_tables[0].send_message(0x1004)) != 3:
             raise AssertionError("CSV sort tab did not retain all rows")
+        tab_started = time.monotonic()
+        csv_tabs.select(5)  # 行・列編集
+        if time.monotonic() - tab_started > 5:
+            raise AssertionError("CSV row/column editing tab could not be selected promptly")
 
         csv_tabs.select(2)  # 形式チェック
         csv_dialog.child_window(title="CSV 形式チェックを実行／結果を閉じる", class_name="Button").click_input()
@@ -2563,18 +2575,79 @@ def main() -> int:
         window.set_focus()
         if not win32gui.IsWindowVisible(dialog_hwnd):
             raise AssertionError("CSV operations window was modal or disappeared when focus returned to the editor")
+        csv_tabs.select(4)
+        csv_dialog.child_window(control_id=0x7D3F, class_name="Button").click_input()
+        deadline = time.time() + 5
+        while time.time() < deadline and int(csv_tables[0].send_message(0x1004)) != 3:
+            time.sleep(0.1)
         csv_tabs.select(0)
+
+        toggle_button.click_input()
+        deadline = time.time() + 5
+        while time.time() < deadline and win32gui.IsWindowVisible(csv_table_hwnd):
+            time.sleep(0.05)
+        if win32gui.IsWindowVisible(csv_table_hwnd):
+            raise AssertionError("CSV table did not close before the cache reuse check")
+        reentry_started = time.monotonic()
+        toggle_button.click_input()
+        deadline = time.time() + 5
+        while time.time() < deadline and (
+            not win32gui.IsWindowVisible(csv_table_hwnd) or int(csv_tables[0].send_message(0x1004)) != 3
+        ):
+            time.sleep(0.05)
+        reentry_seconds = time.monotonic() - reentry_started
+        if not win32gui.IsWindowVisible(csv_table_hwnd) or int(csv_tables[0].send_message(0x1004)) != 3:
+            raise AssertionError("CSV table did not reuse its parsed snapshot after mode re-entry")
+        if reentry_seconds > 2:
+            raise AssertionError(f"CSV table re-entry took too long despite unchanged source: {reentry_seconds:.2f}s")
+
+        # Edit the first data row in the first data column. The table has an
+        # index column at subitem 0, so hit the actual subitem rectangle.
+        cell_rect = wintypes.RECT()
+        cell_rect.left = 1  # first CSV data column
+        cell_rect.top = 0   # LVIR_BOUNDS
+        if not win32gui.SendMessage(csv_table_hwnd, 0x1038, 1, ctypes.addressof(cell_rect)):
+            raise AssertionError("CSV first data cell rectangle could not be retrieved")
+        csv_tables[0].double_click_input(coords=(
+            cell_rect.left + (cell_rect.right - cell_rect.left) // 2,
+            cell_rect.top + (cell_rect.bottom - cell_rect.top) // 2,
+        ))
+        deadline = time.time() + 5
+        cell_edit_hwnd = 0
+        while time.time() < deadline:
+            cell_edit_hwnd = win32gui.FindWindowEx(csv_table_hwnd, 0, "Edit", None)
+            if cell_edit_hwnd and win32gui.IsWindowVisible(cell_edit_hwnd):
+                break
+            time.sleep(0.05)
+        if not cell_edit_hwnd or not win32gui.IsWindowVisible(cell_edit_hwnd):
+            raise AssertionError("Double-clicking a CSV data cell did not open its editor")
+        cell_edit = app.window(handle=cell_edit_hwnd)
+        cell_edit.set_edit_text("alpha-edited")
+        cell_edit.type_keys("{ENTER}")
+        deadline = time.time() + 5
+        while time.time() < deadline and win32gui.IsWindow(cell_edit_hwnd):
+            time.sleep(0.05)
+        if win32gui.IsWindow(cell_edit_hwnd):
+            raise AssertionError("CSV cell editor did not commit and close on Enter")
+
         toggle_button.click_input()
         deadline = time.time() + 5
         while time.time() < deadline and win32gui.IsWindow(csv_table_hwnd) and win32gui.IsWindowVisible(csv_table_hwnd):
             time.sleep(0.1)
         if win32gui.IsWindow(csv_table_hwnd) and win32gui.IsWindowVisible(csv_table_hwnd):
             raise AssertionError("CSV table toggle did not restore the text editor")
-        if csv_sample.read_bytes() != csv_original:
-            raise AssertionError("leaving CSV table mode rewrote the source document")
+        window.set_focus()
+        window.type_keys("^s")
+        csv_edited = b"Name,Value\r\nalpha-edited,1\r\nbeta,2\r\n"
+        deadline = time.time() + 10
+        while time.time() < deadline and csv_sample.read_bytes() != csv_edited:
+            time.sleep(0.1)
+        if csv_sample.read_bytes() != csv_edited:
+            raise AssertionError("CSV table cell edit was not written to the source file after saving")
         record("csv_tabbed_modeless_operations_and_table_toggle",
                tabs=6, rows=csv_row_count, columns=csv_column_count,
-               modeless=True, resizable=True, source_preserved=True)
+               modeless=True, resizable=True, source_preserved_before_edit=True,
+               unchanged_source_reused=True, cell_edit_saved=True)
 
         window.close()
         app.wait_for_process_exit(timeout=20)

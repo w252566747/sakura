@@ -13,9 +13,10 @@ def main() -> None:
     assert "if (message == WM_CTLCOLORLISTBOX)" in dialog_source
     assert dialog_source.count("CBS_DROPDOWN | CBS_AUTOHSCROLL | WS_VSCROLL") == 7
     assert "IsCSVOperationsComboControl(control.id) ? WS_EX_CLIENTEDGE : 0" in dialog_source
-    assert "SetWindowLongPtrW(child, GWL_EXSTYLE, currentExtendedStyle | WS_EX_CLIENTEDGE)" in dialog_source
-    assert "SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_FRAMECHANGED" in dialog_source
-    assert "SetWindowLongPtrW(edit, GWL_EXSTYLE, editExtendedStyle | WS_EX_CLIENTEDGE)" in dialog_source
+    assert "CB_SETITEMHEIGHT, 1, itemHeight" in dialog_source
+    assert "Keep the native combo's single outer frame" in dialog_source
+    assert "SetWindowLongPtrW(edit, GWL_EXSTYLE" not in dialog_source
+    assert "CB_SETITEMHEIGHT, 0, itemHeight" not in dialog_source
     assert dialog_source.count('L"EDIT", L"') >= 10
     assert dialog_source.count("ES_AUTOHSCROLL | ES_READONLY | WS_BORDER") == 10
     assert "IsCSVOperationsLabelControl(control.id) ? 0 : WS_TABSTOP" in dialog_source

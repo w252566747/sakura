@@ -39,6 +39,10 @@ namespace csvtable {
 		// Replaces any pending or running snapshot build. Completion runs on the worker thread.
 		void Schedule(std::uint64_t documentId, std::uint64_t documentVersion,
 			std::wstring text, ParseOptions options, Completion completion, bool immediate = false);
+		// Reparse immutable source text with new options without touching document lines on the caller thread.
+		void ScheduleFromSnapshot(std::uint64_t documentId, std::uint64_t documentVersion,
+			std::shared_ptr<const CSVTableSnapshot> source, ParseOptions options,
+			Completion completion, bool immediate = false);
 		void Cancel();
 
 	private:
@@ -47,6 +51,7 @@ namespace csvtable {
 			std::uint64_t documentVersion;
 			std::uint64_t generation;
 			std::wstring text;
+			std::shared_ptr<const CSVTableSnapshot> sourceSnapshot;
 			ParseOptions options;
 			Completion completion;
 			std::chrono::steady_clock::time_point due;
