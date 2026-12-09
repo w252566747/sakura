@@ -224,9 +224,19 @@ def main() -> int:
         # enumeration and type_keys(), even though Sakura has already created
         # it and assigned focus. Set the same text through the native EDIT
         # control, then exercise Sakura's real Enter-to-commit handler.
-        if not win32gui.SendMessage(edit.handle, win32con.WM_SETTEXT, 0, "  added spaces  "):
+        editor_hwnd = edit.handle
+        if win32gui.GetParent(editor_hwnd) != hwnd:
+            raise AssertionError("the visible Edit control is not the CSV cell editor")
+        if not win32gui.SendMessage(editor_hwnd, win32con.WM_SETTEXT, 0, "  added spaces  "):
             raise AssertionError("could not enter text into the CSV cell editor")
-        win32gui.SendMessage(edit.handle, win32con.WM_KEYDOWN, win32con.VK_RETURN, 0)
+        entered = win32gui.GetWindowText(editor_hwnd)
+        evidence["cell_editor_text_before_commit"] = entered
+        if entered != "  added spaces  ":
+            raise AssertionError(f"CSV cell editor lost entered whitespace: {entered!r}")
+        win32gui.SendMessage(editor_hwnd, win32con.WM_KEYDOWN, win32con.VK_RETURN, 0)
+        win32gui.SendMessage(editor_hwnd, win32con.WM_KEYUP, win32con.VK_RETURN, 0)
+        time.sleep(0.2)
+        evidence["cell_editor_destroyed_after_commit"] = not win32gui.IsWindow(editor_hwnd)
         window.type_keys("^s")
         expected_field = b'"  added spaces  ",1,'
         deadline = time.time() + 10
@@ -234,8 +244,9 @@ def main() -> int:
             time.sleep(0.1)
         spaces_roundtrip = expected_field in fixture.read_bytes()
         if not spaces_roundtrip:
-            evidence["saved_first_record"] = fixture.read_bytes().splitlines()[1].decode("utf-8", errors="replace")
-            raise AssertionError("CSV cell edit did not preserve the spaces at both ends when saved")
+            actual = fixture.read_bytes().splitlines()[1].decode("utf-8", errors="replace")
+            evidence["saved_first_record"] = actual
+            raise AssertionError(f"CSV cell edit did not preserve spaces; saved record was {actual!r}")
 
         repaint_times_ms = []
         for _ in range(7):
