@@ -228,9 +228,10 @@ def main() -> int:
         editor_hwnd = edit.handle
         if win32gui.GetParent(editor_hwnd) != hwnd:
             raise AssertionError("the visible Edit control is not the CSV cell editor")
-        # BeginCSVCellEdit selects the current value and focuses this native
-        # EDIT control. SendInput exercises the same keyboard path as a user;
-        # cross-process WM_CHAR/WM_SETTEXT calls do not reliably mutate it.
+        # Click the child editor to ensure it owns the foreground keyboard
+        # focus, then replace its selected contents using real keyboard input.
+        edit.click_input()
+        send_keys("^a")
         send_keys("  added spaces  ", with_spaces=True)
         entered = win32gui.GetWindowText(editor_hwnd)
         evidence["cell_editor_text_before_commit"] = entered
