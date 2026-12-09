@@ -3144,6 +3144,16 @@ LRESULT CALLBACK CEditWnd::CSVTableProc(HWND hwnd, UINT message, WPARAM wParam, 
 	[[maybe_unused]] UINT_PTR subclassId, DWORD_PTR referenceData)
 {
 	auto* owner = reinterpret_cast<CEditWnd*>(referenceData);
+	if (message == WM_PAINT) {
+		const LRESULT result = ::DefSubclassProc(hwnd, message, wParam, lParam);
+		if (owner && owner->m_bCSVTableMode) {
+			if (HDC dc = ::GetDC(hwnd)) {
+				owner->PaintCSVTableBands(dc);
+				::ReleaseDC(hwnd, dc);
+			}
+		}
+		return result;
+	}
 	if (message == WM_MOUSEWHEEL && owner && (LOWORD(wParam) & MK_CONTROL) != 0) {
 		// WM_MOUSEWHEEL's key-state bits are authoritative for this event. Route
 		// Ctrl+wheel through Sakura's configured wheel binding instead of asking
@@ -3180,6 +3190,71 @@ LRESULT CALLBACK CEditWnd::CSVTableProc(HWND hwnd, UINT message, WPARAM wParam, 
 		}
 	}
 	return ::DefSubclassProc(hwnd, message, wParam, lParam);
+}
+
+void CEditWnd::PaintCSVTableBands(HDC hdc)
+{
+	if (!hdc || !m_hwndCSVTable || !m_csvTableModel) return;
+	HWND header = ListView_GetHeader(m_hwndCSVTable);
+	const int columnCount = header ? Header_GetItemCount(header) : 0;
+	const int itemCount = ListView_GetItemCount(m_hwndCSVTable);
+	if (columnCount <= 1 || itemCount <= 0) return;
+
+	const int firstItem = std::max(0, ListView_GetTopIndex(m_hwndCSVTable));
+	const int visibleCount = std::max(1, ListView_GetCountPerPage(m_hwndCSVTable)) + 2;
+	const int lastItem = std::min(itemCount, firstItem + visibleCount);
+	const COLORREF textColor = ListView_GetTextColor(m_hwndCSVTable);
+	const int savedDC = ::SaveDC(hdc);
+	if (HFONT font = reinterpret_cast<HFONT>(::SendMessageW(m_hwndCSVTable, WM_GETFONT, 0, 0))) {
+		::SelectObject(hdc, font);
+	}
+	::SetBkMode(hdc, TRANSPARENT);
+	::SetTextColor(hdc, textColor);
+	HBRUSH stripeBrush = ::CreateSolidBrush(RGB(230, 238, 247));
+	HBRUSH selectedColumnBrush = ::CreateSolidBrush(RGB(205, 225, 248));
+	for (int subItem = 1; subItem < columnCount; ++subItem) {
+		COLORREF backgroundColor = CLR_INVALID;
+		if (subItem == m_nCSVSelectedColumn) {
+			backgroundColor = RGB(205, 225, 248);
+		} else if (((subItem - 1) % 2) == 1) {
+			backgroundColor = RGB(230, 238, 247);
+		}
+		if (backgroundColor == CLR_INVALID) continue;
+
+		for (int item = firstItem; item < lastItem; ++item) {
+			if ((ListView_GetItemState(m_hwndCSVTable, item, LVIS_SELECTED) & LVIS_SELECTED) != 0) continue;
+			RECT cellRect{};
+			if (!ListView_GetSubItemRect(m_hwndCSVTable, item, subItem, LVIR_BOUNDS, &cellRect)) continue;
+			RECT fillRect = cellRect;
+			fillRect.right = std::max(fillRect.left, fillRect.right - 1);
+			fillRect.bottom = std::max(fillRect.top, fillRect.bottom - 1);
+		HBRUSH background = subItem == m_nCSVSelectedColumn ? selectedColumnBrush : stripeBrush;
+		if (background) ::FillRect(hdc, &fillRect, background);
+
+			std::wstring cellText;
+			try {
+				const std::size_t sourceRow = CSVSourceRow(static_cast<std::size_t>(item));
+				if (sourceRow == static_cast<std::size_t>(m_nCSVOptimisticSourceRow) &&
+					subItem == m_nCSVOptimisticSubItem) {
+					cellText = m_strCSVOptimisticCellValue;
+				} else if (sourceRow < m_csvTableModel->RowCount()) {
+					cellText = m_csvTableModel->CellText(sourceRow, static_cast<std::size_t>(subItem - 1));
+				}
+				std::replace(cellText.begin(), cellText.end(), L'\r', L' ');
+				std::replace(cellText.begin(), cellText.end(), L'\n', L' ');
+			} catch (...) {
+				cellText.clear();
+			}
+			RECT textRect = cellRect;
+			textRect.left += 6;
+			textRect.right -= 4;
+			::DrawTextW(hdc, cellText.c_str(), -1, &textRect,
+				DT_SINGLELINE | DT_VCENTER | DT_END_ELLIPSIS | DT_NOPREFIX);
+		}
+	}
+	if (stripeBrush) ::DeleteObject(stripeBrush);
+	if (selectedColumnBrush) ::DeleteObject(selectedColumnBrush);
+	if (savedDC != 0) ::RestoreDC(hdc, savedDC);
 }
 
 LRESULT CALLBACK CEditWnd::CSVCellEditProc(HWND hwnd, UINT message, WPARAM wParam, LPARAM lParam,
@@ -5074,61 +5149,6 @@ LRESULT CEditWnd::DispatchEvent(
 			::GetCursorPos(&screenPoint);
 			ShowCSVTableContextMenu(screenPoint, activate->iItem, activate->iSubItem);
 			return 0;
-		}
-		if (m_hwndCSVTable && pnmh->hwndFrom == m_hwndCSVTable && pnmh->code == NM_CUSTOMDRAW) {
-			auto* draw = reinterpret_cast<NMLVCUSTOMDRAW*>(lParam);
-			if (draw->nmcd.dwDrawStage == CDDS_PREPAINT) return CDRF_NOTIFYITEMDRAW;
-			if (draw->nmcd.dwDrawStage == CDDS_ITEMPREPAINT) return CDRF_NOTIFYSUBITEMDRAW;
-			if (draw->nmcd.dwDrawStage == (CDDS_ITEMPREPAINT | CDDS_SUBITEM)) {
-				if ((draw->nmcd.uItemState & CDIS_SELECTED) != 0) return CDRF_DODEFAULT;
-				const int subItem = draw->iSubItem;
-				COLORREF cellBackground = CLR_INVALID;
-				if (subItem == m_nCSVSelectedColumn) {
-					cellBackground = RGB(205, 225, 248);
-				} else if (subItem > 0 && ((subItem - 1) % 2) == 1) {
-					cellBackground = RGB(230, 238, 247);
-				}
-				if (cellBackground != CLR_INVALID) {
-					RECT cellRect{};
-					const int item = static_cast<int>(draw->nmcd.dwItemSpec);
-					if (!ListView_GetSubItemRect(m_hwndCSVTable, item, subItem, LVIR_BOUNDS, &cellRect)) {
-						return CDRF_DODEFAULT;
-					}
-					if (HBRUSH background = ::CreateSolidBrush(cellBackground)) {
-						::FillRect(draw->nmcd.hdc, &cellRect, background);
-						::DeleteObject(background);
-					}
-
-					// The default ListView subitem paint runs after ITEMPREPAINT and
-					// erases a background filled here. Paint both the cell and its text
-					// ourselves, then skip the default pass for this colored subitem.
-					std::wstring cellText;
-					try {
-						const std::size_t sourceRow = CSVSourceRow(static_cast<std::size_t>(item));
-						if (sourceRow == static_cast<std::size_t>(m_nCSVOptimisticSourceRow) &&
-							subItem == m_nCSVOptimisticSubItem) {
-							cellText = m_strCSVOptimisticCellValue;
-						} else if (m_csvTableModel && sourceRow < m_csvTableModel->RowCount()) {
-							cellText = m_csvTableModel->CellText(sourceRow, static_cast<std::size_t>(subItem - 1));
-						}
-						std::replace(cellText.begin(), cellText.end(), L'\r', L' ');
-						std::replace(cellText.begin(), cellText.end(), L'\n', L' ');
-					} catch (...) {
-						cellText.clear();
-					}
-					RECT textRect = cellRect;
-					textRect.left += 6;
-					textRect.right -= 4;
-					const int savedDC = ::SaveDC(draw->nmcd.hdc);
-					::SetBkMode(draw->nmcd.hdc, TRANSPARENT);
-					::SetTextColor(draw->nmcd.hdc, draw->clrText);
-					::DrawTextW(draw->nmcd.hdc, cellText.c_str(), -1, &textRect,
-						DT_SINGLELINE | DT_VCENTER | DT_END_ELLIPSIS | DT_NOPREFIX);
-					if (savedDC != 0) ::RestoreDC(draw->nmcd.hdc, savedDC);
-					return CDRF_SKIPDEFAULT;
-				}
-			}
-			return CDRF_DODEFAULT;
 		}
 		if (m_hwndCSVTable && pnmh->hwndFrom == m_hwndCSVTable && pnmh->code == LVN_GETDISPINFOW && m_csvTableModel) {
 			auto* display = reinterpret_cast<NMLVDISPINFOW*>(lParam);

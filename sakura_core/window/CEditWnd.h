@@ -426,6 +426,7 @@ public:
 	void GoToCSVValidationDiagnostic(std::size_t textOffset);
 	void UpdateCSVTableLayout();
 	void UpdateCSVTableFont();
+	void PaintCSVTableBands(HDC hdc);
 	void PopulateCSVTableColumns(bool preserveExistingRows = false);
 	void BeginCSVCellEdit(int row, int column);
 	void FinishCSVCellEdit(bool commit);
