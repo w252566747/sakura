@@ -17,6 +17,7 @@ import win32gui
 import win32process
 from PIL import ImageGrab
 from pywinauto import Application
+from pywinauto.keyboard import send_keys
 
 
 USER32 = ctypes.WinDLL("user32", use_last_error=True)
@@ -227,9 +228,11 @@ def main() -> int:
         editor_hwnd = edit.handle
         if win32gui.GetParent(editor_hwnd) != hwnd:
             raise AssertionError("the visible Edit control is not the CSV cell editor")
-        win32gui.SendMessage(editor_hwnd, win32con.EM_SETSEL, 0, -1)
-        for character in "  added spaces  ":
-            win32gui.SendMessage(editor_hwnd, win32con.WM_CHAR, ord(character), 1)
+        # BeginCSVCellEdit selects the current value and focuses this native
+        # EDIT control. SendInput exercises the same keyboard path as a user;
+        # cross-process WM_CHAR/WM_SETTEXT calls do not reliably mutate it.
+        win32gui.SetForegroundWindow(window.handle)
+        send_keys("  added spaces  ", with_spaces=True)
         entered = win32gui.GetWindowText(editor_hwnd)
         evidence["cell_editor_text_before_commit"] = entered
         if entered != "  added spaces  ":
