@@ -30,6 +30,8 @@ def main() -> None:
     assert "pnmh->code == NM_CUSTOMDRAW" in dialog_source
     assert "CDDS_ITEMPREPAINT | CDDS_SUBITEM" in dialog_source
     assert "m_ColorInfoArr[COLORIDX_SEARCH].m_sColorAttr.m_cBACK" in dialog_source
+    assert "SetDCBrushColor(draw->nmcd.hdc, background)" in dialog_source
+    assert "GetStockObject(DC_BRUSH)" in dialog_source
     assert "void CEditWnd::InvalidateCSVTableColumn(int subItem)" in dialog_source
     assert "std::wstring CEditWnd::PaintCSVTableBands" not in dialog_source
     assert "m_csvTablePaintCellText" not in dialog_source

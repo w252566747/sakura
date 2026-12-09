@@ -5089,18 +5089,30 @@ LRESULT CEditWnd::DispatchEvent(
 					(draw->nmcd.uItemState & CDIS_SELECTED) != 0) {
 					return CDRF_DODEFAULT;
 				}
+				COLORREF background = CLR_INVALID;
 				if (subItem == m_nCSVSelectedColumn) {
 					const CEditView& view = GetActiveView();
 					const auto* typeData = view.m_pTypeData;
 					if (typeData && typeData->m_ColorInfoArr[COLORIDX_SEARCH].m_bDisp) {
-						draw->clrTextBk = typeData->m_ColorInfoArr[COLORIDX_SEARCH].m_sColorAttr.m_cBACK;
+						background = typeData->m_ColorInfoArr[COLORIDX_SEARCH].m_sColorAttr.m_cBACK;
 					} else {
-						draw->clrTextBk = RGB(255, 255, 0);
+						background = RGB(255, 255, 0);
 					}
-					return CDRF_NEWFONT;
+				} else if (((subItem - 1) % 2) == 1) {
+					background = RGB(230, 238, 247);
 				}
-				if (((subItem - 1) % 2) == 1) {
-					draw->clrTextBk = RGB(230, 238, 247);
+				if (background != CLR_INVALID) {
+					RECT cellRect{};
+					if (ListView_GetSubItemRect(m_hwndCSVTable, item, subItem, LVIR_BOUNDS, &cellRect)) {
+						cellRect.right = std::max(cellRect.left, cellRect.right - 1);
+						cellRect.bottom = std::max(cellRect.top, cellRect.bottom - 1);
+						const int savedDC = ::SaveDC(draw->nmcd.hdc);
+						::SetDCBrushColor(draw->nmcd.hdc, background);
+						::FillRect(draw->nmcd.hdc, &cellRect,
+							reinterpret_cast<HBRUSH>(::GetStockObject(DC_BRUSH)));
+						if (savedDC != 0) ::RestoreDC(draw->nmcd.hdc, savedDC);
+					}
+					draw->clrTextBk = background;
 					return CDRF_NEWFONT;
 				}
 			}
