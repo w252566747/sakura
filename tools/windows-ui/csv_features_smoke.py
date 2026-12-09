@@ -8,6 +8,7 @@ import ctypes
 from ctypes import wintypes
 import json
 from pathlib import Path
+import statistics
 import time
 
 import win32api
@@ -92,7 +93,15 @@ def main() -> int:
     args = parser.parse_args()
     args.output.mkdir(parents=True, exist_ok=True)
     fixture = args.output / "csv-feature-smoke.csv"
-    fixture.write_bytes(b"Name,Value\r\nalpha,1\r\nbeta,2\r\n")
+    row_count = 5000
+    column_count = 10
+    rows = [["Name", "Value", *(f"Extra{column}" for column in range(3, column_count + 1))],
+            ["alpha", "1", *(f"a{column}" for column in range(3, column_count + 1))],
+            ["beta", "2", *(f"b{column}" for column in range(3, column_count + 1))]]
+    rows.extend([[f"row{index}", str(index),
+                  *(f"value{column}_{index}" for column in range(3, column_count + 1))]
+                 for index in range(3, row_count)])
+    fixture.write_bytes(("\r\n".join(",".join(row) for row in rows) + "\r\n").encode("utf-8"))
     app = None
     evidence: dict[str, object] = {"status": "failed"}
     try:
@@ -120,17 +129,17 @@ def main() -> int:
         toolbar.button(button_index).click()
 
         table = None
-        deadline = time.time() + 15
+        deadline = time.time() + 30
         while time.time() < deadline:
             for control in window.descendants():
-                if control.class_name() == "SysListView32" and control.is_visible() and int(control.send_message(0x1004)) == 3:
+                if control.class_name() == "SysListView32" and control.is_visible() and int(control.send_message(0x1004)) == row_count:
                     table = control
                     break
             if table:
                 break
             time.sleep(0.1)
         if table is None:
-            raise AssertionError("CSV button did not open the three-row CSV table")
+            raise AssertionError(f"CSV button did not open the {row_count}-row CSV table")
         hwnd = table.handle
         window.capture_as_image().save(args.output / "csv-feature-smoke-before.png")
 
@@ -185,14 +194,29 @@ def main() -> int:
                 f"points={sampled_points}, table={evidence['csv_table_window_rect']}"
             )
 
+        repaint_times_ms = []
+        for _ in range(7):
+            started = time.perf_counter()
+            win32gui.InvalidateRect(hwnd, None, False)
+            win32gui.UpdateWindow(hwnd)
+            repaint_times_ms.append((time.perf_counter() - started) * 1000)
+        repaint_median_ms = statistics.median(repaint_times_ms)
+        repaint_max_ms = max(repaint_times_ms)
+        if repaint_max_ms >= 100:
+            evidence["repaint_times_ms"] = repaint_times_ms
+            raise AssertionError(f"full visible CSV repaint took too long: {repaint_times_ms}")
+
         window.capture_as_image().save(args.output / "csv-feature-smoke.png")
         evidence = {
             "status": "passed",
             "rows": int(SEND_MESSAGE(hwnd, 0x1004, 0, 0)),
+            "columns": column_count,
             "odd_column_rgb": odd_column,
             "even_column_rgb": even_column,
             "font_height_before": before,
             "font_height_after": after,
+            "full_view_repaint_median_ms": round(repaint_median_ms, 2),
+            "full_view_repaint_max_ms": round(repaint_max_ms, 2),
         }
         return 0
     finally:

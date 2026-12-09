@@ -27,12 +27,16 @@ def main() -> None:
     assert "CSV_OP_DELIMITER, CB_ADDSTRING" not in dialog_source
     assert "CSV_OP_DELIMITER_APPLY" not in dialog_source
     assert "m_bCSVAutoDetectDelimiter = true;" in dialog_source
-    assert "else if (((subItem - 1) % 2) == 1)" in dialog_source
+    assert "if (!selectedColumn && ((subItem - 1) % 2) != 1) continue;" in dialog_source
     assert "if (message == WM_PAINT)" in dialog_source
-    assert "void CEditWnd::PaintCSVTableBands(HDC hdc)" in dialog_source
+    assert "void CEditWnd::PaintCSVTableBands(HDC hdc, const RECT& invalidRect)" in dialog_source
+    assert "GetUpdateRect(hwnd, &invalidRect, FALSE)" in dialog_source
+    assert "m_bCSVCollectingPaintCellText = true" in dialog_source
+    assert "std::lower_bound(m_vCSVTablePaintCellText.begin()" in dialog_source
+    assert "GetItemRect(m_hwndCSVTable, item, &rowRect, LVIR_BOUNDS)" in dialog_source
     assert "::FillRect(hdc, &fillRect, background)" in dialog_source
-    assert "::DrawTextW(hdc, cellText.c_str(), -1, &textRect" in dialog_source
-    assert "owner->PaintCSVTableBands(dc);" in dialog_source
+    assert "::DrawTextW(hdc, cellText->c_str(), -1, &textRect" in dialog_source
+    assert "owner->PaintCSVTableBands(dc, invalidRect);" in dialog_source
     assert "m_nCSVSelectedColumn = headerClick->iItem;" in dialog_source
     header_click = dialog_source.split("pnmh->code == HDN_ITEMCLICKW", 1)[1].split(
         "if (m_hwndCurlSyntaxErrorList", 1)[0]

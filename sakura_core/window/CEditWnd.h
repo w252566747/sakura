@@ -113,6 +113,11 @@ private:
 	using SelectionHolder = cxx::ResourceHolder<&::SelectObject>;
 	using SMenubarMessage = StaticString<MENUBAR_MESSAGE_MAX_LEN>;
 	using WindowDcHolder = cxx::ResourceHolder<&::ReleaseDC>;
+	struct CSVTablePaintCellText {
+		int item = -1;
+		int subItem = -1;
+		std::wstring text;
+	};
 
 public:
 	CEditWnd();
@@ -426,7 +431,7 @@ public:
 	void GoToCSVValidationDiagnostic(std::size_t textOffset);
 	void UpdateCSVTableLayout();
 	void UpdateCSVTableFont();
-	void PaintCSVTableBands(HDC hdc);
+	void PaintCSVTableBands(HDC hdc, const RECT& invalidRect);
 	void PopulateCSVTableColumns(bool preserveExistingRows = false);
 	void BeginCSVCellEdit(int row, int column);
 	void FinishCSVCellEdit(bool commit);
@@ -560,6 +565,8 @@ private:
 	HWND m_hwndCSVTable = nullptr;
 	FontHolder m_hCSVTableFont = nullptr;
 	int m_nCSVZoomWheelDelta = 0;
+	bool m_bCSVCollectingPaintCellText = false;
+	std::vector<CSVTablePaintCellText> m_vCSVTablePaintCellText;
 	HWND m_hwndCSVOperationsDialog = nullptr;
 	HWND m_hwndCSVCellEdit = nullptr;
 	std::uintptr_t m_uCSVTableSnapshotDocumentIdentity = 0;
