@@ -1,0 +1,197 @@
+#!/usr/bin/env python3
+"""Verify CSV table alternating columns and Ctrl+wheel font zoom on Windows."""
+
+from __future__ import annotations
+
+import argparse
+import ctypes
+from ctypes import wintypes
+import json
+from pathlib import Path
+import time
+
+import win32api
+import win32con
+import win32gui
+import win32process
+from PIL import ImageGrab
+from pywinauto import Application
+
+
+USER32 = ctypes.WinDLL("user32", use_last_error=True)
+KERNEL32 = ctypes.WinDLL("kernel32", use_last_error=True)
+GDI32 = ctypes.WinDLL("gdi32", use_last_error=True)
+SEND_MESSAGE = USER32.SendMessageW
+SEND_MESSAGE.argtypes = [wintypes.HWND, wintypes.UINT, wintypes.WPARAM, wintypes.LPARAM]
+SEND_MESSAGE.restype = ctypes.c_ssize_t
+OPEN_PROCESS = KERNEL32.OpenProcess
+OPEN_PROCESS.argtypes = [wintypes.DWORD, wintypes.BOOL, wintypes.DWORD]
+OPEN_PROCESS.restype = wintypes.HANDLE
+CLOSE_HANDLE = KERNEL32.CloseHandle
+CLOSE_HANDLE.argtypes = [wintypes.HANDLE]
+VIRTUAL_ALLOC_EX = KERNEL32.VirtualAllocEx
+VIRTUAL_ALLOC_EX.argtypes = [wintypes.HANDLE, ctypes.c_void_p, ctypes.c_size_t,
+                             wintypes.DWORD, wintypes.DWORD]
+VIRTUAL_ALLOC_EX.restype = ctypes.c_void_p
+VIRTUAL_FREE_EX = KERNEL32.VirtualFreeEx
+VIRTUAL_FREE_EX.argtypes = [wintypes.HANDLE, ctypes.c_void_p, ctypes.c_size_t, wintypes.DWORD]
+READ_PROCESS_MEMORY = KERNEL32.ReadProcessMemory
+READ_PROCESS_MEMORY.argtypes = [wintypes.HANDLE, ctypes.c_void_p, ctypes.c_void_p,
+                                ctypes.c_size_t, ctypes.POINTER(ctypes.c_size_t)]
+WRITE_PROCESS_MEMORY = KERNEL32.WriteProcessMemory
+WRITE_PROCESS_MEMORY.argtypes = [wintypes.HANDLE, ctypes.c_void_p, ctypes.c_void_p,
+                                 ctypes.c_size_t, ctypes.POINTER(ctypes.c_size_t)]
+GET_OBJECT = GDI32.GetObjectW
+GET_OBJECT.argtypes = [wintypes.HANDLE, ctypes.c_int, ctypes.c_void_p]
+GET_OBJECT.restype = ctypes.c_int
+
+
+class LOGFONTW(ctypes.Structure):
+    _fields_ = [
+        ("lfHeight", wintypes.LONG), ("lfWidth", wintypes.LONG),
+        ("lfEscapement", wintypes.LONG), ("lfOrientation", wintypes.LONG),
+        ("lfWeight", wintypes.LONG), ("lfItalic", wintypes.BYTE),
+        ("lfUnderline", wintypes.BYTE), ("lfStrikeOut", wintypes.BYTE),
+        ("lfCharSet", wintypes.BYTE), ("lfOutPrecision", wintypes.BYTE),
+        ("lfClipPrecision", wintypes.BYTE), ("lfQuality", wintypes.BYTE),
+        ("lfPitchAndFamily", wintypes.BYTE), ("lfFaceName", wintypes.WCHAR * 32),
+    ]
+
+
+def remote_rect(hwnd: int, message: int, index: int, initial: wintypes.RECT) -> wintypes.RECT:
+    _, process_id = win32process.GetWindowThreadProcessId(hwnd)
+    process = OPEN_PROCESS(0x0008 | 0x0010 | 0x0020 | 0x0400, False, process_id)
+    if not process:
+        raise ctypes.WinError(ctypes.get_last_error())
+    address = None
+    try:
+        address = VIRTUAL_ALLOC_EX(process, None, ctypes.sizeof(initial), 0x3000, 0x04)
+        if not address:
+            raise ctypes.WinError(ctypes.get_last_error())
+        transferred = ctypes.c_size_t()
+        if not WRITE_PROCESS_MEMORY(process, address, ctypes.byref(initial),
+                                    ctypes.sizeof(initial), ctypes.byref(transferred)):
+            raise ctypes.WinError(ctypes.get_last_error())
+        if not SEND_MESSAGE(hwnd, message, index, int(address)):
+            raise AssertionError(f"common-control rectangle message {message:#x} failed")
+        result = wintypes.RECT()
+        if not READ_PROCESS_MEMORY(process, address, ctypes.byref(result),
+                                   ctypes.sizeof(result), ctypes.byref(transferred)):
+            raise ctypes.WinError(ctypes.get_last_error())
+        return result
+    finally:
+        if address:
+            VIRTUAL_FREE_EX(process, address, 0, 0x8000)
+        CLOSE_HANDLE(process)
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--exe", type=Path, required=True)
+    parser.add_argument("--output", type=Path, required=True)
+    args = parser.parse_args()
+    args.output.mkdir(parents=True, exist_ok=True)
+    fixture = args.output / "csv-feature-smoke.csv"
+    fixture.write_bytes(b"Name,Value\r\nalpha,1\r\nbeta,2\r\n")
+    app = None
+    evidence: dict[str, object] = {"status": "failed"}
+    try:
+        app = Application(backend="win32").start(f'"{args.exe.resolve()}" "{fixture}"', timeout=30)
+        window = app.top_window()
+        window.wait("visible enabled", timeout=45)
+        window.maximize()
+
+        toolbar = None
+        button_index = -1
+        deadline = time.time() + 15
+        while time.time() < deadline:
+            for control in window.descendants():
+                if control.class_name() != "ToolbarWindow32" or not control.is_visible():
+                    continue
+                idx = int(control.send_message(0x419, 0x7CF7))  # TB_COMMANDTOINDEX, CSV
+                if idx >= 0:
+                    toolbar, button_index = control, idx
+                    break
+            if toolbar:
+                break
+            time.sleep(0.1)
+        if toolbar is None:
+            raise AssertionError("CSV toolbar button is not available")
+        toolbar.button(button_index).click()
+
+        table = None
+        deadline = time.time() + 15
+        while time.time() < deadline:
+            for control in window.descendants():
+                if control.class_name() == "SysListView32" and control.is_visible() and int(control.send_message(0x1004)) == 3:
+                    table = control
+                    break
+            if table:
+                break
+            time.sleep(0.1)
+        if table is None:
+            raise AssertionError("CSV button did not open the three-row CSV table")
+        hwnd = table.handle
+
+        def cell_rect(row: int, subitem: int) -> wintypes.RECT:
+            row_query = wintypes.RECT()
+            row_query.top = 0  # LVIR_BOUNDS
+            row_bounds = remote_rect(hwnd, 0x100E, row, row_query)  # LVM_GETITEMRECT
+            left = sum(int(SEND_MESSAGE(hwnd, 0x101D, column, 0)) for column in range(subitem))
+            width = int(SEND_MESSAGE(hwnd, 0x101D, subitem, 0))
+            return wintypes.RECT(left, row_bounds.top, left + width, row_bounds.bottom)
+
+        def cell_pixel(row: int, subitem: int) -> tuple[int, int, int]:
+            rect = cell_rect(row, subitem)
+            origin = win32gui.ClientToScreen(hwnd, (rect.left, rect.top))
+            opposite = win32gui.ClientToScreen(hwnd, (rect.right, rect.bottom))
+            point = (opposite[0] - 8, (origin[1] + opposite[1]) // 2)
+            return ImageGrab.grab().convert("RGB").getpixel(point)
+
+        odd_column = cell_pixel(1, 1)
+        even_column = cell_pixel(1, 2)
+        if even_column != (230, 238, 247) or odd_column == even_column:
+            raise AssertionError(f"even-column fill is missing or too subtle: odd={odd_column}, even={even_column}")
+
+        def font_height() -> int:
+            font = int(SEND_MESSAGE(hwnd, 0x0031, 0, 0))  # WM_GETFONT
+            logfont = LOGFONTW()
+            if not font or GET_OBJECT(font, ctypes.sizeof(logfont), ctypes.byref(logfont)) != ctypes.sizeof(logfont):
+                raise AssertionError("CSV table font metrics could not be read")
+            return int(logfont.lfHeight)
+
+        before = font_height()
+        point = win32gui.ClientToScreen(hwnd, (20, 20))
+        wheel_lparam = (point[1] << 16) | (point[0] & 0xFFFF)
+        SEND_MESSAGE(hwnd, 0x020A, 0x0008 | (120 << 16), wheel_lparam)  # MK_CONTROL + WHEEL_DELTA
+        deadline = time.time() + 3
+        after = before
+        while time.time() < deadline and after == before:
+            time.sleep(0.05)
+            after = font_height()
+        if after == before:
+            raise AssertionError(f"Ctrl+wheel did not change CSV font size: {before} -> {after}")
+
+        window.capture_as_image().save(args.output / "csv-feature-smoke.png")
+        evidence = {
+            "status": "passed",
+            "rows": int(SEND_MESSAGE(hwnd, 0x1004, 0, 0)),
+            "odd_column_rgb": odd_column,
+            "even_column_rgb": even_column,
+            "font_height_before": before,
+            "font_height_after": after,
+        }
+        return 0
+    finally:
+        (args.output / "csv-feature-smoke.json").write_text(
+            json.dumps(evidence, ensure_ascii=False, indent=2), encoding="utf-8"
+        )
+        if app is not None:
+            try:
+                app.kill()
+            except Exception:
+                pass
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

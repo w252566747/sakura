@@ -68,6 +68,10 @@ _READ_PROCESS_MEMORY = KERNEL32.ReadProcessMemory
 _READ_PROCESS_MEMORY.argtypes = [wintypes.HANDLE, ctypes.c_void_p, ctypes.c_void_p,
                                  ctypes.c_size_t, ctypes.POINTER(ctypes.c_size_t)]
 _READ_PROCESS_MEMORY.restype = wintypes.BOOL
+_WRITE_PROCESS_MEMORY = KERNEL32.WriteProcessMemory
+_WRITE_PROCESS_MEMORY.argtypes = [wintypes.HANDLE, ctypes.c_void_p, ctypes.c_void_p,
+                                  ctypes.c_size_t, ctypes.POINTER(ctypes.c_size_t)]
+_WRITE_PROCESS_MEMORY.restype = wintypes.BOOL
 
 
 def menu_item_rect(hwnd: int, menu: int, index: int) -> tuple[int, int, int, int]:
@@ -2328,13 +2332,39 @@ def main() -> int:
         if csv_sample.read_bytes() != csv_original:
             raise AssertionError("Entering CSV mode changed the source file")
 
+        def csv_remote_rect_message(target: int, message: int, item: int,
+                                    initial: wintypes.RECT) -> tuple[bool, wintypes.RECT]:
+            # Common-control rectangle messages do not marshal pointer buffers
+            # across processes. Allocate and transfer the RECT in Sakura's process.
+            _, target_pid = win32process.GetWindowThreadProcessId(target)
+            process = _OPEN_PROCESS(0x0008 | 0x0010 | 0x0020 | 0x0400, False, target_pid)
+            if not process:
+                raise ctypes.WinError(ctypes.get_last_error())
+            remote_rect = None
+            try:
+                remote_rect = _VIRTUAL_ALLOC_EX(process, None, ctypes.sizeof(initial), 0x3000, 0x04)
+                if not remote_rect:
+                    raise ctypes.WinError(ctypes.get_last_error())
+                transferred = ctypes.c_size_t()
+                if not _WRITE_PROCESS_MEMORY(process, remote_rect, ctypes.byref(initial),
+                                             ctypes.sizeof(initial), ctypes.byref(transferred)):
+                    raise ctypes.WinError(ctypes.get_last_error())
+                result = _SEND_MESSAGE_W(target, message, item, int(remote_rect))
+                actual = wintypes.RECT()
+                if not _READ_PROCESS_MEMORY(process, remote_rect, ctypes.byref(actual),
+                                            ctypes.sizeof(actual), ctypes.byref(transferred)):
+                    raise ctypes.WinError(ctypes.get_last_error())
+                return bool(result), actual
+            finally:
+                if remote_rect:
+                    _VIRTUAL_FREE_EX(process, remote_rect, 0, 0x8000)
+                _CLOSE_HANDLE(process)
+
         def csv_cell_rect(row: int, subitem: int) -> wintypes.RECT:
-            # LVM_GETSUBITEMRECT is unreliable for this owner-data list view on
-            # some Windows common-control builds. Get the native row bounds and
-            # use the list view's own column widths to derive the cell bounds.
-            row_rect = wintypes.RECT()
-            row_rect.top = 0  # LVIR_BOUNDS
-            if not win32gui.SendMessage(csv_table_hwnd, 0x100E, row, ctypes.addressof(row_rect)):
+            row_request = wintypes.RECT()
+            row_request.top = 0  # LVIR_BOUNDS
+            ok, row_rect = csv_remote_rect_message(csv_table_hwnd, 0x100E, row, row_request)
+            if not ok:
                 raise AssertionError(f"CSV row rectangle is unavailable for row={row}")
             left = sum(int(win32gui.SendMessage(csv_table_hwnd, 0x101D, column, 0))
                        for column in range(subitem))
@@ -2396,8 +2426,9 @@ def main() -> int:
                 f"odd={first_column_pixel}, even={second_column_pixel}"
             )
 
-        header_rect = wintypes.RECT()
-        if not win32gui.SendMessage(csv_header, 0x1207, 1, ctypes.addressof(header_rect)):
+        header_request = wintypes.RECT()
+        ok, header_rect = csv_remote_rect_message(csv_header, 0x1207, 1, header_request)
+        if not ok:
             raise AssertionError("CSV data-column header rectangle is unavailable")
         header_top_left = win32gui.ClientToScreen(csv_header, (header_rect.left, header_rect.top))
         header_bottom_right = win32gui.ClientToScreen(csv_header, (header_rect.right, header_rect.bottom))
