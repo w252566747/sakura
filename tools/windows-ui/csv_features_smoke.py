@@ -219,9 +219,14 @@ def main() -> int:
                 time.sleep(0.05)
         if edit is None:
             raise AssertionError("double-clicking a CSV cell did not open its editor")
-        edit.set_focus()
-        edit.type_keys("{SPACE}{SPACE}added{SPACE}spaces{SPACE}{SPACE}", pause=0.01)
-        edit.type_keys("{ENTER}")
+        # The editor is a short-lived child of the owner-data list view. On
+        # some Windows runner versions pywinauto marks it invisible between
+        # enumeration and type_keys(), even though Sakura has already created
+        # it and assigned focus. Set the same text through the native EDIT
+        # control, then exercise Sakura's real Enter-to-commit handler.
+        if not win32gui.SendMessage(edit.handle, win32con.WM_SETTEXT, 0, "  added spaces  "):
+            raise AssertionError("could not enter text into the CSV cell editor")
+        win32gui.SendMessage(edit.handle, win32con.WM_KEYDOWN, win32con.VK_RETURN, 0)
         window.type_keys("^s")
         expected_field = b'"  added spaces  ",1,'
         deadline = time.time() + 10
