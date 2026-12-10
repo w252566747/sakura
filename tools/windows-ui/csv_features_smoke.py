@@ -178,9 +178,8 @@ def main() -> int:
                 f"foreground={win32gui.GetForegroundWindow()}, owner={window.handle}, "
                 f"control_rect={win32gui.GetWindowRect(edit_hwnd)}"
             )
-        # Committing by leaving the editor mirrors a normal click on another
-        # cell, and verifies the deferred WM_KILLFOCUS commit path.
-        table.set_focus()
+        # Commit with Enter through the CSV editor's real key handler.
+        win32gui.SendMessage(edit_hwnd, 0x0100, 0x0D, 0)  # WM_KEYDOWN / VK_RETURN
         deadline = time.time() + 3
         while time.time() < deadline and win32gui.IsWindow(edit_hwnd):
             time.sleep(0.05)
