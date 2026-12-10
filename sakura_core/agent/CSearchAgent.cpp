@@ -841,7 +841,28 @@ void CSearchAgent::ReplaceData( DocLineReplaceArg* pArg, bool bEnableExtEol )
 		}
 
 		if( 0 == nWorkLen ){
-			/* 前の行へ */
+			// A zero-length fast replacement is still an insertion. In particular,
+			// CSV editing an empty field produces exactly this range. Preserve the
+			// line (including its EOL) and insert at the requested logical offset.
+			if( bChangeOneLine && 0 < nInsLen && i == pArg->sDelRange.GetFrom().y ){
+				const int nAfterLen = nLineLen - nWorkPos;
+				CNativeW tmp;
+				tmp.AllocStringBuffer(nLineLen + nInsLen);
+				tmp.AppendString(pLine, nWorkPos);
+				tmp.AppendString(pInsData, nInsLen);
+				tmp.AppendString(&pLine[nWorkPos], nAfterLen);
+				pArg->nInsSeq = CModifyVisitor().GetLineModifiedSeq(pCDocLine);
+				pCDocLine->SetDocLineStringMove(&tmp, bEnableExtEol);
+				CModifyVisitor().SetLineModified(pCDocLine, nSetSeq);
+				pArg->ptNewPos.x = pArg->ptNewPos.x + nInsLen;
+				bInsOneLine = true;
+				pInsData = L"";
+				nInsLen = 0;
+				bFirstLine = false;
+			}else{
+				/* 前の行へ */
+				goto prev_line;
+			}
 			goto prev_line;
 		}
 		/* 改行も削除するんかぃのぉ・・・？ */
