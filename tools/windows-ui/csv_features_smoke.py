@@ -178,7 +178,14 @@ def main() -> int:
                 f"foreground={win32gui.GetForegroundWindow()}, owner={window.handle}, "
                 f"control_rect={win32gui.GetWindowRect(edit_hwnd)}"
             )
-        win32gui.SendMessage(edit_hwnd, win32con.WM_KEYDOWN, win32con.VK_RETURN, 0x001C0001)
+        # Committing by leaving the editor mirrors a normal click on another
+        # cell, and verifies the deferred WM_KILLFOCUS commit path.
+        table.set_focus()
+        deadline = time.time() + 3
+        while time.time() < deadline and win32gui.IsWindow(edit_hwnd):
+            time.sleep(0.05)
+        if win32gui.IsWindow(edit_hwnd):
+            raise AssertionError("Leaving the empty CSV cell did not finish its edit session")
 
         def cell_rect(row: int, subitem: int) -> wintypes.RECT:
             row_query = wintypes.RECT()
