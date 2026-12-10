@@ -30,6 +30,7 @@ defaults:
 env:
   CI_ACCOUNT_NAME: ${{ github.actor }}
   CI_REPO_NAME: ${{ github.repository }}
+  SAKURA_CSV_CELL_EDIT_TRACE: ${{ github.workspace }}\test-output\csv-gui\csv-cell-edit-trace.txt
   CI_BUILD_VERSION: ${{ github.run_id }}
   CI_BUILD_NUMBER: ${{ github.run_number }}
   CI_BUILD_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
@@ -156,6 +157,10 @@ jobs:
 
       - name: Verify repeated bracket frames in the Win32 editor
         run: python tools/windows-ui/gui_smoke.py --exe Win32/Release/sakura.exe --output test-output/bracket-gui --bracket-only
+
+      - name: Close editor left by the previous GUI check
+        if: always()
+        run: Get-Process -Name sakura -ErrorAction SilentlyContinue | Stop-Process -Force
 
       - name: Verify CSV alternating columns and Ctrl-wheel zoom
         if: always()
