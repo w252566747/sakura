@@ -171,11 +171,12 @@ def main() -> int:
         # steal and restore focus here: WM_KILLFOCUS intentionally commits edits.
         SEND_MESSAGE(edit_hwnd, 0x00B1, 0, -1)  # EM_SETSEL: select the initially empty field
         cell_edit.type_keys("empty-cell-edited", pause=0.02)
-        if win32gui.GetWindowText(edit_hwnd) != "empty-cell-edited":
+        typed_value = control_text(edit_hwnd)
+        if typed_value != "empty-cell-edited":
             trace = trace_path.read_text(encoding="utf-16-le") if trace_path.exists() else "<no trace>"
             raise AssertionError(
                 "Keyboard input was not retained in the empty CSV cell editor: "
-                f"text={win32gui.GetWindowText(edit_hwnd)!r}, visible={win32gui.IsWindowVisible(edit_hwnd)}, "
+                f"text={typed_value!r}, visible={win32gui.IsWindowVisible(edit_hwnd)}, "
                 f"foreground={win32gui.GetForegroundWindow()}, trace={trace!r}"
             )
         typed_value = win32gui.GetWindowText(edit_hwnd)
