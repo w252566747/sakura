@@ -186,15 +186,6 @@ def main() -> int:
                 f"text={typed_value!r}, visible={win32gui.IsWindowVisible(edit_hwnd)}, "
                 f"foreground={win32gui.GetForegroundWindow()}, trace={trace!r}"
             )
-        typed_value = win32gui.GetWindowText(edit_hwnd)
-        if typed_value != "empty-cell-edited":
-            raise AssertionError(
-                f"Text was not retained in the empty CSV cell editor: {typed_value!r}; "
-                f"edit_visible={win32gui.IsWindowVisible(edit_hwnd)}, "
-                f"edit_enabled={win32gui.IsWindowEnabled(edit_hwnd)}, "
-                f"foreground={win32gui.GetForegroundWindow()}, owner={window.handle}, "
-                f"control_rect={win32gui.GetWindowRect(edit_hwnd)}"
-            )
         # Commit with Enter through the CSV editor's real key handler.
         win32gui.SendMessage(edit_hwnd, 0x0100, 0x0D, 0)  # WM_KEYDOWN / VK_RETURN
         deadline = time.time() + 3
