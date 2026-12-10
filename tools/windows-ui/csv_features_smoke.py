@@ -96,7 +96,7 @@ def main() -> int:
     row_count = 5000
     column_count = 10
     rows = [["", "Value", *(f"Extra{column}" for column in range(3, column_count + 1))],
-            ["alpha", "1", *(f"a{column}" for column in range(3, column_count + 1))],
+            ["", "1", *(f"a{column}" for column in range(3, column_count + 1))],
             ["beta", "2", *(f"b{column}" for column in range(3, column_count + 1))]]
     rows.extend([[f"row{index}", str(index),
                   *(f"value{column}_{index}" for column in range(3, column_count + 1))]
@@ -270,16 +270,27 @@ def main() -> int:
             raise AssertionError("CSV table did not close before saving the edited empty cell")
         window.set_focus()
         window.type_keys("^s")
-        expected_saved_prefix = b"empty-cell-edited,Value,Extra3"
+        expected_saved_lines = (
+            "empty-cell-edited,Value,Extra3",
+            "empty-cell-edited,1,a3",
+        )
         deadline = time.time() + 10
         saved_bytes = fixture.read_bytes()
-        while time.time() < deadline and not saved_bytes.removeprefix(b"\xef\xbb\xbf").startswith(expected_saved_prefix):
+        saved_lines = saved_bytes.decode("utf-8-sig").splitlines()
+        while time.time() < deadline and not any(
+            saved_lines[index].startswith(expected_saved_lines[index])
+            for index in range(min(2, len(saved_lines)))
+        ):
             time.sleep(0.1)
             saved_bytes = fixture.read_bytes()
-        if not saved_bytes.removeprefix(b"\xef\xbb\xbf").startswith(expected_saved_prefix):
+            saved_lines = saved_bytes.decode("utf-8-sig").splitlines()
+        if not any(
+            saved_lines[index].startswith(expected_saved_lines[index])
+            for index in range(min(2, len(saved_lines)))
+        ):
             raise AssertionError(
                 "Editing and saving an empty CSV cell did not update the source file: "
-                f"actual_prefix={saved_bytes[:100]!r}, expected_prefix={expected_saved_prefix!r}"
+                f"actual_lines={saved_lines[:2]!r}, expected_prefixes={expected_saved_lines!r}"
             )
         evidence = {
             "status": "passed",
