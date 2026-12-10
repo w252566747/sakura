@@ -3412,6 +3412,9 @@ LRESULT CALLBACK CEditWnd::CSVCellEditProc(HWND hwnd, UINT message, WPARAM wPara
 	}
 	const LRESULT result = ::DefSubclassProc(hwnd, message, wParam, lParam);
 	if (message == WM_KILLFOCUS && owner && !owner->m_bCSVFinishingCellEdit) {
+		TraceCSVCellEdit(L"edit-killfocus", owner->m_nCSVEditingRow, owner->m_nCSVEditingColumn,
+			static_cast<std::size_t>(std::max(0, ::GetWindowTextLengthW(hwnd))),
+			owner->GetDocument() ? owner->GetDocument()->m_uCurlSyntaxVersion : 0);
 		// Wait for focus to settle before reading and destroying the edit control.
 		// A newer edit may close it first; the posted handler checks HWND identity.
 		::PostMessageW(owner->GetHwnd(), WM_APP_CSV_FINISH_CELL_EDIT,

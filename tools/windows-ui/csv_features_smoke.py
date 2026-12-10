@@ -167,13 +167,17 @@ def main() -> int:
         if not edit_hwnd:
             raise AssertionError("Double-clicking the empty CSV field did not open its editor")
         cell_edit = app.window(handle=edit_hwnd)
-        win32gui.SetForegroundWindow(window.handle)
-        cell_edit.set_focus()
+        # The double-click should leave the newly created EDIT focused. Do not
+        # steal and restore focus here: WM_KILLFOCUS intentionally commits edits.
         SEND_MESSAGE(edit_hwnd, 0x00B1, 0, -1)  # EM_SETSEL: select the initially empty field
-        for character in "empty-cell-edited":
-            SEND_MESSAGE(edit_hwnd, 0x0102, ord(character), 1)  # WM_CHAR
+        cell_edit.type_keys("empty-cell-edited", pause=0.02)
         if win32gui.GetWindowText(edit_hwnd) != "empty-cell-edited":
-            raise AssertionError("The empty CSV cell editor did not retain the replacement text")
+            trace = trace_path.read_text(encoding="utf-16-le") if trace_path.exists() else "<no trace>"
+            raise AssertionError(
+                "Keyboard input was not retained in the empty CSV cell editor: "
+                f"text={win32gui.GetWindowText(edit_hwnd)!r}, visible={win32gui.IsWindowVisible(edit_hwnd)}, "
+                f"foreground={win32gui.GetForegroundWindow()}, trace={trace!r}"
+            )
         typed_value = win32gui.GetWindowText(edit_hwnd)
         if typed_value != "empty-cell-edited":
             raise AssertionError(
