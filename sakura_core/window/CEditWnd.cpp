@@ -3088,8 +3088,8 @@ void CEditWnd::BeginCSVCellEdit(int row, int column)
 		::GetClientRect(m_hwndCSVTable, &client);
 		rect.bottom = std::min<LONG>(rect.bottom + DpiScaleY(80), client.bottom);
 	}
-	DWORD editStyle = WS_CHILD | WS_VISIBLE | WS_BORDER | ES_AUTOHSCROLL;
-	if (multiline) editStyle = WS_CHILD | WS_VISIBLE | WS_BORDER | ES_MULTILINE | ES_AUTOVSCROLL | ES_WANTRETURN | WS_VSCROLL;
+	DWORD editStyle = WS_CHILD | WS_VISIBLE | WS_TABSTOP | WS_BORDER | ES_AUTOHSCROLL;
+	if (multiline) editStyle = WS_CHILD | WS_VISIBLE | WS_TABSTOP | WS_BORDER | ES_MULTILINE | ES_AUTOVSCROLL | ES_WANTRETURN | WS_VSCROLL;
 	HWND edit = ::CreateWindowExW(0, L"EDIT", value.c_str(), editStyle,
 		rect.left, rect.top, std::max<LONG>(1, rect.right - rect.left), std::max<LONG>(1, rect.bottom - rect.top),
 		m_hwndCSVTable, nullptr, CEditApp::getInstance()->GetAppInstance(), nullptr);
