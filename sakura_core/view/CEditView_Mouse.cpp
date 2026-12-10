@@ -1800,7 +1800,8 @@ void CEditView::OnLBUTTONDBLCLK( WPARAM fwKeys, int _xPos , int _yPos )
 	if (!m_dwTripleClickCheck && m_pcEditDoc && !GetSelectionInfo().IsBoxSelecting()) {
 		const CLayoutPoint caretLayout = GetCaret().GetCaretLayoutPos();
 		CLayoutPoint pairLayout;
-		int bracketMode = 2;
+		// The matching delimiter may be beyond the current viewport.
+		int bracketMode = 3;
 		if (SearchBracket(caretLayout, &pairLayout, &bracketMode)) {
 			CLogicPoint caretLogic;
 			CLogicPoint pairLogic;

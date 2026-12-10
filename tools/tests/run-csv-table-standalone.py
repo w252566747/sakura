@@ -161,6 +161,8 @@ int main() {
   assert(patchedFilledSnapshot && patchedFilledSnapshot->Text() == filledSnapshot->Text());
   CSVTableModel patchedFilledModel(patchedFilledSnapshot, false);
   assert(patchedFilledModel.CellSourceText(1, 2) == L"\"\"");
+  const auto typeIntoMissingCell = shortRowModel.PrepareCellSourceEdit(1, 2, L"new value");
+  assert(typeIntoMissingCell.valid && Apply(std::wstring(shortRowSnapshot->Text()), typeIntoMissingCell) == L"a,b,c\r\nx,,new value");
 
   const auto blankCellSnapshot = CSVTableSnapshot::Create(L"name,value\r\nitem,");
   CSVTableModel blankCellModel(blankCellSnapshot, true);

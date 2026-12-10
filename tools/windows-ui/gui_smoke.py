@@ -481,6 +481,39 @@ def main() -> int:
         app.wait_for_process_exit(timeout=20)
         record("close_bracket_box_test_application")
 
+        cross_screen_sample = output / "gui-smoke-cross-screen-bracket.cpp"
+        cross_screen_body = "cross-screen-content\r\n" * 120
+        cross_screen_sample.write_bytes(("(\r\n" + cross_screen_body + ")\r\n").encode("ascii"))
+        app = Application(backend="win32").start(f'"{exe}" "{cross_screen_sample}"', timeout=30)
+        window = app.top_window()
+        window.wait("visible enabled", timeout=45)
+        deadline = time.time() + 10
+        while cross_screen_sample.name.casefold() not in window.window_text().casefold() and time.time() < deadline:
+            time.sleep(0.2)
+            window = app.top_window()
+        if cross_screen_sample.name.casefold() not in window.window_text().casefold():
+            raise AssertionError("Sakura did not open the cross-screen bracket fixture")
+        window.maximize()
+        win32clipboard.OpenClipboard()
+        try:
+            win32clipboard.EmptyClipboard()
+        finally:
+            win32clipboard.CloseClipboard()
+        # Double-click just inside the opening delimiter; its close delimiter
+        # is more than one screen below it.
+        window.double_click_input(coords=(52, 92))
+        window.type_keys("^c")
+        copied_pair_contents = wait_clipboard_text(cross_screen_body, timeout=5)
+        if copied_pair_contents != cross_screen_body:
+            raise AssertionError(
+                "Double-clicking a bracket did not select its contents across screens: "
+                f"copied_chars={len(copied_pair_contents)}, expected_chars={len(cross_screen_body)}"
+            )
+        record("double_click_pair_selection_across_screens", copied_chars=len(copied_pair_contents),
+               body_lines=120)
+        window.close()
+        app.wait_for_process_exit(timeout=20)
+
     app: Application | None = None
     process_handle: wintypes.HANDLE | None = None
     try:
@@ -2294,7 +2327,9 @@ def main() -> int:
         app.wait_for_process_exit(timeout=20)
 
         csv_sample = output / "gui-smoke.csv"
-        csv_original = b"Name,Value\r\nalpha,1\r\nbeta,2\r\n"
+        # Leave the first data cell empty so this edit path exercises creation
+        # of text in an empty CSV field, not only replacement of existing text.
+        csv_original = b"Name,Value\r\n,1\r\nbeta,2\r\n"
         csv_sample.write_bytes(csv_original)
         app = Application(backend="win32").start(f'"{exe}" "{csv_sample}"', timeout=30)
         window = app.top_window()
@@ -2371,7 +2406,7 @@ def main() -> int:
             width = int(win32gui.SendMessage(csv_table_hwnd, 0x101D, subitem, 0))
             return wintypes.RECT(left, row_rect.top, left + width, row_rect.bottom)
 
-        edit_rect = csv_cell_rect(0, 1)
+        edit_rect = csv_cell_rect(1, 1)
         csv_table.double_click_input(coords=(
             edit_rect.left + (edit_rect.right - edit_rect.left) // 2,
             edit_rect.top + (edit_rect.bottom - edit_rect.top) // 2,
@@ -2385,8 +2420,7 @@ def main() -> int:
             time.sleep(0.05)
         if not cell_edit_hwnd:
             raise AssertionError("Double-clicking a CSV value did not open the cell editor")
-        cell_edit = app.window(handle=cell_edit_hwnd)
-        cell_edit.set_edit_text("alpha-edited")
+        win32gui.SetWindowText(cell_edit_hwnd, "alpha-edited")
         screen_left = win32gui.ClientToScreen(csv_table_hwnd, (edit_rect.left, edit_rect.top))
         screen_right = win32gui.ClientToScreen(csv_table_hwnd, (edit_rect.right, edit_rect.bottom))
         cell_screen_rect = (screen_left[0], screen_left[1], screen_right[0], screen_right[1])
@@ -2394,7 +2428,7 @@ def main() -> int:
         time.sleep(0.1)
         baseline_cell = ImageGrab.grab().convert("RGB").crop(cell_screen_rect)
         edit_started = time.monotonic()
-        cell_edit.type_keys("{ENTER}")
+        win32gui.SendMessage(cell_edit_hwnd, win32con.WM_KEYDOWN, win32con.VK_RETURN, 0x001C0001)
         deadline = time.monotonic() + 3
         updated_cell = baseline_cell
         while time.monotonic() < deadline:
@@ -2418,8 +2452,8 @@ def main() -> int:
 
         # The edited row remains selected, so inspect an unselected row to
         # verify the column fill rather than the list view's selection color.
-        first_column_pixel = csv_cell_pixel(1, 1)
-        second_column_pixel = csv_cell_pixel(1, 2)
+        first_column_pixel = csv_cell_pixel(0, 1)
+        second_column_pixel = csv_cell_pixel(0, 2)
         if first_column_pixel == second_column_pixel or second_column_pixel != (230, 238, 247):
             raise AssertionError(
                 "CSV even data columns do not have the alternating background: "

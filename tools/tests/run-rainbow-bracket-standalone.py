@@ -71,6 +71,12 @@ def check_ui_and_persistence_wiring() -> None:
     pair_registration = bracket_view.split("void CEditView::SetBracketPairPos( bool flag )", 1)[1].split(
         "void CEditView::DrawBracketPair( bool bDraw )", 1
     )[0]
+    assert "mode = 3;" in pair_registration
+    assert "GetTextArea().GetViewTopLine()" not in pair_registration
+    double_click_pair = mouse_view.split("// A double-click on the inner side of either delimiter", 1)[1].split(
+        "// novice 2004/10/10", 1
+    )[0]
+    assert "int bracketMode = 3;" in double_click_pair
     assert "if( !matchingRainbowPair && !nativePairEnabled )" not in pair_registration
     assert "!rainbowPairBoxFound" in bracket_view
     assert "if( m_bBracketPairPaintInProgress )" in bracket_view

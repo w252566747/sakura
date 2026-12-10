@@ -66,33 +66,26 @@ void CEditView::SetBracketPairPos( bool flag )
 	bit1(in)  : 前方文字を調べるか？   0:調べない  1:調べる
 	bit2(out) : 見つかった位置         0:後ろ      1:前
 	*/
-	mode = 2;
+	// The matching half may be on a different screen; keep resolving beyond the viewport.
+	mode = 3;
 
 	CLayoutPoint ptColLine;
 
 	if( flag && !GetSelectionInfo().IsTextSelected() && !GetSelectionInfo().m_bDrawSelectArea
 		&& SearchBracket( GetCaret().GetCaretLayoutPos(), &ptColLine, &mode ) )
 	{
-		// 登録指定(flag=true)			&&
-		// テキストが選択されていない	&&
-		// 選択範囲を描画していない		&&
-		// 対応する括弧が見つかった		場合
-		if ( ( ptColLine.x >= GetTextArea().GetViewLeftCol() ) && ( ptColLine.x <= GetTextArea().GetRightCol() )
-			&& ( ptColLine.y >= GetTextArea().GetViewTopLine() ) && ( ptColLine.y <= GetTextArea().GetBottomLine() ) )
-		{
-			// 表示領域内の場合
-
-			// レイアウト位置から物理位置へ変換(強調表示位置を登録)
-			m_pcEditDoc->m_cLayoutMgr.LayoutToLogic( ptColLine, &m_ptBracketPairPos_PHY );
-			m_ptBracketCaretPos_PHY.y = GetCaret().GetCaretLogicPos().y;
-			if( 0 == ( mode & 4 ) ){
-				// カーソルの後方文字位置
-				m_ptBracketCaretPos_PHY.x = GetCaret().GetCaretLogicPos().x;
-			}else{
-				// カーソルの前方文字位置
-				m_ptBracketCaretPos_PHY.x = GetCaret().GetCaretLogicPos().x - 1;
-			}
-			if( rainbowEnabled ){
+		// Register off-screen matches as well. DrawBracketPair paints whichever
+		// half becomes visible after scrolling to the other screen.
+		m_pcEditDoc->m_cLayoutMgr.LayoutToLogic( ptColLine, &m_ptBracketPairPos_PHY );
+		m_ptBracketCaretPos_PHY.y = GetCaret().GetCaretLogicPos().y;
+		if( 0 == ( mode & 4 ) ){
+			// カーソルの後方文字位置
+			m_ptBracketCaretPos_PHY.x = GetCaret().GetCaretLogicPos().x;
+		}else{
+			// カーソルの前方文字位置
+			m_ptBracketCaretPos_PHY.x = GetCaret().GetCaretLogicPos().x - 1;
+		}
+		if( rainbowEnabled ){
 				auto getRainbowBracket = [&](const CLogicPoint& pt, SRainbowBracketMark* mark, wchar_t* bracket) {
 					if (m_pcEditDoc->m_cLayoutMgr.IsDisplayHiddenLine(pt.y)) return false;
 					CLayoutPoint layoutPos;
@@ -124,9 +117,8 @@ void CEditView::SetBracketPairPos( bool flag )
 				// to these coordinates while omitting level-specific decoration.
 				if (matchingRainbowPair && rainbowCurrentLevelEnabled)
 					SetCurrentRainbowBracketLevel(static_cast<int>(caretMark.level));
-			}
-			return;
 		}
+		return;
 	}
 
 	// 括弧の強調表示位置情報初期化
