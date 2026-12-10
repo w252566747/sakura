@@ -170,7 +170,8 @@ def main() -> int:
         win32gui.SetForegroundWindow(window.handle)
         cell_edit.set_focus()
         SEND_MESSAGE(edit_hwnd, 0x00B1, 0, -1)  # EM_SETSEL: select the initially empty field
-        cell_edit.type_keys("empty-cell-edited", pause=0.02)
+        for character in "empty-cell-edited":
+            SEND_MESSAGE(edit_hwnd, 0x0102, ord(character), 1)  # WM_CHAR
         if win32gui.GetWindowText(edit_hwnd) != "empty-cell-edited":
             raise AssertionError("The empty CSV cell editor did not retain the replacement text")
         typed_value = win32gui.GetWindowText(edit_hwnd)
