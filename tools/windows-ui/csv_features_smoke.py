@@ -7,6 +7,7 @@ import argparse
 import ctypes
 from ctypes import wintypes
 import json
+import os
 from pathlib import Path
 import statistics
 import time
@@ -106,6 +107,8 @@ def main() -> int:
     app = None
     evidence: dict[str, object] = {"status": "failed"}
     try:
+        trace_path = args.output / "csv-cell-edit-trace.txt"
+        os.environ["SAKURA_CSV_CELL_EDIT_TRACE"] = str(trace_path)
         app = Application(backend="win32").start(f'"{args.exe.resolve()}" "{fixture}"', timeout=30)
         window = app.top_window()
         window.wait("visible enabled", timeout=45)
@@ -292,10 +295,11 @@ def main() -> int:
             saved_lines[index].startswith(expected_saved_lines[index])
             for index in range(min(2, len(saved_lines)))
         ):
+            trace = trace_path.read_text(encoding="utf-16-le") if trace_path.exists() else "<no trace>"
             raise AssertionError(
                 "Editing and saving an empty CSV cell did not update the source file: "
                 f"actual_lines={saved_lines[:2]!r}, expected_prefixes={expected_saved_lines!r}, "
-                f"status_after_enter={status_texts!r}"
+                f"status_after_enter={status_texts!r}, trace={trace!r}"
             )
         evidence = {
             "status": "passed",
