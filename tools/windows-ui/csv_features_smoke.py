@@ -167,6 +167,8 @@ def main() -> int:
         win32gui.SetForegroundWindow(window.handle)
         cell_edit.set_focus()
         win32gui.SetWindowText(edit_hwnd, "empty-cell-edited")
+        if win32gui.GetWindowText(edit_hwnd) != "empty-cell-edited":
+            raise AssertionError("The empty CSV cell editor did not retain the replacement text")
         typed_value = win32gui.GetWindowText(edit_hwnd)
         if typed_value != "empty-cell-edited":
             raise AssertionError(
@@ -263,10 +265,15 @@ def main() -> int:
         window.type_keys("^s")
         expected_saved_prefix = b"empty-cell-edited,Value,Extra3"
         deadline = time.time() + 10
-        while time.time() < deadline and not fixture.read_bytes().startswith(expected_saved_prefix):
+        saved_bytes = fixture.read_bytes()
+        while time.time() < deadline and not saved_bytes.removeprefix(b"\xef\xbb\xbf").startswith(expected_saved_prefix):
             time.sleep(0.1)
-        if not fixture.read_bytes().startswith(expected_saved_prefix):
-            raise AssertionError("Editing and saving an empty CSV cell did not update the source file")
+            saved_bytes = fixture.read_bytes()
+        if not saved_bytes.removeprefix(b"\xef\xbb\xbf").startswith(expected_saved_prefix):
+            raise AssertionError(
+                "Editing and saving an empty CSV cell did not update the source file: "
+                f"actual_prefix={saved_bytes[:100]!r}, expected_prefix={expected_saved_prefix!r}"
+            )
         evidence = {
             "status": "passed",
             "empty_cell_typed_and_saved": True,
