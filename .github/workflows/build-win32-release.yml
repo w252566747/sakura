@@ -158,6 +158,7 @@ jobs:
         run: python tools/windows-ui/gui_smoke.py --exe Win32/Release/sakura.exe --output test-output/bracket-gui --bracket-only
 
       - name: Verify CSV alternating columns and Ctrl-wheel zoom
+        if: always()
         run: python tools/windows-ui/csv_features_smoke.py --exe Win32/Release/sakura.exe --output test-output/csv-gui
 
       - name: Launch and exercise the Win32 editor
