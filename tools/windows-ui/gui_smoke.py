@@ -2514,9 +2514,15 @@ def main() -> int:
                         (header_top_left[1] + header_bottom_right[1]) // 2)
         mouse.click(button="left", coords=header_point)
         time.sleep(0.2)
+        # Mod Start 2026-12-10 Codex: Check the configured default search highlight on both rows.
+        # Previous assertion expected the obsolete blue selection color:
+        # if selected_column_pixel != (205, 225, 248):
         selected_column_pixel = csv_cell_pixel(1, 1)
-        if selected_column_pixel != (205, 225, 248):
-            raise AssertionError(f"Left-clicking a CSV column header did not select the whole column: {selected_column_pixel}")
+        other_selected_column_pixel = csv_cell_pixel(0, 1)
+        if selected_column_pixel != (255, 255, 0) or other_selected_column_pixel != selected_column_pixel:
+            raise AssertionError("Left-clicking a CSV column header did not highlight both rows: "
+                                 f"{selected_column_pixel}, {other_selected_column_pixel}")
+        # Mod End 2026-12-10 Codex
         mouse.click(button="right", coords=header_point)
         deadline = time.time() + 3
         while time.time() < deadline:
