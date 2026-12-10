@@ -23,10 +23,16 @@ def main() -> None:
     assert "EM_SETREADONLY, TRUE, 0" in dialog_source
     assert "CB_SETEXTENDEDUI, TRUE, 0" in dialog_source
     assert "SendMessageW(tabs, WM_SETFONT" in dialog_source
-    assert 'L"区切り文字：自動判定（バックグラウンド）"' in dialog_source
-    assert "CSV_OP_DELIMITER, CB_ADDSTRING" not in dialog_source
-    assert "CSV_OP_DELIMITER_APPLY" not in dialog_source
-    assert "m_bCSVAutoDetectDelimiter = true;" in dialog_source
+    assert 'L"区切り単位"' in dialog_source
+    assert 'L"カンマ（,）"' in dialog_source and 'L"セミコロン（;）"' in dialog_source
+    assert "CSV_OP_DELIMITER, CB_ADDSTRING" in dialog_source
+    assert "SetCSVDelimiter(delimiters[selection], false)" in dialog_source
+    assert "ShowCSVOperationsDialog(bool focusDelimiterSettings)" in dialog_source
+    assert "m_bCSVAutoDetectDelimiter = true;" not in dialog_source
+    assert "bool autoDetectDelimiter = false;" in (ROOT / "sakura_core/parse/CSVTableSettings.h").read_text()
+    assert "bool m_bCSVAutoDetectDelimiter = false;" in (ROOT / "sakura_core/window/CEditWnd.h").read_text()
+    assert "CellSourceText(dataRow, dataColumn)" in dialog_source
+    assert "PrepareCellSourceEdit(dataRow, dataColumn, value)" in dialog_source
     assert "if (message == WM_PAINT)" in dialog_source
     assert "void CEditWnd::PaintCSVTableBands(HDC hdc, const RECT& invalidRect)" in dialog_source
     assert "GetUpdateRect(hwnd, &invalidRect, FALSE)" in dialog_source
@@ -117,12 +123,45 @@ int main() {
   auto quotedSnapshot = CSVTableSnapshot::Create(quotedText);
   CSVTableModel quotedModel(quotedSnapshot, true);
   assert(quotedModel.CellText(0, 1) == L"  keep  spaces, \"double\" and 'single'  ");
+  const std::wstring quotedRaw = L"\"  keep  spaces, \"\"double\"\" and 'single'  \"";
+  assert(quotedModel.CellSourceText(0, 1) == quotedRaw);
+  const auto unchangedRaw = quotedModel.PrepareCellSourceEdit(0, 1, quotedRaw);
+  assert(unchangedRaw.valid && Apply(quotedText, unchangedRaw) == quotedText);
+  const std::wstring editedRaw = L"\"  keep  spaces, \"\"double\"\" and 'single', revised  \"";
+  const auto rawEdit = quotedModel.PrepareCellSourceEdit(0, 1, editedRaw);
+  assert(rawEdit.valid && rawEdit.replacement == editedRaw);
+  const auto rawEditedSnapshot = CSVTableSnapshot::Create(Apply(quotedText, rawEdit));
+  CSVTableModel rawEditedModel(rawEditedSnapshot, true);
+  assert(rawEditedModel.CellSourceText(0, 1) == editedRaw);
+  assert(rawEditedModel.CellText(0, 1) == L"  keep  spaces, \"double\" and 'single', revised  ");
+  assert(!quotedModel.PrepareCellSourceEdit(0, 1, L"unquoted, comma").valid);
   const auto spacedEdit = quotedModel.PrepareCellEdit(0, 1, L"  added spaces  ");
   const auto spacedText = Apply(quotedText, spacedEdit);
   assert(spacedText.find(L"\"  added spaces  \"") != std::wstring::npos);
   const auto spacedSnapshot = CSVTableSnapshot::Create(spacedText);
   CSVTableModel spacedModel(spacedSnapshot, true);
   assert(spacedModel.CellText(0, 1) == L"  added spaces  ");
+
+  const auto shortRowSnapshot = CSVTableSnapshot::Create(L"a,b,c\r\nx");
+  CSVTableModel shortRowModel(shortRowSnapshot, false);
+  assert(shortRowModel.CellSourceText(1, 2).empty());
+  const auto fillMissingCell = shortRowModel.PrepareCellSourceEdit(1, 2, L"\"\"");
+  assert(fillMissingCell.valid && fillMissingCell.replacement == L",,\"\"");
+  const auto filledSnapshot = CSVTableSnapshot::Create(Apply(std::wstring(shortRowSnapshot->Text()), fillMissingCell));
+  CSVTableModel filledModel(filledSnapshot, false);
+  assert(filledSnapshot->Text() == L"a,b,c\r\nx,,\"\"");
+  assert(filledModel.CellSourceText(1, 2) == L"\"\"");
+  assert(filledModel.CellText(1, 2).empty());
+  const auto patchedFilledSnapshot = CSVTableSnapshot::CreatePatched(shortRowSnapshot, fillMissingCell, {}, 1);
+  assert(patchedFilledSnapshot && patchedFilledSnapshot->Text() == filledSnapshot->Text());
+  CSVTableModel patchedFilledModel(patchedFilledSnapshot, false);
+  assert(patchedFilledModel.CellSourceText(1, 2) == L"\"\"");
+
+  const auto blankCellSnapshot = CSVTableSnapshot::Create(L"name,value\r\nitem,");
+  CSVTableModel blankCellModel(blankCellSnapshot, true);
+  assert(blankCellModel.CellSourceText(0, 1).empty());
+  const auto typeIntoBlank = blankCellModel.PrepareCellSourceEdit(0, 1, L" ");
+  assert(typeIntoBlank.valid && Apply(std::wstring(blankCellSnapshot->Text()), typeIntoBlank) == L"name,value\r\nitem, ");
 
   const auto edit = model.PrepareCellEdit(0, 1, L"A, one, revised");
   const auto edited = Apply(text, edit);

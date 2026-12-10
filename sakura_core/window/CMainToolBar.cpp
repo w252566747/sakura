@@ -490,7 +490,7 @@ LRESULT CALLBACK CMainToolBar::ToolBarWndProc(HWND hWnd, UINT msg, WPARAM wParam
 				}
 			}
 			if (hitCommand == CSV_TABLE_BUTTON) {
-				self->m_pOwner->ShowCSVOperationsDialog();
+				self->m_pOwner->ShowCSVOperationsDialog(true);
 				return 0L;
 			}
 			if (hitCommand == RAINBOW_BRACKET_BUTTON) {

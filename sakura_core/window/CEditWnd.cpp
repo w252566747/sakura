@@ -152,7 +152,7 @@ constexpr wchar_t CSV_OPERATIONS_TAB_FONT_PROPERTY[] = L"SakuraCsvOperationsTabF
 enum CSVOperationsControl : int {
 	CSV_OP_TABS = 0x7D20,
 	CSV_OP_TABLE_TOGGLE, CSV_OP_TABLE_STATUS,
-	CSV_OP_DELIMITER_LABEL,
+	CSV_OP_DELIMITER_LABEL, CSV_OP_DELIMITER,
 	CSV_OP_HEADER, CSV_OP_AUTOSIZE,
 	CSV_OP_CHECK_RUN, CSV_OP_CHECK_STATUS,
 	CSV_OP_FILTER_COLUMN_LABEL, CSV_OP_FILTER_COLUMN, CSV_OP_FILTER_OPERATOR_LABEL,
@@ -174,6 +174,7 @@ bool IsCSVOperationsComboControl(int id) noexcept
 	case CSV_OP_FILTER_COLUMN:
 	case CSV_OP_FILTER_OPERATOR:
 	case CSV_OP_FILTER_LOGIC:
+	case CSV_OP_DELIMITER:
 	case CSV_OP_SORT_COLUMN:
 	case CSV_OP_SORT_KIND:
 	case CSV_OP_SORT_DIRECTION:
@@ -212,7 +213,8 @@ struct CSVOperationsControlDefinition {
 constexpr CSVOperationsControlDefinition CSV_OPERATIONS_CONTROLS[] = {
 	{ CSV_OP_TABLE_TOGGLE, 0, L"BUTTON", L"CSV テーブル表示を切り替える", BS_PUSHBUTTON },
 	{ CSV_OP_TABLE_STATUS, 0, L"STATIC", L"", SS_LEFT },
-	{ CSV_OP_DELIMITER_LABEL, 1, L"STATIC", L"区切り文字：自動判定（バックグラウンド）", SS_LEFT },
+	{ CSV_OP_DELIMITER_LABEL, 1, L"STATIC", L"区切り単位", SS_LEFT },
+	{ CSV_OP_DELIMITER, 1, WC_COMBOBOXW, L"", CBS_DROPDOWNLIST | WS_VSCROLL },
 	{ CSV_OP_HEADER, 1, L"BUTTON", L"先頭行を見出しとして扱う", BS_AUTOCHECKBOX },
 	{ CSV_OP_AUTOSIZE, 1, L"BUTTON", L"列幅を自動調整", BS_PUSHBUTTON },
 	{ CSV_OP_CHECK_RUN, 2, L"BUTTON", L"CSV 形式チェックを実行／結果を閉じる", BS_PUSHBUTTON },
@@ -286,7 +288,8 @@ void LayoutCSVOperationsWindow(HWND window)
 	};
 	move(CSV_OP_TABLE_TOGGLE, 0, 0, width, 26);
 	move(CSV_OP_TABLE_STATUS, 0, 42, width, 32);
-	move(CSV_OP_DELIMITER_LABEL, 0, 0, width, 24);
+	move(CSV_OP_DELIMITER_LABEL, 0, 0, 112, 24);
+	move(CSV_OP_DELIMITER, 118, -3, 220, 140);
 	move(CSV_OP_HEADER, 0, 36, width, 22);
 	move(CSV_OP_AUTOSIZE, 0, 72, 220, 26);
 	move(CSV_OP_CHECK_RUN, 0, 0, 260, 26);
@@ -415,6 +418,9 @@ LRESULT CALLBACK CSVOperationsWindowProc(HWND window, UINT message, WPARAM wPara
 			L"正規表現", L"数値がより大きい", L"数値がより小さい", L"数値が等しい", L"空欄", L"空欄以外" };
 		for (const auto* label : operators)
 			::SendDlgItemMessageW(window, CSV_OP_FILTER_OPERATOR, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(label));
+		const wchar_t* delimiters[] = { L"カンマ（,）", L"タブ", L"セミコロン（;）", L"パイプ（|）" };
+		for (const auto* label : delimiters)
+			::SendDlgItemMessageW(window, CSV_OP_DELIMITER, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(label));
 		::SendDlgItemMessageW(window, CSV_OP_FILTER_LOGIC, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(L"AND（すべて一致）"));
 		::SendDlgItemMessageW(window, CSV_OP_FILTER_LOGIC, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(L"OR（いずれか一致）"));
 		const wchar_t* sortKinds[] = { L"文字列順", L"数値順", L"日付順", L"自然順" };
@@ -422,6 +428,7 @@ LRESULT CALLBACK CSVOperationsWindowProc(HWND window, UINT message, WPARAM wPara
 			::SendDlgItemMessageW(window, CSV_OP_SORT_KIND, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(label));
 		::SendDlgItemMessageW(window, CSV_OP_SORT_DIRECTION, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(L"昇順"));
 		::SendDlgItemMessageW(window, CSV_OP_SORT_DIRECTION, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(L"降順"));
+		::SendDlgItemMessageW(window, CSV_OP_DELIMITER, CB_SETCURSEL, 0, 0);
 		::SendDlgItemMessageW(window, CSV_OP_FILTER_OPERATOR, CB_SETCURSEL, 0, 0);
 		::SendDlgItemMessageW(window, CSV_OP_FILTER_LOGIC, CB_SETCURSEL, 0, 0);
 		::SendDlgItemMessageW(window, CSV_OP_SORT_KIND, CB_SETCURSEL, 0, 0);
@@ -1472,9 +1479,6 @@ void CEditWnd::ToggleCSVTableMode()
 	m_bCSVTableMode = true;
 	m_nCSVSelectedColumn = -1;
 	UpdateCSVTableFont();
-	// Delimiter detection runs with the CSV parser worker every time table mode starts.
-	m_bCSVAutoDetectDelimiter = true;
-	csvtable::GetUserSettings().autoDetectDelimiter = true;
 	::ShowWindow(m_cSplitterWnd.GetHwnd(), SW_HIDE);
 	::ShowWindow(m_hwndCSVTable, SW_SHOW);
 	UpdateCSVTableLayout();
@@ -1606,6 +1610,7 @@ void CEditWnd::SetCSVDelimiter(wchar_t delimiter, bool autoDetect)
 		RefreshCurlSyntaxErrorList();
 	}
 	if (m_bCSVTableMode) ScheduleCSVTableParse();
+	RefreshCSVOperationsDialog();
 }
 
 void CEditWnd::ToggleCSVHeader()
@@ -1889,7 +1894,7 @@ void CEditWnd::ScheduleCSVTablePatchedSnapshot(const csvtable::TextEditPatch& pa
 		if (!m_pCSVTableParseService) m_pCSVTableParseService = std::make_unique<csvtable::CSVTableParseService>();
 		csvtable::ParseOptions options;
 		options.delimiter = m_chCSVDelimiter;
-		options.autoDetectDelimiter = true;
+		options.autoDetectDelimiter = m_bCSVAutoDetectDelimiter;
 		const std::uint64_t requestGeneration = ++m_uCSVTableParseRequestGeneration;
 		const HWND resultWindow = GetHwnd();
 		auto completion = [this, resultWindow, requestGeneration](csvtable::TableParseResult result) {
@@ -2650,7 +2655,7 @@ void CEditWnd::AutoSizeCSVTableColumns()
 				if (!range.valid) continue;
 				int cellWidth = 0;
 				if (range.length <= 512) {
-					std::wstring value = m_csvTableModel->CellText(row, columnIndex);
+					std::wstring value = m_csvTableModel->CellSourceText(row, columnIndex);
 					std::replace(value.begin(), value.end(), L'\r', L' ');
 					std::replace(value.begin(), value.end(), L'\n', L' ');
 					cellWidth = measure(value);
@@ -2677,9 +2682,13 @@ void CEditWnd::AutoSizeCSVTableColumns()
 	SendStatusMessage((L"先頭 " + std::to_wstring(sampleRows) + L" 件から列幅を自動調整しました。").c_str());
 }
 
-void CEditWnd::ShowCSVOperationsDialog()
+void CEditWnd::ShowCSVOperationsDialog(bool focusDelimiterSettings)
 {
 	if (m_hwndCSVOperationsDialog && ::IsWindow(m_hwndCSVOperationsDialog)) {
+		if (focusDelimiterSettings) {
+			::SendDlgItemMessageW(m_hwndCSVOperationsDialog, CSV_OP_TABS, TCM_SETCURSEL, 1, 0);
+			LayoutCSVOperationsWindow(m_hwndCSVOperationsDialog);
+		}
 		RefreshCSVOperationsDialog();
 		::ShowWindow(m_hwndCSVOperationsDialog, SW_SHOWNORMAL);
 		::SetForegroundWindow(m_hwndCSVOperationsDialog);
@@ -2711,6 +2720,10 @@ void CEditWnd::ShowCSVOperationsDialog()
 		SendStatusMessage(L"CSV 操作ダイアログを作成できませんでした。");
 		return;
 	}
+	if (focusDelimiterSettings) {
+		::SendDlgItemMessageW(m_hwndCSVOperationsDialog, CSV_OP_TABS, TCM_SETCURSEL, 1, 0);
+		LayoutCSVOperationsWindow(m_hwndCSVOperationsDialog);
+	}
 	RefreshCSVOperationsDialog();
 	::ShowWindow(m_hwndCSVOperationsDialog, SW_SHOWNORMAL);
 	::SetForegroundWindow(m_hwndCSVOperationsDialog);
@@ -2730,6 +2743,10 @@ void CEditWnd::RefreshCSVOperationsDialog()
 			std::to_wstring(m_csvTableModel->ColumnCount()) + L"　セルをダブルクリックまたは F2 キーで編集できます。";
 	setText(CSV_OP_TABLE_TOGGLE, m_bCSVTableMode ? L"CSV テーブル表示を終了する" : L"CSV テーブル表示に切り替える");
 	setText(CSV_OP_TABLE_STATUS, tableStatus);
+	const int delimiterSelection = m_chCSVDelimiter == L'\t' ? 1
+		: m_chCSVDelimiter == L';' ? 2
+		: m_chCSVDelimiter == L'|' ? 3 : 0;
+	::SendDlgItemMessageW(window, CSV_OP_DELIMITER, CB_SETCURSEL, delimiterSelection, 0);
 	setText(CSV_OP_CHECK_STATUS, !m_bCSVTableMode ? L"先にテーブル表示へ切り替えてください。"
 		: m_bCSVValidationStale ? L"チェックを実行しています。"
 		: m_bCSVValidationHasResult ? L"検出項目: " + std::to_wstring(m_vCSVValidationDiagnostics.size()) + L" 件"
@@ -2839,6 +2856,13 @@ void CEditWnd::HandleCSVOperationsCommand(WORD command)
 	if (command == CSV_OP_TABLE_TOGGLE) {
 		ToggleCSVTableMode();
 		RefreshCSVOperationsDialog();
+		return;
+	}
+	if (command == CSV_OP_DELIMITER) {
+		const LRESULT selection = ::SendDlgItemMessageW(window, CSV_OP_DELIMITER, CB_GETCURSEL, 0, 0);
+		static constexpr wchar_t delimiters[] = { L',', L'\t', L';', L'|' };
+		if (selection >= 0 && selection < static_cast<LRESULT>(std::size(delimiters)))
+			SetCSVDelimiter(delimiters[selection], false);
 		return;
 	}
 	if (command == CSV_OP_FILTER_COLUMN || command == CSV_OP_SORT_COLUMN) {
@@ -3035,7 +3059,7 @@ void CEditWnd::BeginCSVCellEdit(int row, int column)
 	const auto& parsed = m_csvTableSnapshot->Parsed();
 	if (recordIndex >= parsed.records.size()) return;
 	const csvtable::Field* field = parsed.FieldAt(parsed.records[recordIndex], dataColumn);
-	if (!field || field->malformed) {
+	if ((field && field->malformed) || (!field && parsed.records[recordIndex].malformed)) {
 		SendStatusMessage(L"不正な CSV フィールドは表形式では編集できません。テキスト表示で修正してください。");
 		return;
 	}
@@ -3043,7 +3067,7 @@ void CEditWnd::BeginCSVCellEdit(int row, int column)
 	if (!ListView_GetSubItemRect(m_hwndCSVTable, row, column, LVIR_BOUNDS, &rect)) return;
 	std::wstring value;
 	try {
-		value = m_csvTableModel->CellText(dataRow, dataColumn);
+		value = m_csvTableModel->CellSourceText(dataRow, dataColumn);
 	} catch (...) {
 		SendStatusMessage(L"セル編集用のメモリを確保できませんでした。");
 		return;
@@ -3106,9 +3130,9 @@ void CEditWnd::FinishCSVCellEdit(bool commit)
 			if (dataRow >= m_csvTableModel->RowCount()) {
 				SendStatusMessage(L"表示中のセル位置が古いため、編集を適用しませんでした。");
 			} else {
-				const std::wstring oldValue = m_csvTableModel->CellText(dataRow, dataColumn);
+				const std::wstring oldValue = m_csvTableModel->CellSourceText(dataRow, dataColumn);
 				if (value != oldValue) {
-					const auto patch = m_csvTableModel->PrepareCellEdit(dataRow, dataColumn, value);
+					const auto patch = m_csvTableModel->PrepareCellSourceEdit(dataRow, dataColumn, value);
 					CLogicPoint logicFrom, logicTo;
 					if (patch.valid && patch.replacement.size() <= static_cast<std::size_t>(std::numeric_limits<int>::max()) &&
 						CSVOffsetToLogicPoint(patch.begin, &logicFrom) &&
@@ -3271,7 +3295,7 @@ void CEditWnd::PaintCSVTableBands(HDC hdc, const RECT& invalidRect)
 						subItem == m_nCSVOptimisticSubItem) {
 						cellText = &m_strCSVOptimisticCellValue;
 					} else if (sourceRow < m_csvTableModel->RowCount()) {
-						fallbackText = m_csvTableModel->CellText(sourceRow, static_cast<std::size_t>(subItem - 1));
+						fallbackText = m_csvTableModel->CellSourceText(sourceRow, static_cast<std::size_t>(subItem - 1));
 						std::replace(fallbackText.begin(), fallbackText.end(), L'\r', L' ');
 						std::replace(fallbackText.begin(), fallbackText.end(), L'\n', L' ');
 						cellText = &fallbackText;
@@ -5214,7 +5238,7 @@ LRESULT CEditWnd::DispatchEvent(
 							m_csvTableDisplayText = m_strCSVOptimisticCellValue;
 						} else {
 							m_csvTableDisplayText = sourceRow < m_csvTableModel->RowCount()
-								? m_csvTableModel->CellText(sourceRow, static_cast<std::size_t>(display->item.iSubItem - 1))
+								? m_csvTableModel->CellSourceText(sourceRow, static_cast<std::size_t>(display->item.iSubItem - 1))
 								: std::wstring{};
 						}
 						std::replace(m_csvTableDisplayText.begin(), m_csvTableDisplayText.end(), L'\r', L' ');

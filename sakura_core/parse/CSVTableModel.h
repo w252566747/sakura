@@ -116,8 +116,10 @@ namespace csvtable {
 		std::size_t RecordIndexForRow(std::size_t dataRow) const noexcept;
 		std::wstring ColumnTitle(std::size_t column) const;
 		std::wstring CellText(std::size_t dataRow, std::size_t column) const;
+		std::wstring CellSourceText(std::size_t dataRow, std::size_t column) const;
 		RawFieldRange CellRawRange(std::size_t dataRow, std::size_t column) const noexcept;
 		TextEditPatch PrepareCellEdit(std::size_t dataRow, std::size_t column, std::wstring_view value) const;
+		TextEditPatch PrepareCellSourceEdit(std::size_t dataRow, std::size_t column, std::wstring_view rawValue) const;
 		TextEditPatch PrepareInsertRow(std::size_t dataRow, const std::vector<std::wstring>& values = {}) const;
 		TextEditPatch PrepareAppendRow(const std::vector<std::wstring>& values) const;
 		TextEditPatch PrepareDeleteRow(std::size_t dataRow) const noexcept;

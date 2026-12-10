@@ -247,6 +247,14 @@ std::wstring CSVTableModel::CellText(std::size_t dataRow, std::size_t column) co
 	return field ? DecodeField(m_snapshot->Text(), *field) : std::wstring{};
 }
 
+std::wstring CSVTableModel::CellSourceText(std::size_t dataRow, std::size_t column) const
+{
+	const RawFieldRange range = CellRawRange(dataRow, column);
+	if (!range.valid || !m_snapshot || range.begin > m_snapshot->Text().size() ||
+		range.length > m_snapshot->Text().size() - range.begin) return {};
+	return std::wstring(m_snapshot->Text().substr(range.begin, range.length));
+}
+
 RawFieldRange CSVTableModel::CellRawRange(std::size_t dataRow, std::size_t column) const noexcept
 {
 	const Record* record = RecordAtDataRow(dataRow);
@@ -262,6 +270,51 @@ TextEditPatch CSVTableModel::PrepareCellEdit(std::size_t dataRow, std::size_t co
 	const auto serialized = SerializeField(value, m_snapshot->Options().delimiter);
 	if (!serialized) return {};
 	return { range.begin, range.length, *serialized, true, DocumentVersion() };
+}
+
+TextEditPatch CSVTableModel::PrepareCellSourceEdit(
+	std::size_t dataRow, std::size_t column, std::wstring_view rawValue) const
+{
+	if (!m_snapshot || column >= ColumnCount()) return {};
+	const Record* record = RecordAtDataRow(dataRow);
+	if (!record || record->malformed) return {};
+
+	std::wstring replacement;
+	std::size_t begin = 0;
+	std::size_t deleteLength = 0;
+	if (const Field* field = m_snapshot->Parsed().FieldAt(*record, column)) {
+		if (field->malformed) return {};
+		begin = field->rawBegin;
+		deleteLength = field->rawLength;
+	} else {
+		if (column < record->fieldCount) return {};
+		const std::wstring_view source = m_snapshot->Text();
+		const std::size_t recordEnd = record->rawBegin + record->rawLength;
+		if (recordEnd > source.size() || record->rawBegin > recordEnd) return {};
+		std::size_t contentEnd = recordEnd;
+		if (contentEnd > record->rawBegin && source[contentEnd - 1] == L'\n') --contentEnd;
+		if (contentEnd > record->rawBegin && source[contentEnd - 1] == L'\r') --contentEnd;
+		begin = contentEnd;
+		const std::size_t missingSeparators = column - record->fieldCount + 1;
+		try {
+			replacement.assign(missingSeparators, m_snapshot->Options().delimiter);
+		} catch (...) {
+			return {};
+		}
+	}
+
+	if (!rawValue.empty()) {
+		const ParseResult parsed = Parse(rawValue, ParseOptions{ m_snapshot->Options().delimiter, true, false });
+		if (parsed.records.size() != 1 || parsed.records.front().fieldCount != 1 ||
+			!parsed.errors.empty() || parsed.records.front().malformed ||
+			parsed.records.front().rawLength != rawValue.size()) return {};
+	}
+	try {
+		replacement.append(rawValue);
+	} catch (...) {
+		return {};
+	}
+	return { begin, deleteLength, std::move(replacement), true, DocumentVersion() };
 }
 
 TextEditPatch CSVTableModel::PrepareInsertRow(std::size_t dataRow, const std::vector<std::wstring>& values) const

@@ -179,8 +179,9 @@ def check_toolbar_wiring() -> None:
         assert operation in edit_window
     assert "WS_OVERLAPPEDWINDOW | WS_CLIPCHILDREN" in edit_window
     assert "WM_CLOSE" in edit_window and "SW_HIDE" in edit_window
-    assert "ShowCSVOperationsDialog()" in edit_window
+    assert "ShowCSVOperationsDialog(bool focusDelimiterSettings)" in edit_window
     assert "if (fromCSVMenu) self->m_pOwner->ShowCSVOperationsDialog()" in toolbar
+    assert "self->m_pOwner->ShowCSVOperationsDialog(true)" in toolbar
     assert "const int removeCount = end - start;" in settings_io
     assert "mainmenu.m_cMainMenuTbl[start].m_nFunc != F_CSV_TOPMENU" in settings_io
     assert "CSV_TABLE_BUTTON" in toolbar

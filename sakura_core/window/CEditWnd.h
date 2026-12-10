@@ -319,7 +319,7 @@ public:
 	void SetCSVDelimiter(wchar_t delimiter, bool autoDetect);
 	void ToggleCSVHeader();
 	void AutoSizeCSVTableColumns();
-	void ShowCSVOperationsDialog();
+	void ShowCSVOperationsDialog(bool focusDelimiterSettings = false);
 	void RefreshCSVOperationsDialog();
 	void HandleCSVOperationsCommand(WORD command);
 	void ShowCSVColumnMenuForCurrentColumn();
@@ -587,7 +587,7 @@ private:
 	bool m_bCSVTableMode = false;
 	bool m_bCurlSyntaxRuntimeEnabled = false;
 	bool m_bCSVHasHeader = false;
-	bool m_bCSVAutoDetectDelimiter = true;
+	bool m_bCSVAutoDetectDelimiter = false;
 	wchar_t m_chCSVDelimiter = L',';
 	std::mutex m_realtimeFilterMailboxMutex;
 	std::optional<textfilter::BatchResult> m_realtimeFilterMailbox;

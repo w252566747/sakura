@@ -12,7 +12,7 @@
 namespace csvtable {
 	struct UserSettings {
 		wchar_t delimiter = L',';
-		bool autoDetectDelimiter = true;
+		bool autoDetectDelimiter = false;
 		bool hasHeader = false;
 		std::vector<int> columnWidths;
 	};
