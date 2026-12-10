@@ -48,6 +48,13 @@ GET_OBJECT.argtypes = [wintypes.HANDLE, ctypes.c_int, ctypes.c_void_p]
 GET_OBJECT.restype = ctypes.c_int
 
 
+def control_text(hwnd: int) -> str:
+    """Read an EDIT control's text across processes using WM_GETTEXT."""
+    buffer = ctypes.create_unicode_buffer(4096)
+    SEND_MESSAGE(hwnd, 0x000D, len(buffer), ctypes.cast(buffer, ctypes.c_void_p).value)
+    return buffer.value
+
+
 class LOGFONTW(ctypes.Structure):
     _fields_ = [
         ("lfHeight", wintypes.LONG), ("lfWidth", wintypes.LONG),
