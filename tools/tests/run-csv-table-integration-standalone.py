@@ -38,6 +38,12 @@ require(source, "ListView_SubItemHitTest(m_hwndCSVTable, &hit)", "edit the subit
 require(source, "PostMessageW(GetHwnd(), WM_APP_CSV_BEGIN_CELL_EDIT", "defer cell editor creation until ListView focus handling completes")
 require(source, "PostMessageW(owner->GetHwnd(), WM_APP_CSV_FINISH_CELL_EDIT", "defer cell edit commit until focus handling completes")
 require(source, "reinterpret_cast<HWND>(wParam) == m_hwndCSVCellEdit", "ignore stale deferred cell edit commits")
+cell_edit_finish = source[source.index("void CEditWnd::FinishCSVCellEdit(bool commit)"):source.index("LRESULT CALLBACK CEditWnd::CSVTableProc")]
+require(cell_edit_finish, "const CLogicRange logicRange(logicFrom, logicTo);", "target the original CSV cell by logic range")
+require(cell_edit_finish, "Command_INSTEXT(false, patch.replacement.c_str()", "edit CSV source without visible editor coordinates")
+require(cell_edit_finish, "true, false, true, &logicRange", "use fast logic-range replacement in CSV view mode")
+if "GetCaret().MoveCursor(layoutRange.GetFrom(), false)" in cell_edit_finish:
+    raise SystemExit("CSV cell edits must not position the hidden text view caret through layout coordinates")
 require(source, "m_bCSVOperationsColumnsInitialized", "cache CSV column combo population between tab changes")
 refresh_dialog = source[source.index("void CEditWnd::RefreshCSVOperationsDialog()"):source.index("void CEditWnd::HandleCSVOperationsCommand(")]
 require(refresh_dialog, "CSV_OP_FILTER_COLUMN, CB_SETCURSEL", "refresh selected column without rebuilding its list")

@@ -3147,17 +3147,14 @@ void CEditWnd::FinishCSVCellEdit(bool commit)
 					if (patch.valid && patch.replacement.size() <= static_cast<std::size_t>(std::numeric_limits<int>::max()) &&
 						CSVOffsetToLogicPoint(patch.begin, &logicFrom) &&
 						CSVOffsetToLogicPoint(patch.begin + patch.deleteLength, &logicTo)) {
-						CLayoutRange layoutRange;
-						GetDocument()->m_cLayoutMgr.LogicToLayout(CLogicRange(logicFrom, logicTo), &layoutRange);
 						CEditView& view = GetActiveView();
-						view.GetCaret().MoveCursor(layoutRange.GetFrom(), false);
-						view.GetSelectionInfo().DisableSelectArea(false);
-						if (logicFrom != logicTo) view.GetSelectionInfo().SetSelectArea(layoutRange);
+						const CLogicRange logicRange(logicFrom, logicTo);
 						const std::uint64_t versionBeforeEdit = GetDocument()->m_uCurlSyntaxVersion;
 						m_bCSVFastTableEditInProgress = true;
-						view.GetCommander().HandleCommand(F_INSTEXT_W, true,
-							reinterpret_cast<LPARAM>(patch.replacement.c_str()),
-							static_cast<LPARAM>(patch.replacement.size()), TRUE, 0);
+						// The text view is hidden in CSV mode, so its layout coordinates
+						// can be stale or have zero width. Replace by the source logic range.
+						view.GetCommander().Command_INSTEXT(false, patch.replacement.c_str(),
+							static_cast<ptrdiff_t>(patch.replacement.size()), true, false, true, &logicRange);
 						m_bCSVFastTableEditInProgress = false;
 						if (GetDocument()->m_uCurlSyntaxVersion != versionBeforeEdit) {
 							m_nCSVSortPendingSourceRow = static_cast<int>(dataRow);
