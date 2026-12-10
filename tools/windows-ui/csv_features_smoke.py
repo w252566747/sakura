@@ -108,7 +108,7 @@ def main() -> int:
     evidence: dict[str, object] = {"status": "failed"}
     try:
         trace_path = args.output / "csv-cell-edit-trace.txt"
-        os.environ["SAKURA_CSV_CELL_EDIT_TRACE"] = str(trace_path)
+        os.environ["SAKURA_CSV_CELL_EDIT_TRACE"] = str(trace_path.resolve())
         app = Application(backend="win32").start(f'"{args.exe.resolve()}" "{fixture}"', timeout=30)
         window = app.top_window()
         window.wait("visible enabled", timeout=45)
