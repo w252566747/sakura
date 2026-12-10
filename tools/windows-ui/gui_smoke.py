@@ -2623,10 +2623,18 @@ def main() -> int:
         csv_tabs.select(1)  # 表示設定
         delimiter_label = win32gui.GetDlgItem(dialog_hwnd, 0x7D23)
         delimiter_text = win32gui.GetWindowText(delimiter_label) if delimiter_label else ""
-        if "自動判定" not in delimiter_text or "バックグラウンド" not in delimiter_text:
-            raise AssertionError(f"CSV delimiter is not clearly reported as background auto-detection: {delimiter_text!r}")
-        if win32gui.GetDlgItem(dialog_hwnd, 0x7D24):
-            raise AssertionError("Obsolete manual CSV delimiter combo is still present")
+        # Mod Start 2026-12-10 Codex: Verify the current selectable delimiter UI for a comma CSV.
+        # The former background-only label and absent-combo expectation predate
+        # the manual delimiter selector introduced in the current editor.
+        delimiter_combo = win32gui.GetDlgItem(dialog_hwnd, 0x7D24)
+        if delimiter_text != "区切り単位" or not delimiter_combo:
+            raise AssertionError(f"CSV delimiter selector is missing: {delimiter_text!r}")
+        delimiter_count = int(win32gui.SendMessage(delimiter_combo, win32con.CB_GETCOUNT, 0, 0))
+        delimiter_selected = int(win32gui.SendMessage(delimiter_combo, win32con.CB_GETCURSEL, 0, 0))
+        if delimiter_count != 4 or delimiter_selected != 0:
+            raise AssertionError(f"CSV delimiter options or comma selection incorrect: "
+                                 f"count={delimiter_count}, selection={delimiter_selected}")
+        # Mod End 2026-12-10 Codex
         csv_dialog.capture_as_image().save(output / "19-csv-operations-tabs.png")
         window.set_focus()
         if not win32gui.IsWindowVisible(dialog_hwnd):
@@ -2656,7 +2664,7 @@ def main() -> int:
                selected_column_color=selected_column_pixel,
                row_context_menu=True, column_context_menu=True,
                ctrl_wheel_font_changed=font_after != font_before,
-               background_delimiter_text=delimiter_text,
+               delimiter_label=delimiter_text, delimiter_selected_index=delimiter_selected,
                modeless_dialog=True, source_preserved_before_edit=True,
                edit_display_latency_seconds=edit_display_latency, cell_edit_saved=True)
         window.close()
