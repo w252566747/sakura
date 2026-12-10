@@ -3163,6 +3163,8 @@ void CEditWnd::FinishCSVCellEdit(bool commit)
 						if (GetDocument()->m_uCurlSyntaxVersion != versionBeforeEdit) {
 							m_nCSVSortPendingSourceRow = static_cast<int>(dataRow);
 							ScheduleCSVTablePatchedSnapshot(patch, dataRow, dataColumn, value);
+						} else {
+							SendStatusMessage(L"CSV セルの変更が文書に反映されませんでした。");
 						}
 					} else {
 						SendStatusMessage(L"セルの原文範囲を特定できないため、編集を適用しませんでした。");

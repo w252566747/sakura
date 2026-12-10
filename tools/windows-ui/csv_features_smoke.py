@@ -185,6 +185,11 @@ def main() -> int:
             time.sleep(0.05)
         if win32gui.IsWindow(edit_hwnd):
             raise AssertionError("Leaving the empty CSV cell did not finish its edit session")
+        try:
+            status_texts = window.child_window(class_name="msctls_statusbar32").wrapper_object().texts()
+        except Exception as error:
+            status_texts = [f"status bar unavailable: {error}"]
+        evidence["cell_edit_status_after_enter"] = status_texts
 
         def cell_rect(row: int, subitem: int) -> wintypes.RECT:
             row_query = wintypes.RECT()
@@ -289,7 +294,8 @@ def main() -> int:
         ):
             raise AssertionError(
                 "Editing and saving an empty CSV cell did not update the source file: "
-                f"actual_lines={saved_lines[:2]!r}, expected_prefixes={expected_saved_lines!r}"
+                f"actual_lines={saved_lines[:2]!r}, expected_prefixes={expected_saved_lines!r}, "
+                f"status_after_enter={status_texts!r}"
             )
         evidence = {
             "status": "passed",
