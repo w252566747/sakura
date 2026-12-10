@@ -543,7 +543,7 @@ def main() -> int:
             win32clipboard.EmptyClipboard()
         finally:
             win32clipboard.CloseClipboard()
-        window.double_click_input(coords=(44, 92))
+        window.double_click_input(coords=(52, 92))
         win32gui.SendMessage(window.handle, win32con.WM_COMMAND, 30602, 0)  # F_COPY
         copied_pair_contents = wait_clipboard_text(expected_contents, timeout=5)
         if copied_pair_contents != expected_contents:
