@@ -494,23 +494,67 @@ def main() -> int:
         if cross_screen_sample.name.casefold() not in window.window_text().casefold():
             raise AssertionError("Sakura did not open the cross-screen bracket fixture")
         window.maximize()
+        # Mod Start 2026-12-10 Codex: Verify the off-screen pair and copy the exact selected range.
+        # Use Sakura's copy command: hosted keyboard input can insert a literal
+        # character instead of delivering Ctrl+C and thereby destroy the selection.
+        views = []
+        def collect_cross_screen_view(hwnd, _context):
+            if win32gui.GetClassName(hwnd).startswith("SakuraView") and win32gui.IsWindowVisible(hwnd):
+                views.append(hwnd)
+            return True
+        win32gui.EnumChildWindows(window.handle, collect_cross_screen_view, None)
+        if not views:
+            raise AssertionError("visible SakuraView not found for cross-screen pair test")
+        view = max(views, key=lambda hwnd: (win32gui.GetWindowRect(hwnd)[2] - win32gui.GetWindowRect(hwnd)[0])
+                   * (win32gui.GetWindowRect(hwnd)[3] - win32gui.GetWindowRect(hwnd)[1]))
+        window.set_focus()
+        window.click_input(coords=(44, 92))
+        opening_status = status_bar_text(window.handle)
+        win32gui.SendMessage(view, win32con.WM_VSCROLL, win32con.SB_BOTTOM, 0)
+        time.sleep(0.3)
+        framed = window.capture_as_image().convert("RGB")
+        framed.save(output / "cross-screen-pair-framed.png")
+        bracket_control = toolbar_button(window, 0x7CFD)
+        if bracket_control is None or not (toolbar_state(bracket_control[0], 0x7CFD) & 0x01):
+            raise AssertionError("rainbow bracket highlighting was not enabled")
+        click_toolbar_button(*bracket_control)
+        time.sleep(0.3)
+        unframed = window.capture_as_image().convert("RGB")
+        unframed.save(output / "cross-screen-pair-unframed.png")
+        # Compare the left text area below the toolbar, where the closing
+        # delimiter is visible after scrolling. Require newly black pixels.
+        frame_pixels = sum(
+            1 for y in range(80, min(framed.height - 35, unframed.height - 35))
+            for x in range(28, min(75, framed.width, unframed.width))
+            if max(framed.getpixel((x, y))) < 40 and max(unframed.getpixel((x, y))) >= 40
+        )
+        if frame_pixels < 8:
+            raise AssertionError(f"off-screen matching bracket did not display a frame: "
+                                 f"frame_pixels={frame_pixels}, opening_status={opening_status!r}")
+        record("matching_pair_framed_after_scrolling_across_screens", frame_pixels=frame_pixels,
+               opening_status=opening_status)
+        click_toolbar_button(*bracket_control)
+        win32gui.SendMessage(view, win32con.WM_VSCROLL, win32con.SB_TOP, 0)
+        time.sleep(0.2)
+        # Opening bracket is followed by CRLF, which is inside the selection.
+        expected_contents = "\r\n" + cross_screen_body
         win32clipboard.OpenClipboard()
         try:
             win32clipboard.EmptyClipboard()
         finally:
             win32clipboard.CloseClipboard()
-        # Double-click just inside the opening delimiter; its close delimiter
-        # is more than one screen below it.
-        window.double_click_input(coords=(52, 92))
-        window.type_keys("^c")
-        copied_pair_contents = wait_clipboard_text(cross_screen_body, timeout=5)
-        if copied_pair_contents != cross_screen_body:
+        window.double_click_input(coords=(44, 92))
+        win32gui.SendMessage(window.handle, win32con.WM_COMMAND, 30602, 0)  # F_COPY
+        copied_pair_contents = wait_clipboard_text(expected_contents, timeout=5)
+        if copied_pair_contents != expected_contents:
             raise AssertionError(
-                "Double-clicking a bracket did not select its contents across screens: "
-                f"copied_chars={len(copied_pair_contents)}, expected_chars={len(cross_screen_body)}"
+                "Double-clicking a bracket did not select its exact contents across screens: "
+                f"copied_chars={len(copied_pair_contents)}, expected_chars={len(expected_contents)}, "
+                f"status={status_bar_text(window.handle)!r}"
             )
         record("double_click_pair_selection_across_screens", copied_chars=len(copied_pair_contents),
                body_lines=120)
+        # Mod End 2026-12-10 Codex
         window.close()
         app.wait_for_process_exit(timeout=20)
 
