@@ -28,6 +28,14 @@ public:
 	//                      選択範囲の変更                         //
 	// -- -- -- -- -- -- -- -- -- -- -- -- -- -- -- -- -- -- -- -- //
 	void DisableSelectArea( bool bDraw, bool bDrawBracketCursorLine = true ); //!< 現在の選択範囲を非選択状態に戻す
+	void CancelMouseSelecting() noexcept
+	{
+		m_bBeginSelect = false;
+		m_bBeginBoxSelect = false;
+		m_bBeginLineSelect = false;
+		m_bBeginWordSelect = false;
+		m_bSelectingLock = false;
+	}
 
 	void BeginSelectArea( const CLayoutPoint* po = nullptr );								// 現在のカーソル位置から選択を開始する
 	void ChangeSelectAreaByCurrentCursor( const CLayoutPoint& ptCaretPos );			// 現在のカーソル位置によって選択範囲を変更

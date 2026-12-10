@@ -3150,6 +3150,10 @@ void CEditWnd::FinishCSVCellEdit(bool commit)
 						CEditView& view = GetActiveView();
 						const CLogicRange logicRange(logicFrom, logicTo);
 						const std::uint64_t versionBeforeEdit = GetDocument()->m_uCurlSyntaxVersion;
+						// CSV mode hides the text view; discard any mouse-selection state
+						// left behind there before applying this explicit source range.
+						view.GetSelectionInfo().DisableSelectArea(false);
+						view.GetSelectionInfo().CancelMouseSelecting();
 						m_bCSVFastTableEditInProgress = true;
 						// The text view is hidden in CSV mode, so its layout coordinates
 						// can be stale or have zero width. Replace by the source logic range.

@@ -43,6 +43,8 @@ cell_edit_finish = source[source.index("void CEditWnd::FinishCSVCellEdit(bool co
 require(cell_edit_finish, "const CLogicRange logicRange(logicFrom, logicTo);", "target the original CSV cell by logic range")
 require(cell_edit_finish, "Command_INSTEXT(false, patch.replacement.c_str()", "edit CSV source without visible editor coordinates")
 require(cell_edit_finish, "true, false, true, &logicRange", "use fast logic-range replacement in CSV view mode")
+require(cell_edit_finish, "view.GetSelectionInfo().CancelMouseSelecting();",
+        "clear stale hidden-view mouse selection before CSV source edits")
 require(search_agent, "if( bChangeOneLine && 0 < nInsLen && i == pArg->sDelRange.GetFrom().y )",
         "insert replacement text for an empty logical range")
 require(search_agent, "tmp.AppendString(pLine, nWorkPos);\n\t\t\t\ttmp.AppendString(pInsData, nInsLen);\n\t\t\t\ttmp.AppendString(&pLine[nWorkPos], nAfterLen);",
