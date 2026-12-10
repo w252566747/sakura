@@ -35,6 +35,9 @@ if "m_pCSVTableParseService->Cancel()" in table_mode:
     raise SystemExit("CSV view toggle must not cancel a parse for an unchanged document")
 require(source, "m_uCSVTableSnapshotDocumentIdentity = 0", "invalidate snapshot identity after document replacement")
 require(source, "ListView_SubItemHitTest(m_hwndCSVTable, &hit)", "edit the subitem under the double-click")
+require(source, "PostMessageW(GetHwnd(), WM_APP_CSV_BEGIN_CELL_EDIT", "defer cell editor creation until ListView focus handling completes")
+require(source, "PostMessageW(owner->GetHwnd(), WM_APP_CSV_FINISH_CELL_EDIT", "defer cell edit commit until focus handling completes")
+require(source, "reinterpret_cast<HWND>(wParam) == m_hwndCSVCellEdit", "ignore stale deferred cell edit commits")
 require(source, "m_bCSVOperationsColumnsInitialized", "cache CSV column combo population between tab changes")
 refresh_dialog = source[source.index("void CEditWnd::RefreshCSVOperationsDialog()"):source.index("void CEditWnd::HandleCSVOperationsCommand(")]
 require(refresh_dialog, "CSV_OP_FILTER_COLUMN, CB_SETCURSEL", "refresh selected column without rebuilding its list")

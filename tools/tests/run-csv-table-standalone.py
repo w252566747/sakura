@@ -167,6 +167,12 @@ int main() {
   assert(blankCellModel.CellSourceText(0, 1).empty());
   const auto typeIntoBlank = blankCellModel.PrepareCellSourceEdit(0, 1, L" ");
   assert(typeIntoBlank.valid && Apply(std::wstring(blankCellSnapshot->Text()), typeIntoBlank) == L"name,value\r\nitem, ");
+  const auto typeTextIntoBlank = blankCellModel.PrepareCellSourceEdit(0, 1, L"new value");
+  assert(typeTextIntoBlank.valid && Apply(std::wstring(blankCellSnapshot->Text()), typeTextIntoBlank) == L"name,value\r\nitem,new value");
+  const auto typedBlankSnapshot = CSVTableSnapshot::Create(
+    Apply(std::wstring(blankCellSnapshot->Text()), typeTextIntoBlank));
+  CSVTableModel typedBlankModel(typedBlankSnapshot, true);
+  assert(typedBlankModel.CellText(0, 1) == L"new value");
 
   const auto edit = model.PrepareCellEdit(0, 1, L"A, one, revised");
   const auto edited = Apply(text, edit);

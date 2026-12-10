@@ -91,6 +91,9 @@
 // タイトルバーのシステムメニューからファイル名・パスをコピーするコマンド
 static constexpr UINT SC_COPY_DOCUMENT_FILENAME = 0x1F00;
 static constexpr UINT SC_COPY_DOCUMENT_FULL_PATH = 0x1F10;
+// Defer CSV cell editor focus handling until the ListView finishes its own message.
+static constexpr UINT WM_APP_CSV_BEGIN_CELL_EDIT = WM_APP + 1534;
+static constexpr UINT WM_APP_CSV_FINISH_CELL_EDIT = WM_APP + 1535;
 
 static void EnsureTitleBarCopyMenu(HWND hwnd, bool hasFilePath)
 {
@@ -3368,7 +3371,12 @@ LRESULT CALLBACK CEditWnd::CSVCellEditProc(HWND hwnd, UINT message, WPARAM wPara
 		}
 	}
 	const LRESULT result = ::DefSubclassProc(hwnd, message, wParam, lParam);
-	if (message == WM_KILLFOCUS && owner && !owner->m_bCSVFinishingCellEdit) owner->FinishCSVCellEdit(true);
+	if (message == WM_KILLFOCUS && owner && !owner->m_bCSVFinishingCellEdit) {
+		// Wait for focus to settle before reading and destroying the edit control.
+		// A newer edit may close it first; the posted handler checks HWND identity.
+		::PostMessageW(owner->GetHwnd(), WM_APP_CSV_FINISH_CELL_EDIT,
+			reinterpret_cast<WPARAM>(hwnd), 0);
+	}
 	return result;
 }
 
@@ -4875,6 +4883,17 @@ LRESULT CEditWnd::DispatchEvent(
 	CTypeConfig			cTypeNew;
 
 	switch( uMsg ){
+	case WM_APP_CSV_BEGIN_CELL_EDIT:
+		if (m_bCSVTableMode && m_hwndCSVTable && ::IsWindow(m_hwndCSVTable)) {
+			BeginCSVCellEdit(static_cast<int>(wParam), static_cast<int>(lParam));
+		}
+		return 0L;
+	case WM_APP_CSV_FINISH_CELL_EDIT:
+		if (m_hwndCSVCellEdit && reinterpret_cast<HWND>(wParam) == m_hwndCSVCellEdit &&
+			::GetFocus() != m_hwndCSVCellEdit) {
+			FinishCSVCellEdit(true);
+		}
+		return 0L;
 	case MYWM_CURL_SYNTAX_RESULT:
 		AcceptCurlSyntaxResult();
 		return 0L;
@@ -5295,7 +5314,10 @@ LRESULT CEditWnd::DispatchEvent(
 			const int item = ListView_SubItemHitTest(m_hwndCSVTable, &hit);
 			if (item >= 0 && hit.iSubItem > 0) {
 				m_nCSVCurrentColumn = hit.iSubItem;
-				BeginCSVCellEdit(item, hit.iSubItem);
+				// NM_DBLCLK arrives inside ListView mouse handling. Create and focus
+				// the child EDIT after that focus transition has completed.
+				::PostMessageW(GetHwnd(), WM_APP_CSV_BEGIN_CELL_EDIT,
+					static_cast<WPARAM>(item), static_cast<LPARAM>(hit.iSubItem));
 			}
 			return 0;
 		}
