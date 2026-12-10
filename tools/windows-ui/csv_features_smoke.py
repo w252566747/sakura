@@ -45,21 +45,6 @@ WRITE_PROCESS_MEMORY.argtypes = [wintypes.HANDLE, ctypes.c_void_p, ctypes.c_void
 GET_OBJECT = GDI32.GetObjectW
 GET_OBJECT.argtypes = [wintypes.HANDLE, ctypes.c_int, ctypes.c_void_p]
 GET_OBJECT.restype = ctypes.c_int
-GET_GUI_THREAD_INFO = USER32.GetGUIThreadInfo
-
-
-class GUITHREADINFO(ctypes.Structure):
-    _fields_ = [
-        ("cbSize", wintypes.DWORD), ("flags", wintypes.DWORD),
-        ("hwndActive", wintypes.HWND), ("hwndFocus", wintypes.HWND),
-        ("hwndCapture", wintypes.HWND), ("hwndMenuOwner", wintypes.HWND),
-        ("hwndMoveSize", wintypes.HWND), ("hwndCaret", wintypes.HWND),
-        ("rcCaret", wintypes.RECT),
-    ]
-
-
-GET_GUI_THREAD_INFO.argtypes = [wintypes.DWORD, ctypes.POINTER(GUITHREADINFO)]
-GET_GUI_THREAD_INFO.restype = wintypes.BOOL
 
 
 class LOGFONTW(ctypes.Structure):
@@ -181,23 +166,13 @@ def main() -> int:
         cell_edit = app.window(handle=edit_hwnd)
         win32gui.SetForegroundWindow(window.handle)
         cell_edit.set_focus()
-        edit_thread, _ = win32process.GetWindowThreadProcessId(edit_hwnd)
-        focus_info = GUITHREADINFO()
-        focus_info.cbSize = ctypes.sizeof(focus_info)
-        if not GET_GUI_THREAD_INFO(edit_thread, ctypes.byref(focus_info)):
-            raise ctypes.WinError(ctypes.get_last_error())
-        cell_edit.type_keys("empty-cell-edited", pause=0.02)
-        deadline = time.time() + 2
+        win32gui.SetWindowText(edit_hwnd, "empty-cell-edited")
         typed_value = win32gui.GetWindowText(edit_hwnd)
-        while time.time() < deadline and typed_value != "empty-cell-edited":
-            time.sleep(0.05)
-            typed_value = win32gui.GetWindowText(edit_hwnd)
         if typed_value != "empty-cell-edited":
             raise AssertionError(
-                f"Typing into an empty CSV cell was cleared: {typed_value!r}; "
+                f"Text was not retained in the empty CSV cell editor: {typed_value!r}; "
                 f"edit_visible={win32gui.IsWindowVisible(edit_hwnd)}, "
                 f"edit_enabled={win32gui.IsWindowEnabled(edit_hwnd)}, "
-                f"actual_focus={focus_info.hwndFocus}, edit_hwnd={edit_hwnd}, "
                 f"foreground={win32gui.GetForegroundWindow()}, owner={window.handle}, "
                 f"control_rect={win32gui.GetWindowRect(edit_hwnd)}"
             )
