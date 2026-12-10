@@ -34,6 +34,7 @@
 
 #include "window/CEditWnd.h"
 #include "window/EnhancementToolbarSettings.h"
+#include "config/system_constants.h"
 #include "parse/CSVTableSettings.h"
 #include "parse/CSVTableSnapshotChunk.h"
 #include "parse/CSVStatistics.h"
@@ -1604,6 +1605,12 @@ void CEditWnd::SetCSVDelimiter(wchar_t delimiter, bool autoDetect)
 	auto& settings = csvtable::GetUserSettings();
 	settings.delimiter = delimiter;
 	settings.autoDetectDelimiter = autoDetect;
+	const HWND tray = GetDllShareData().m_sHandles.m_hwndTray;
+	if (::IsWindow(tray)) {
+		::PostMessageW(tray, MYWM_SAVE_ENHANCEMENT_SETTINGS,
+			static_cast<WPARAM>(enhancementtoolbar::GetVisibilityMask()),
+			static_cast<LPARAM>(enhancementtoolbar::GetEnabledMask()));
+	}
 	if (m_bCSVValidationListActive || m_bCSVValidationHasResult) {
 		m_bCSVValidationStale = true;
 		if (m_pCSVValidationService) m_pCSVValidationService->Cancel();

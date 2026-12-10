@@ -28,6 +28,11 @@ def main() -> None:
     assert "CSV_OP_DELIMITER, CB_ADDSTRING" in dialog_source
     assert "SetCSVDelimiter(delimiters[selection], false)" in dialog_source
     assert "ShowCSVOperationsDialog(bool focusDelimiterSettings)" in dialog_source
+    delimiter_setter = dialog_source.split("void CEditWnd::SetCSVDelimiter(", 1)[1].split(
+        "void CEditWnd::ToggleCSVHeader()", 1)[0]
+    assert "MYWM_SAVE_ENHANCEMENT_SETTINGS" in delimiter_setter
+    assert 'cProfile.SetProfileData(L"CSVTable", L"Delimiter"' in (
+        ROOT / "sakura_core/env/CShareData_IO.cpp").read_text(encoding="utf-8-sig")
     assert "m_bCSVAutoDetectDelimiter = true;" not in dialog_source
     assert "bool autoDetectDelimiter = false;" in (ROOT / "sakura_core/parse/CSVTableSettings.h").read_text()
     assert "bool m_bCSVAutoDetectDelimiter = false;" in (ROOT / "sakura_core/window/CEditWnd.h").read_text()
