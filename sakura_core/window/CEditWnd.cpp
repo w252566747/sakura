@@ -3128,6 +3128,7 @@ void CEditWnd::BeginCSVCellEdit(int row, int column)
 	::SetWindowSubclass(edit, &CEditWnd::CSVCellEditProc, 1, reinterpret_cast<DWORD_PTR>(this));
 	::SendMessageW(edit, EM_SETSEL, 0, -1);
 	::SetFocus(edit);
+	TraceCSVCellEdit(L"begin-editor", row, column, value.size(), GetDocument()->m_uCurlSyntaxVersion);
 }
 
 void CEditWnd::FinishCSVCellEdit(bool commit)
@@ -3367,6 +3368,9 @@ LRESULT CALLBACK CEditWnd::CSVCellEditProc(HWND hwnd, UINT message, WPARAM wPara
 {
 	auto* owner = reinterpret_cast<CEditWnd*>(referenceData);
 	if (message == WM_KEYDOWN && owner) {
+		TraceCSVCellEdit(L"edit-keydown", owner->m_nCSVEditingRow, owner->m_nCSVEditingColumn,
+			static_cast<std::size_t>(std::max(0, ::GetWindowTextLengthW(hwnd))),
+			owner->GetDocument() ? owner->GetDocument()->m_uCurlSyntaxVersion : 0);
 		if (wParam == VK_ESCAPE) {
 			owner->FinishCSVCellEdit(false);
 			if (owner->m_hwndCSVTable) ::SetFocus(owner->m_hwndCSVTable);
