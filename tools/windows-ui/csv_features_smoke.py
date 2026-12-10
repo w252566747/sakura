@@ -163,8 +163,10 @@ def main() -> int:
             time.sleep(0.05)
         if not edit_hwnd:
             raise AssertionError("Double-clicking the empty CSV field did not open its editor")
-        for character in "empty-cell-edited":
-            win32gui.SendMessage(edit_hwnd, win32con.WM_CHAR, ord(character), 0)
+        cell_edit = app.window(handle=edit_hwnd)
+        win32gui.SetForegroundWindow(window.handle)
+        cell_edit.set_focus()
+        cell_edit.type_keys("empty-cell-edited")
         typed_value = win32gui.GetWindowText(edit_hwnd)
         if typed_value != "empty-cell-edited":
             raise AssertionError(f"Typing into an empty CSV cell was cleared: {typed_value!r}")
