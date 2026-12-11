@@ -282,9 +282,16 @@ def main() -> int:
 
     def right_click_toolbar_button(toolbar, index: int) -> tuple[int, int, int, int]:
         item = toolbar_item_client_rect(toolbar, index)
-        left, top, right, bottom = win32gui.GetWindowRect(toolbar.handle)
-        rect = (left + item[0], top + item[1], left + item[2], top + item[3])
-        mouse.click(button="right", coords=((rect[0] + rect[2]) // 2, (rect[1] + rect[3]) // 2))
+        left, top = win32gui.ClientToScreen(toolbar.handle, (item[0], item[1]))
+        right, bottom = win32gui.ClientToScreen(toolbar.handle, (item[2], item[3]))
+        rect = (left, top, right, bottom)
+        point = ((left + right) // 2, (top + bottom) // 2)
+        # Use native desktop mouse messages so the toolbar receives
+        # WM_RBUTTONDOWN at its actual screen location in either process.
+        win32api.SetCursorPos(point)
+        win32api.mouse_event(win32con.MOUSEEVENTF_RIGHTDOWN, 0, 0, 0, 0)
+        time.sleep(0.08)
+        win32api.mouse_event(win32con.MOUSEEVENTF_RIGHTUP, 0, 0, 0, 0)
         return rect
 
     def marker_swatch_color(toolbar, index: int) -> tuple[int, int, int]:
