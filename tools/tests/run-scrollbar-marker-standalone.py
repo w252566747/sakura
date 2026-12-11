@@ -20,6 +20,12 @@ def check_diagnostic_cache_invalidation() -> None:
     assert "GetWindowRect(m_hwndScrollBarMarkerTooltip, &tipRect)" in tooltip
     assert "tipX + tipWidth > workArea.right" in tooltip
     assert "tipY + tipHeight > workArea.bottom" in tooltip
+    assert "DpiScaleX(2)" in scroll_view
+    assert "DpiScaleY(3)" in scroll_view
+    assert "ScrollBarMarkerLeft(width)" in scroll_view
+    assert "ScrollBarMarkerLaneAt(x, static_cast<int>(client.right))" in scroll_view
+    assert scroll_view.count("ScrollBarMarkerLaneAt(x, static_cast<int>(client.right))") == 2
+    assert "y + markerHeight" in scroll_view
     assert "m_uCurlSyntaxDiagnosticsGeneration" in document_header
     assert edit_window.count("++document->m_uCurlSyntaxDiagnosticsGeneration;") == 3
     assert "mix(m_pcEditDoc->m_uCurlSyntaxDiagnosticsGeneration);" in scroll_view

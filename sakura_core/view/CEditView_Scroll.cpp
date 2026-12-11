@@ -97,6 +97,32 @@ int ScrollBarMarkerTrackTop()
 {
 	return std::max(0, ::GetSystemMetrics(SM_CYVSCROLL));
 }
+
+int ScrollBarMarkerLaneWidth()
+{
+	return std::max(1, static_cast<int>(DpiScaleX(2)));
+}
+
+int ScrollBarMarkerMarkHeight()
+{
+	return std::max(1, static_cast<int>(DpiScaleY(3)));
+}
+
+int ScrollBarMarkerLeft(int clientWidth)
+{
+	const int laneWidth = ScrollBarMarkerLaneWidth();
+	const int rightInset = laneWidth * static_cast<int>(SCROLLBAR_MARKER_KIND_COUNT)
+		+ std::max(1, static_cast<int>(DpiScaleX(2)));
+	return std::max(0, clientWidth - rightInset);
+}
+
+int ScrollBarMarkerLaneAt(int x, int clientWidth)
+{
+	const int laneWidth = ScrollBarMarkerLaneWidth();
+	const int lane = (x - ScrollBarMarkerLeft(clientWidth)) / laneWidth;
+	return x >= ScrollBarMarkerLeft(clientWidth) && lane >= 0
+		&& lane < static_cast<int>(SCROLLBAR_MARKER_KIND_COUNT) ? lane : -1;
+}
 }
 
 unsigned CEditView::GetScrollBarMarkerVisibility() noexcept
@@ -511,9 +537,10 @@ void CEditView::DrawScrollBarMarkers(HDC hdc)
 		thumbBottom = thumbTop + thumbHeight;
 	}
 
-	const int laneWidth = 2;
+	const int laneWidth = ScrollBarMarkerLaneWidth();
 	const int laneCount = static_cast<int>(SCROLLBAR_MARKER_KIND_COUNT);
-	const int markerLeft = std::max(0, width - laneWidth * laneCount - 2);
+	const int markerLeft = ScrollBarMarkerLeft(width);
+	const int markerHeight = ScrollBarMarkerMarkHeight();
 	const auto& ticks = m_cScrollBarMarkerModel.OverviewTicks();
 	std::map<COLORREF, HBRUSH> brushes;
 	const int saved = ::SaveDC(hdc);
@@ -525,7 +552,7 @@ void CEditView::DrawScrollBarMarkers(HDC hdc)
 		auto found = brushes.find(static_cast<COLORREF>(tick.color));
 		if (found == brushes.end()) found = brushes.emplace(static_cast<COLORREF>(tick.color), ::CreateSolidBrush(static_cast<COLORREF>(tick.color))).first;
 		if (found->second) {
-			RECT markerRect{ markerLeft + tick.lane * laneWidth, y, markerLeft + (tick.lane + 1) * laneWidth, y + 3 };
+			RECT markerRect{ markerLeft + tick.lane * laneWidth, y, markerLeft + (tick.lane + 1) * laneWidth, y + markerHeight };
 			::FillRect(hdc, &markerRect, found->second);
 		}
 	}
@@ -540,10 +567,9 @@ bool CEditView::NavigateScrollBarMarker(int x, int y)
 	::GetClientRect(m_hwndVScrollBar, &client);
 	const int trackTop = ScrollBarMarkerTrackTop();
 	const int trackHeight = static_cast<int>(std::max<LONG>(0L, client.bottom - trackTop * 2L));
-	const int markerLeft = static_cast<int>(std::max<LONG>(0L, client.right - 14L));
-	const int laneWidth = 2;
+	const int markerLeft = ScrollBarMarkerLeft(static_cast<int>(client.right));
 	if (y < trackTop || y >= trackTop + trackHeight || x < markerLeft) return false;
-	const int lane = (x - markerLeft) / laneWidth;
+	const int lane = ScrollBarMarkerLaneAt(x, static_cast<int>(client.right));
 	const int localY = y - trackTop;
 	const auto& ticks = m_cScrollBarMarkerModel.OverviewTicks();
 	auto found = lane >= 0 && lane < static_cast<int>(SCROLLBAR_MARKER_KIND_COUNT)
@@ -570,7 +596,7 @@ void CEditView::UpdateScrollBarMarkerTooltip(int x, int y)
 	::GetClientRect(m_hwndVScrollBar, &client);
 	const int trackTop = ScrollBarMarkerTrackTop();
 	const int trackHeight = static_cast<int>(std::max<LONG>(0L, client.bottom - trackTop * 2L));
-	const int markerLeft = static_cast<int>(std::max<LONG>(0L, client.right - 14L));
+	const int markerLeft = ScrollBarMarkerLeft(static_cast<int>(client.right));
 	if (y < trackTop || y >= trackTop + trackHeight || x < markerLeft) {
 		TOOLINFOW tool{};
 		tool.cbSize = sizeof(tool);
@@ -579,7 +605,7 @@ void CEditView::UpdateScrollBarMarkerTooltip(int x, int y)
 		::SendMessageW(m_hwndScrollBarMarkerTooltip, TTM_TRACKACTIVATE, FALSE, reinterpret_cast<LPARAM>(&tool));
 		return;
 	}
-	const int lane = (x - markerLeft) / 2;
+	const int lane = ScrollBarMarkerLaneAt(x, static_cast<int>(client.right));
 	const auto& ticks = m_cScrollBarMarkerModel.OverviewTicks();
 	const auto hit = lane >= 0 && lane < static_cast<int>(SCROLLBAR_MARKER_KIND_COUNT)
 		? CScrollBarMarkerModel::HitTestLane(ticks, lane, y - trackTop, 3)
