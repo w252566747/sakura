@@ -323,10 +323,10 @@ def main() -> int:
         # Clicking a column header copies the complete displayed column.
         header_hwnd = int(SEND_MESSAGE(hwnd, 0x101F, 0, 0))  # LVM_GETHEADER
         header_rect = remote_rect(header_hwnd, 0x1207, 2, wintypes.RECT())  # HDM_GETITEMRECT
-        column_header = window.child_window(handle=header_hwnd).wrapper_object()
-        column_header.click_input(coords=((header_rect.left + header_rect.right) // 2,
-                                          (header_rect.top + header_rect.bottom) // 2))
-        table.set_focus()
+        header_point = pack_point(((header_rect.left + header_rect.right) // 2,
+                                   (header_rect.top + header_rect.bottom) // 2))
+        SEND_MESSAGE(header_hwnd, win32con.WM_LBUTTONDOWN, win32con.MK_LBUTTON, header_point)
+        SEND_MESSAGE(header_hwnd, win32con.WM_LBUTTONUP, 0, header_point)
         column_copy = copy_table_selection()
         if not column_copy.startswith("Value\r\n1\r\n2"):
             raise AssertionError(f"CSV column-header copy mismatch: {column_copy[:80]!r}")
