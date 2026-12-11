@@ -295,6 +295,9 @@ def main() -> int:
             raise AssertionError(f"auto-fit ignored the long cell after row 200: "
                                  f"width={fitted_width}")
         evidence["full_data_autosize_width"] = fitted_width
+        win32gui.SendMessage(operations, win32con.WM_CLOSE, 0, 0)
+        if win32gui.IsWindowVisible(operations):
+            raise AssertionError("CSV operations window stayed open after the auto-fit check")
 
         # Drag-select a 2x2 cell rectangle and verify tab-separated clipboard data.
         start_cell = cell_rect(1, 1)
