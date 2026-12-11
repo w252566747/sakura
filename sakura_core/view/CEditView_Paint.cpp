@@ -520,7 +520,10 @@ void CEditView::SetCurrentColor( CGraphics& gr, EColorIndexType eColorIndex, ECo
 	// 2012.11.21 背景色がテキストとおなじなら背景色はカーソル行背景
 	const ColorInfo& info3 = (info2.m_sColorAttr.m_cBACK == m_crBack ? infoBg : info2);
 	COLORREF bkcolor = (nColorIdx == nColorIdx2) ? info3.m_sColorAttr.m_cBACK : GetBackColorByColorInfo2(info, info3);
-	if (hasDirectBackColor && nColorIdx == nColorIdx2) bkcolor = directBackColor;
+	// A fixed marker may overlap a Find result. Its direct label color remains
+	// authoritative; text selection is handled separately and suppresses this
+	// flag in SColorStrategyInfo::DoChangeColor.
+	if (hasDirectBackColor) bkcolor = directBackColor;
 	gr.SetTextBackColor(bkcolor);
 	SFONT sFont;
 	sFont.m_sFontAttr = (info.m_sColorAttr.m_cTEXT != info.m_sColorAttr.m_cBACK) ? info.m_sFontAttr : info2.m_sFontAttr;

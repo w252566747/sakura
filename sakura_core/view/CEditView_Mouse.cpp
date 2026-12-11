@@ -1794,9 +1794,9 @@ void CEditView::OnLBUTTONDBLCLK( WPARAM fwKeys, int _xPos , int _yPos )
 		}
 	}
 
-	// A double-click on the inner side of either delimiter selects only the
-	// contents of that matching pair. SearchBracket handles nesting and both
-	// caret positions (just after an opener or just before a closer).
+	// A double-click on either delimiter or either adjacent edge selects only
+	// the contents of its matching pair. SearchBracket remains the canonical
+	// resolver, including nested pairs and pairs outside the viewport.
 	if (!m_dwTripleClickCheck && m_pcEditDoc && !GetSelectionInfo().IsBoxSelecting()) {
 		const CLayoutPoint caretLayout = GetCaret().GetCaretLayoutPos();
 		CLayoutPoint pairLayout;
@@ -1813,10 +1813,8 @@ void CEditView::OnLBUTTONDBLCLK( WPARAM fwKeys, int _xPos , int _yPos )
 			CLogicInt pairLineLength;
 			const wchar_t* pairLine = CDocLine::GetDocLineStrWithEOL_Safe(
 				m_pcEditDoc->m_cDocLineMgr.GetLine(pairLogic.y), &pairLineLength);
-			if (line && pairLine && pairLogic.x >= 0 && pairLogic.x < pairLineLength) {
-				const wchar_t beforeCaret = caretLogic.x > 0 ? line[caretLogic.x - 1] : L'\0';
-				const wchar_t atCaret = caretLogic.x < lineLength ? line[caretLogic.x] : L'\0';
-				const wchar_t pairBracket = pairLine[pairLogic.x];
+			if (line && pairLine && caretLogic.x >= 0 && caretLogic.x <= lineLength &&
+				pairLogic.x >= 0 && pairLogic.x < pairLineLength) {
 				auto matchingClose = [](wchar_t open) -> wchar_t {
 					switch (open) {
 					case L'(': return L')'; case L'[': return L']'; case L'{': return L'}';
@@ -1828,19 +1826,31 @@ void CEditView::OnLBUTTONDBLCLK( WPARAM fwKeys, int _xPos , int _yPos )
 					default: return L'\0';
 					}
 				};
-				const bool innerSideOfOpen = matchingClose(beforeCaret) == pairBracket;
-				const bool innerSideOfClose = matchingClose(pairBracket) == atCaret;
-				if (innerSideOfOpen || innerSideOfClose) {
+				const CLogicInt currentBracketX = caretLogic.x - CLogicInt((bracketMode & 4) != 0 ? 1 : 0);
+				const wchar_t currentBracket = currentBracketX >= 0 && currentBracketX < lineLength
+					? line[currentBracketX] : L'\0';
+				CLogicPoint openLogic;
+				CLogicPoint closeLogic;
+				if (matchingClose(currentBracket) != L'\0') {
+					openLogic = CLogicPoint(currentBracketX, caretLogic.y);
+					closeLogic = pairLogic;
+				} else if (matchingClose(pairLine[pairLogic.x]) == currentBracket) {
+					const wchar_t pairCharacter = pairLine[pairLogic.x];
+					openLogic = pairLogic;
+					closeLogic = CLogicPoint(currentBracketX, caretLogic.y);
+				} else {
+					openLogic = CLogicPoint(CLogicInt(-1), CLogicInt(-1));
+					closeLogic = openLogic;
+				}
+				const bool onPairEdge = openLogic.x >= 0 && closeLogic.x >= 0 &&
+					((caretLogic.y == openLogic.y && (caretLogic.x == openLogic.x || caretLogic.x == openLogic.x + CLogicInt(1))) ||
+					(caretLogic.y == closeLogic.y && (caretLogic.x == closeLogic.x || caretLogic.x == closeLogic.x + CLogicInt(1))));
+				if (onPairEdge) {
 					CLayoutPoint selectionFrom;
 					CLayoutPoint selectionTo;
-					if (innerSideOfOpen) {
-						selectionFrom = caretLayout;
-						selectionTo = pairLayout;
-					} else {
-						m_pcEditDoc->m_cLayoutMgr.LogicToLayout(
-							CLogicPoint(pairLogic.x + CLogicInt(1), pairLogic.y), &selectionFrom);
-						selectionTo = caretLayout;
-					}
+					m_pcEditDoc->m_cLayoutMgr.LogicToLayout(
+						CLogicPoint(openLogic.x + CLogicInt(1), openLogic.y), &selectionFrom);
+					m_pcEditDoc->m_cLayoutMgr.LogicToLayout(closeLogic, &selectionTo);
 					const bool nonEmptySelection = selectionFrom.y < selectionTo.y ||
 						(selectionFrom.y == selectionTo.y && selectionFrom.x < selectionTo.x);
 					if (nonEmptySelection) {
@@ -1899,9 +1909,14 @@ void CEditView::OnLBUTTONDBLCLK( WPARAM fwKeys, int _xPos , int _yPos )
 		if (GetSelectedDataSimple(selected) && selected.GetStringLength() > 0) {
 			const auto& colors = GetDocument()->m_cDocType.GetDocumentAttribute().m_ColorInfoArr;
 			std::vector<unsigned> markerColors;
+			std::vector<COLORREF> seenMarkerColors;
 			for (int color = COLORIDX_SEARCH + 1; color <= COLORIDX_SEARCHTAIL; ++color) {
 				const auto& attr = colors[color].m_sColorAttr;
-				if (attr.m_cTEXT != attr.m_cBACK) markerColors.push_back(static_cast<unsigned>(color - COLORIDX_SEARCH));
+				if (attr.m_cTEXT != attr.m_cBACK &&
+					std::find(seenMarkerColors.begin(), seenMarkerColors.end(), attr.m_cBACK) == seenMarkerColors.end()) {
+					markerColors.push_back(static_cast<unsigned>(color - COLORIDX_SEARCH));
+					seenMarkerColors.push_back(attr.m_cBACK);
+				}
 			}
 			const unsigned markerColor = CWordMarker::Instance().NextColor(markerColors);
 			if (CWordMarker::Instance().Toggle(std::wstring(selected.GetStringPtr(), selected.GetStringLength()), markerColor)) {

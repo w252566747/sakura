@@ -330,6 +330,7 @@ public:
 	void ShowCSVColumnMenuForCurrentColumn();
 	void ShowCSVTableEditMenu();
 	void UpdateCSVSelectionStatistics();
+	bool CopyCSVTableSelection();
 	void ShowCSVTableContextMenu(POINT screenPoint, int displayRow, int subItem);
 	bool ApplyCSVEditBatch(csvtable::TextEditBatch patches, int pendingEditRow = -1, int pendingEditColumn = -1);
 	bool IsCSVHeaderEnabled() const noexcept { return m_bCSVHasHeader; }
@@ -580,6 +581,13 @@ private:
 	int m_nCSVEditingColumn = -1;
 	int m_nCSVCurrentColumn = 1;
 	int m_nCSVSelectedColumn = -1;
+	// Display-coordinate rectangle for spreadsheet-style cell selection.
+	int m_nCSVCellAnchorRow = -1;
+	int m_nCSVCellAnchorColumn = -1;
+	int m_nCSVCellCurrentRow = -1;
+	int m_nCSVCellCurrentColumn = -1;
+	bool m_bCSVCellRangeActive = false;
+	bool m_bCSVCellRangeDragging = false;
 	int m_nCSVOptimisticSourceRow = -1;
 	int m_nCSVOptimisticSubItem = -1;
 	std::wstring m_strCSVOptimisticCellValue;

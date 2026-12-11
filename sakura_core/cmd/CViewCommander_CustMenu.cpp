@@ -29,6 +29,7 @@
 /* 右クリックメニュー */
 void CViewCommander::Command_MENU_RBUTTON( void )
 {
+	const std::uint64_t markerGenerationBefore = CWordMarker::Instance().Generation();
 	/* ポップアップメニュー(右クリック) */
 	auto nId = m_pCommanderView->CreatePopUpMenu_R();
 	if( 0 == nId ){
@@ -71,9 +72,14 @@ void CViewCommander::Command_MENU_RBUTTON( void )
 			if (!alreadyAdded) {
 				const auto& colors = GetDocument()->m_cDocType.GetDocumentAttribute().m_ColorInfoArr;
 				std::vector<unsigned> palette;
+				std::vector<COLORREF> seenColors;
 				for (int i = COLORIDX_SEARCH + 1; i <= COLORIDX_SEARCHTAIL; ++i) {
 					const auto& attr = colors[i].m_sColorAttr;
-					if (attr.m_cTEXT != attr.m_cBACK) palette.push_back(static_cast<unsigned>(i - COLORIDX_SEARCH));
+					if (attr.m_cTEXT != attr.m_cBACK &&
+						std::find(seenColors.begin(), seenColors.end(), attr.m_cBACK) == seenColors.end()) {
+						palette.push_back(static_cast<unsigned>(i - COLORIDX_SEARCH));
+						seenColors.push_back(attr.m_cBACK);
+					}
 				}
 				markers.Toggle(word, markers.NextColor(palette));
 			}
@@ -103,10 +109,15 @@ void CViewCommander::Command_MENU_RBUTTON( void )
 			if (index < markers.Entries().size()) {
 				const auto& colors = GetDocument()->m_cDocType.GetDocumentAttribute().m_ColorInfoArr;
 				std::vector<unsigned> palette;
+				std::vector<COLORREF> seenColors;
 				for (int i = COLORIDX_SEARCH + 1; i <= COLORIDX_SEARCHTAIL; ++i) {
 					const auto& attr = colors[i].m_sColorAttr;
 					const auto slot = static_cast<unsigned>(i - COLORIDX_SEARCH);
-					if (attr.m_cTEXT != attr.m_cBACK && std::find(palette.begin(), palette.end(), slot) == palette.end()) palette.push_back(slot);
+					if (attr.m_cTEXT != attr.m_cBACK &&
+						std::find(seenColors.begin(), seenColors.end(), attr.m_cBACK) == seenColors.end()) {
+						palette.push_back(slot);
+						seenColors.push_back(attr.m_cBACK);
+					}
 				}
 				markers.SetColor(index, markers.NextColor(palette));
 				m_pCommanderView->Redraw();
@@ -154,6 +165,11 @@ void CViewCommander::Command_MENU_RBUTTON( void )
 		/* コマンドコードによる処理振り分け */
 		::PostMessageCmd( GetMainWindow(), WM_COMMAND, MAKELONG( nId, 0 ),  (LPARAM)nullptr );
 		break;
+	}
+	if (CWordMarker::Instance().Generation() != markerGenerationBefore && GetDocument()) {
+		// Marker colors are baked into the document layout's color strategy state.
+		// A paint-only Redraw leaves old colors visible until that line is rescanned.
+		GetDocument()->OnChangeSetting(true, false);
 	}
 	GetEditWindow()->UpdateMarkerToolbar();
 	// Add Start 2026-12-11 Codex: Propagate fixed-marker menu changes to other windows.

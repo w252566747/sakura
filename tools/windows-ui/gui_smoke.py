@@ -1804,7 +1804,8 @@ def main() -> int:
 
         # Add Start 2026-12-11 Codex: Fixed markers must synchronize across independent editor processes.
         other_sample = output / "gui-smoke-marker-other.txt"
-        other_sample.write_bytes(b"GUI-SMOKE-HYPHEN\r\n")
+        other_sample.write_bytes(
+            b"GUI-SMOKE-HYPHEN unrelated-search-term GUI-SMOKE-HYPHEN unrelated-search-term\r\n")
         other_app = Application(backend="win32").start(f'"{exe}" "{other_sample}"', timeout=30)
         other_window = other_app.top_window()
         other_window.wait("visible enabled", timeout=45)
@@ -1826,6 +1827,41 @@ def main() -> int:
         if other_marker is None or not (toolbar_state(other_marker[0], 0x7D00) & 0x01):
             raise AssertionError("existing fixed marker did not appear enabled in the new editor window")
         other_marked = other_window.capture_as_image().convert("RGB")
+        marker_color_before_search = marker_swatch_color(other_marker[0], other_marker[1])
+        marker_region_before_search = other_marked.crop((28, 88, 205, 108))
+        marker_pixels_before_search = sum(
+            1 for pixel in marker_region_before_search.getdata()
+            if max(abs(pixel[channel] - marker_color_before_search[channel]) for channel in range(3)) <= 8
+        )
+        # Search the selected text with Enter, using a different value from the
+        # fixed marker. The search highlight must not erase the marker color.
+        other_window.double_click_input(coords=(205, 92))
+        other_window.type_keys("{ENTER}")
+        win32clipboard.OpenClipboard()
+        try:
+            win32clipboard.EmptyClipboard()
+        finally:
+            win32clipboard.CloseClipboard()
+        win32gui.SendMessage(other_window.handle, win32con.WM_COMMAND, 30602, 0)  # F_COPY
+        searched_text = wait_clipboard_text("unrelated-search-term", timeout=5)
+        if searched_text != "unrelated-search-term":
+            raise AssertionError(f"Enter did not search the selected text: {searched_text!r}")
+        other_after_search = other_window.capture_as_image().convert("RGB")
+        marker_region_after_search = other_after_search.crop((28, 88, 205, 108))
+        marker_pixels_after_search = sum(
+            1 for pixel in marker_region_after_search.getdata()
+            if max(abs(pixel[channel] - marker_color_before_search[channel]) for channel in range(3)) <= 8
+        )
+        if marker_pixels_before_search < 4 or marker_pixels_after_search < max(4, marker_pixels_before_search // 2):
+            other_after_search.save(output / "fixed-marker-after-different-search.png")
+            raise AssertionError(
+                "searching different selected text removed the fixed marker background: "
+                f"pixels_before={marker_pixels_before_search}, pixels_after={marker_pixels_after_search}, "
+                f"marker_color={marker_color_before_search!r}"
+            )
+        record("enter_search_for_different_text_preserves_fixed_marker_color",
+               selected_search=searched_text, marker_pixels_before=marker_pixels_before_search,
+               marker_pixels_after=marker_pixels_after_search)
         click_toolbar_button(other_marker[0], other_marker[1])
         deadline = time.time() + 5
         while time.time() < deadline and (toolbar_state(marker_control[0], 0x7D00) & 0x01):

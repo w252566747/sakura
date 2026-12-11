@@ -49,6 +49,9 @@ WRITE_PROCESS_MEMORY.argtypes = [wintypes.HANDLE, ctypes.c_void_p, ctypes.c_void
 GET_OBJECT = GDI32.GetObjectW
 GET_OBJECT.argtypes = [wintypes.HANDLE, ctypes.c_int, ctypes.c_void_p]
 GET_OBJECT.restype = ctypes.c_int
+GET_MENU_ITEM_RECT = USER32.GetMenuItemRect
+GET_MENU_ITEM_RECT.argtypes = [wintypes.HWND, wintypes.HANDLE, wintypes.UINT, ctypes.POINTER(wintypes.RECT)]
+GET_MENU_ITEM_RECT.restype = wintypes.BOOL
 
 
 def control_text(hwnd: int) -> str:
@@ -112,6 +115,7 @@ def main() -> int:
     rows.extend([[f"row{index}", str(index),
                   *(f"value{column}_{index}" for column in range(3, column_count + 1))]
                  for index in range(3, row_count)])
+    rows[300][2] = "L" * 700  # Beyond both the old 200-row and 512-character limits.
     fixture_original = ("\r\n".join(",".join(row) for row in rows) + "\r\n").encode("utf-8")
     fixture.write_bytes(fixture_original)
     app = None
@@ -210,6 +214,133 @@ def main() -> int:
             width = int(SEND_MESSAGE(hwnd, 0x101D, subitem, 0))
             return wintypes.RECT(left, row_bounds.top, left + width, row_bounds.bottom)
 
+        def click_menu_item(menu_index: int) -> None:
+            deadline = time.time() + 5
+            menu_window = 0
+            while time.time() < deadline:
+                menu_window = win32gui.FindWindow("#32768", None)
+                if menu_window and win32gui.IsWindowVisible(menu_window):
+                    break
+                time.sleep(0.05)
+            if not menu_window:
+                raise AssertionError("expected native CSV context menu did not open")
+            menu_handle = int(SEND_MESSAGE(menu_window, 0x01E1, 0, 0))  # MN_GETHMENU
+            rect = wintypes.RECT()
+            if not menu_handle or not GET_MENU_ITEM_RECT(window.handle, menu_handle, menu_index,
+                                                          ctypes.byref(rect)):
+                raise AssertionError(f"could not locate CSV menu item {menu_index}")
+            win32api.SetCursorPos(((rect.left + rect.right) // 2, (rect.top + rect.bottom) // 2))
+            win32api.mouse_event(win32con.MOUSEEVENTF_LEFTDOWN, 0, 0, 0, 0)
+            win32api.mouse_event(win32con.MOUSEEVENTF_LEFTUP, 0, 0, 0, 0)
+
+        def wait_cell_editor() -> int:
+            deadline = time.time() + 5
+            edit = 0
+            while time.time() < deadline:
+                edit = win32gui.FindWindowEx(hwnd, 0, "Edit", None)
+                if edit and win32gui.IsWindowVisible(edit):
+                    return edit
+                time.sleep(0.05)
+            raise AssertionError("CSV insertion did not open the new cell editor")
+
+        def copy_table_selection() -> str:
+            win32clipboard.OpenClipboard()
+            try:
+                win32clipboard.EmptyClipboard()
+            finally:
+                win32clipboard.CloseClipboard()
+            SEND_MESSAGE(window.handle, win32con.WM_COMMAND, 30602, 0)  # F_COPY
+            deadline = time.time() + 3
+            while time.time() < deadline:
+                try:
+                    win32clipboard.OpenClipboard()
+                    try:
+                        if win32clipboard.IsClipboardFormatAvailable(win32con.CF_UNICODETEXT):
+                            return str(win32clipboard.GetClipboardData(win32con.CF_UNICODETEXT))
+                    finally:
+                        win32clipboard.CloseClipboard()
+                except Exception:
+                    pass
+                time.sleep(0.05)
+            return ""
+
+        # Autosize must inspect a long cell after row 200 and beyond 512 chars.
+        button_rect = toolbar.button(button_index).rectangle()
+        win32api.SetCursorPos(((button_rect.left + button_rect.right) // 2,
+                               (button_rect.top + button_rect.bottom) // 2))
+        win32api.mouse_event(win32con.MOUSEEVENTF_RIGHTDOWN, 0, 0, 0, 0)
+        win32api.mouse_event(win32con.MOUSEEVENTF_RIGHTUP, 0, 0, 0, 0)
+        click_menu_item(2)  # Full-data auto-fit.
+        deadline = time.time() + 15
+        fitted_width = int(SEND_MESSAGE(hwnd, 0x101D, 3, 0))
+        while time.time() < deadline and fitted_width < 3500:
+            time.sleep(0.1)
+            fitted_width = int(SEND_MESSAGE(hwnd, 0x101D, 3, 0))
+        if fitted_width < 3500:
+            raise AssertionError(f"auto-fit ignored the long cell after row 200: width={fitted_width}")
+
+        # Drag-select a 2x2 cell rectangle and verify tab-separated clipboard data.
+        start_cell = cell_rect(1, 1)
+        end_cell = cell_rect(2, 2)
+        start_point = ((start_cell.left + start_cell.right) // 2,
+                       (start_cell.top + start_cell.bottom) // 2)
+        end_point = ((end_cell.left + end_cell.right) // 2,
+                     (end_cell.top + end_cell.bottom) // 2)
+        table.set_focus()
+        pack_point = lambda point: ((point[1] & 0xFFFF) << 16) | (point[0] & 0xFFFF)
+        SEND_MESSAGE(hwnd, win32con.WM_LBUTTONDOWN, win32con.MK_LBUTTON, pack_point(start_point))
+        SEND_MESSAGE(hwnd, win32con.WM_MOUSEMOVE, win32con.MK_LBUTTON, pack_point(end_point))
+        SEND_MESSAGE(hwnd, win32con.WM_LBUTTONUP, 0, pack_point(end_point))
+        rectangle_copy = copy_table_selection()
+        if rectangle_copy != "\t1\r\nbeta\t2":
+            raise AssertionError(f"CSV rectangle copy mismatch: {rectangle_copy!r}")
+
+        # Clicking the row-number gutter copies a full record.
+        row_bounds = cell_rect(2, 1)
+        table.click_input(coords=(row_number_width // 2,
+                                  (row_bounds.top + row_bounds.bottom) // 2))
+        row_copy = copy_table_selection()
+        if not row_copy.startswith("beta\t2\tb3"):
+            raise AssertionError(f"CSV row-header copy mismatch: {row_copy[:80]!r}")
+
+        # Clicking a column header copies the complete displayed column.
+        header_hwnd = int(SEND_MESSAGE(hwnd, 0x101F, 0, 0))  # LVM_GETHEADER
+        header_rect = remote_rect(header_hwnd, 0x1207, 2, wintypes.RECT())  # HDM_GETITEMRECT
+        column_header = window.child_window(handle=header_hwnd).wrapper_object()
+        column_header.click_input(coords=((header_rect.left + header_rect.right) // 2,
+                                          (header_rect.top + header_rect.bottom) // 2))
+        table.set_focus()
+        column_copy = copy_table_selection()
+        if not column_copy.startswith("Value\r\n1\r\n2"):
+            raise AssertionError(f"CSV column-header copy mismatch: {column_copy[:80]!r}")
+
+        # Insert relative to the selected row and column, then type into the new cells.
+        row_bounds = cell_rect(1, 1)
+        table.right_click_input(coords=(row_number_width + 20,
+                                        (row_bounds.top + row_bounds.bottom) // 2))
+        click_menu_item(0)  # Insert above selected row.
+        edit_hwnd = wait_cell_editor()
+        app.window(handle=edit_hwnd).type_keys("inserted-row-value", pause=0.01)
+        SEND_MESSAGE(edit_hwnd, win32con.WM_KEYDOWN, win32con.VK_RETURN, 0x001C0001)
+        deadline = time.time() + 5
+        while time.time() < deadline and int(SEND_MESSAGE(hwnd, 0x1004, 0, 0)) != row_count + 1:
+            time.sleep(0.05)
+        if int(SEND_MESSAGE(hwnd, 0x1004, 0, 0)) != row_count + 1:
+            raise AssertionError("inserting above the selected CSV row did not add a record")
+        row_bounds = cell_rect(2, 2)
+        table.right_click_input(coords=((row_bounds.left + row_bounds.right) // 2,
+                                        (row_bounds.top + row_bounds.bottom) // 2))
+        click_menu_item(5)  # Insert left of selected column.
+        edit_hwnd = wait_cell_editor()
+        app.window(handle=edit_hwnd).type_keys("inserted-column-value", pause=0.01)
+        SEND_MESSAGE(edit_hwnd, win32con.WM_KEYDOWN, win32con.VK_RETURN, 0x001C0001)
+        header_hwnd = int(SEND_MESSAGE(hwnd, 0x101F, 0, 0))
+        deadline = time.time() + 5
+        while time.time() < deadline and int(SEND_MESSAGE(header_hwnd, 0x1200, 0, 0)) != column_count + 2:
+            time.sleep(0.05)
+        if int(SEND_MESSAGE(header_hwnd, 0x1200, 0, 0)) != column_count + 2:
+            raise AssertionError("inserting left of the selected CSV column did not add a column")
+
         sampled_points: dict[str, tuple[int, int]] = {}
         def cell_pixel(row: int, subitem: int) -> tuple[int, int, int]:
             rect = cell_rect(row, subitem)
@@ -298,26 +429,29 @@ def main() -> int:
             document_text = win32clipboard.GetClipboardData(win32con.CF_UNICODETEXT)
         finally:
             win32clipboard.CloseClipboard()
-        if not document_text.startswith("empty-cell-edited,Value,Extra3"):
+        if not document_text.startswith("empty-cell-edited,,Value,Extra3"):
             trace = trace_path.read_text(encoding="utf-16-le") if trace_path.exists() else "<no trace>"
             raise AssertionError(f"empty-cell edit did not reach the document: {document_text[:120]!r}; trace={trace!r}")
+        document_lines = document_text.splitlines()
+        if not document_lines[1].startswith("inserted-row-value,,") or not document_lines[2].startswith(
+            ",inserted-column-value,1,a3"):
+            raise AssertionError(f"inserted row/column values were not written into their selected positions: "
+                                 f"{document_lines[:3]!r}")
         win32gui.SendMessage(window.handle, win32con.WM_COMMAND, 30103, 0)  # F_FILESAVE
-        expected_saved_lines = ("empty-cell-edited,Value,Extra3",)
+        expected_saved_lines = ("empty-cell-edited,,Value,Extra3", "inserted-row-value,,")
         # Mod End 2026-12-11 Codex
         deadline = time.time() + 10
         saved_bytes = fixture.read_bytes()
         saved_lines = saved_bytes.decode("utf-8-sig").splitlines()
-        while time.time() < deadline and not any(
-            saved_lines[index].startswith(expected_saved_lines[index])
-            for index in range(min(len(expected_saved_lines), len(saved_lines)))
+        while time.time() < deadline and not (
+            len(saved_lines) >= 2 and saved_lines[0].startswith(expected_saved_lines[0]) and
+            saved_lines[1].startswith(expected_saved_lines[1])
         ):
             time.sleep(0.1)
             saved_bytes = fixture.read_bytes()
             saved_lines = saved_bytes.decode("utf-8-sig").splitlines()
-        if not any(
-            saved_lines[index].startswith(expected_saved_lines[index])
-            for index in range(min(len(expected_saved_lines), len(saved_lines)))
-        ):
+        if not (len(saved_lines) >= 2 and saved_lines[0].startswith(expected_saved_lines[0]) and
+                saved_lines[1].startswith(expected_saved_lines[1])):
             trace = trace_path.read_text(encoding="utf-16-le") if trace_path.exists() else "<no trace>"
             raise AssertionError(
                 "Editing and saving an empty CSV cell did not update the source file: "
@@ -327,8 +461,13 @@ def main() -> int:
         evidence = {
             "status": "passed",
             "empty_cell_typed_and_saved": True,
+            "selected_cell_rectangle_copy": rectangle_copy,
+            "selected_row_copy_prefix": row_copy[:80],
+            "selected_column_copy_prefix": column_copy[:80],
+            "full_data_auto_fit_width_px": fitted_width,
+            "inserted_row_and_column_values_saved": True,
             "rows": int(SEND_MESSAGE(hwnd, 0x1004, 0, 0)),
-            "columns": column_count,
+            "columns": column_count + 1,
             "odd_column_rgb": odd_column,
             "even_column_rgb": even_column,
             "selected_column_rgb": selected_column,

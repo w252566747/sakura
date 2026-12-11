@@ -6,6 +6,20 @@ import subprocess
 import tempfile
 
 ROOT = Path(__file__).resolve().parents[2]
+mouse = (ROOT / "sakura_core/view/CEditView_Mouse.cpp").read_text(encoding="utf-8-sig")
+menu = (ROOT / "sakura_core/cmd/CViewCommander_CustMenu.cpp").read_text(encoding="utf-8-sig")
+sync = (ROOT / "sakura_core/window/CEditWnd.cpp").read_text(encoding="utf-8-sig")
+paint = (ROOT / "sakura_core/view/CEditView_Paint.cpp").read_text(encoding="utf-8-sig")
+coloring = (ROOT / "sakura_core/view/colors/CColor_Found.cpp").read_text(encoding="utf-8-sig")
+assert "seenMarkerColors" in mouse and "seenColors" in menu
+assert "GetDocument()->OnChangeSetting(true, false)" in menu
+assert "GetDocument()->OnChangeSetting(true, false)" in sync
+assert "if (hasDirectBackColor) bkcolor = directBackColor;" in paint
+marker_strategy = coloring.split("bool CColor_WordMarker::BeginColor", 1)[1].split(
+    "bool CColor_WordMarker::EndColor", 1)[0]
+assert "m_directBackColor = colors[preferred].m_sColorAttr.m_cBACK;" in marker_strategy
+assert "m_directBackColor = colors[index].m_sColorAttr.m_cBACK;" in marker_strategy
+assert "m_hasDirectBackColor = true;" in marker_strategy
 with tempfile.TemporaryDirectory(prefix="sakura-word-marker-") as directory:
     root = Path(directory)
     (root / "charset").mkdir()
@@ -31,6 +45,12 @@ int main() {
   assert(marker.Match(&doc1, L"shared other local1", 19, 13, &end) == 33);
   marker.ReplaceFixed({});
   assert(marker.Entries().empty() && *marker.AutomaticWord(&doc1) == L"local1");
+  CWordMarker colors;
+  const unsigned first = colors.NextColor({1u, 2u});
+  assert(first == 1u);
+  assert(colors.Toggle(L"first", first));
+  const unsigned second = colors.NextColor({1u, 2u});
+  assert(second == 2u && second != first);
 }
 ''')
     subprocess.run(["clang++", "-std=c++17", "-fsanitize=undefined", "-I", str(root),

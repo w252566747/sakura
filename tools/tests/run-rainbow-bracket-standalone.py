@@ -19,6 +19,9 @@ def check_ui_and_persistence_wiring() -> None:
     colors = (ROOT / "sakura_core/view/colors/CColorStrategy.cpp").read_text(encoding="utf-8-sig")
     color_header = (ROOT / "sakura_core/view/colors/CColorStrategy.h").read_text(encoding="utf-8-sig")
     paint = (ROOT / "sakura_core/view/CEditView_Paint.cpp").read_text(encoding="utf-8-sig")
+    color_paint = paint[paint.index("void CEditView::SetCurrentColor"):paint.index("inline COLORREF MakeColor2")]
+    assert "if (hasDirectBackColor) bkcolor = directBackColor;" in color_paint
+    assert "hasDirectBackColor && nColorIdx == nColorIdx2" not in color_paint
     layout = (ROOT / "sakura_core/doc/layout/CLayoutMgr_DoLayout.cpp").read_text(encoding="utf-8-sig")
     type_defaults = (ROOT / "sakura_core/doc/CDocTypeSetting.cpp").read_text(encoding="utf-8-sig")
     assert "RAINBOW_CURRENT_LEVEL_MENU" in toolbar and "現在の階層を強調" in toolbar
@@ -37,9 +40,11 @@ def check_ui_and_persistence_wiring() -> None:
     assert "opening.mark->pairId = pairId" in nesting
     double_click = mouse_view.split("void CEditView::OnLBUTTONDBLCLK", 1)[1].split("// novice 2004/10/10", 1)[0]
     assert "SearchBracket(caretLayout, &pairLayout, &bracketMode)" in double_click
-    assert "matchingClose(beforeCaret) == pairBracket" in double_click
-    assert "matchingClose(pairBracket) == atCaret" in double_click
-    assert "CLogicPoint(pairLogic.x + CLogicInt(1), pairLogic.y)" in double_click
+    assert "matchingClose(currentBracket)" in double_click
+    assert "currentBracketX = caretLogic.x - CLogicInt((bracketMode & 4)" in double_click
+    assert "const bool onPairEdge" in double_click
+    assert "openLogic.x + CLogicInt(1)" in double_click
+    assert "LogicToLayout(closeLogic, &selectionTo)" in double_click
     assert "selection.SetSelectArea(CLayoutRange(selectionFrom, selectionTo))" in double_click
     assert "::Rectangle( hdc, box.left, box.top, box.right, box.bottom )" in bracket_view
     assert "::CreatePen( PS_SOLID, DpiScaleX(2), RGB(0, 0, 0) )" in bracket_view
@@ -73,7 +78,7 @@ def check_ui_and_persistence_wiring() -> None:
     )[0]
     assert "mode = 3;" in pair_registration
     assert "GetTextArea().GetViewTopLine()" not in pair_registration
-    double_click_pair = mouse_view.split("// A double-click on the inner side of either delimiter", 1)[1].split(
+    double_click_pair = mouse_view.split("// A double-click on either delimiter", 1)[1].split(
         "// novice 2004/10/10", 1
     )[0]
     assert "int bracketMode = 3;" in double_click_pair

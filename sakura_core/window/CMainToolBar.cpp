@@ -1552,7 +1552,7 @@ void CMainToolBar::ShowCSVOptionsMenu()
 	if (!menu) return;
 	::AppendMenuW(menu, MF_STRING, CSV_MENU_HEADER, L"ヘッダーあり");
 	::AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
-	::AppendMenuW(menu, MF_STRING, CSV_MENU_AUTOSIZE, L"列幅を自動調整（先頭 200 件）");
+	::AppendMenuW(menu, MF_STRING, CSV_MENU_AUTOSIZE, L"列幅を自動調整（全データ）");
 	::CheckMenuItem(menu, CSV_MENU_HEADER,
 		MF_BYCOMMAND | (m_pOwner->IsCSVHeaderEnabled() ? MF_CHECKED : MF_UNCHECKED));
 

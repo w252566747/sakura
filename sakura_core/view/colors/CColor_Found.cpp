@@ -173,13 +173,17 @@ bool CColor_WordMarker::BeginColor(const CStringRef& cStr, int nPos)
 	if (color > 0 && color <= static_cast<unsigned>(COLORIDX_SEARCHTAIL - COLORIDX_SEARCH)) {
 		const int preferred = COLORIDX_SEARCH + static_cast<int>(color);
 		if (colors[preferred].m_sColorAttr.m_cTEXT != colors[preferred].m_sColorAttr.m_cBACK) {
-			m_color = static_cast<EColorIndexType>(preferred);
+			m_color = COLORIDX_TEXT;
+			m_directBackColor = colors[preferred].m_sColorAttr.m_cBACK;
+			m_hasDirectBackColor = true;
 			m_end = end;
 			return true;
 		}
 		for (int index = COLORIDX_SEARCH + 1; index <= COLORIDX_SEARCHTAIL; ++index) {
 			if (colors[index].m_sColorAttr.m_cTEXT != colors[index].m_sColorAttr.m_cBACK) {
-				m_color = static_cast<EColorIndexType>(index);
+				m_color = COLORIDX_TEXT;
+				m_directBackColor = colors[index].m_sColorAttr.m_cBACK;
+				m_hasDirectBackColor = true;
 				m_end = end;
 				return true;
 			}
@@ -191,7 +195,9 @@ bool CColor_WordMarker::BeginColor(const CStringRef& cStr, int nPos)
 	for (int index = COLORIDX_SEARCH + 1; index <= COLORIDX_SEARCHTAIL; ++index) {
 		if (colors[index].m_sColorAttr.m_cBACK == color &&
 			colors[index].m_sColorAttr.m_cTEXT != colors[index].m_sColorAttr.m_cBACK) {
-			m_color = static_cast<EColorIndexType>(index);
+			m_color = COLORIDX_TEXT;
+			m_directBackColor = colors[index].m_sColorAttr.m_cBACK;
+			m_hasDirectBackColor = true;
 			m_end = end;
 			return true;
 		}

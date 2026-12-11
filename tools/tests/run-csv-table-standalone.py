@@ -69,6 +69,18 @@ def main() -> None:
     assert "ListView_SetItemState(m_hwndCSVTable, -1, 0, LVIS_SELECTED | LVIS_FOCUSED);" in header_click
     assert "ScheduleCSVTableQuery();" not in header_click
     assert "m_nCSVSelectedColumn > 0" in dialog_source
+    assert "bool CEditWnd::CopyCSVTableSelection()" in dialog_source
+    assert "csvtable::SerializeField(value, L'\\t')" in dialog_source
+    assert "m_nCSVCellAnchorRow" in dialog_source and "m_nCSVCellCurrentColumn" in dialog_source
+    assert "cellSelectionBrush" in dialog_source and "COLOR_HIGHLIGHTTEXT" in dialog_source
+    autosize = dialog_source.split("void CEditWnd::AutoSizeCSVTableColumns()", 1)[1].split(
+        "void CEditWnd::ShowCSVOperationsDialog", 1)[0]
+    assert "row < rowCount" in autosize and "sampleRows" not in autosize
+    assert "value.size() - offset" in autosize and "GetTextExtentPoint32W" in autosize
+    assert 'L"選択行の上に挿入"' in dialog_source and 'L"選択列の左に挿入"' in dialog_source
+    assert "static_cast<int>(editRow), static_cast<int>(column + 1)" in dialog_source
+    assert "focusedWindow == GetActiveView().GetHwnd()" in dialog_source
+    assert "m_bSearchAll = TRUE" in dialog_source and "F_SEARCH_NEXT" in dialog_source
     assert "CSVTableSnapshot::CreatePatched" in (ROOT / "sakura_core/parse/CSVTableParseService.cpp").read_text(encoding="utf-8-sig")
     assert "ScheduleCSVTablePatchedSnapshot(patch, dataRow, dataColumn, value)" in dialog_source
     assert "m_strCSVOptimisticCellValue = std::move(value)" in dialog_source
