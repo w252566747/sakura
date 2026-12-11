@@ -458,7 +458,8 @@ def main() -> int:
         win32api.SetCursorPos(reset_screen_point)
         win32api.mouse_event(win32con.MOUSEEVENTF_LEFTDOWN, 0, 0, 0, 0)
         win32api.mouse_event(win32con.MOUSEEVENTF_LEFTUP, 0, 0, 0, 0)
-        win32api.SetCursorPos((win32api.GetSystemMetrics(0) - 8,\n                               win32api.GetSystemMetrics(1) - 8))
+        win32api.SetCursorPos((win32api.GetSystemMetrics(0) - 8,
+                               win32api.GetSystemMetrics(1) - 8))
         win32gui.UpdateWindow(hwnd)
         time.sleep(0.4)
         odd_column = cell_pixel(1, 1)

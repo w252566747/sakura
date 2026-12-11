@@ -1945,23 +1945,44 @@ def main() -> int:
             time.sleep(0.05)
         if win32gui.GetForegroundWindow() != other_window.handle:
             raise AssertionError("the second editor window could not be foregrounded for Marker color input")
-        right_click_toolbar_button(other_marker[0], other_marker[1])
-        # The checked toolbar swatch blends with hover/press state; compare both
-        # windows only after the pointer has left their controls.
-        win32api.SetCursorPos((screen_width - 8, screen_height - 8))
+        marker_button_rect = right_click_toolbar_button(other_marker[0], other_marker[1])
+        win32api.SetCursorPos((win32api.GetSystemMetrics(0) - 8,
+                               win32api.GetSystemMetrics(1) - 8))
         time.sleep(0.2)
-        deadline = time.time() + 5
+        deadline = time.time() + 1.5
         color_after = marker_swatch_color(other_marker[0], other_marker[1])
         value_after = int(win32gui.SendMessage(other_window.handle, inspect, 0, 0)) & 0xFFFFFFFF
         while time.time() < deadline and value_after == value_before:
             time.sleep(0.05)
             color_after = marker_swatch_color(other_marker[0], other_marker[1])
             value_after = int(win32gui.SendMessage(other_window.handle, inspect, 0, 0)) & 0xFFFFFFFF
+        used_native_message_fallback = False
         if value_after == value_before:
+            # Some hosted desktops deliver the injected click outside the child
+            # control. Replay the same right-button event to the actual toolbar.
+            item = toolbar_item_client_rect(other_marker[0], other_marker[1])
+            x = (item[0] + item[2]) // 2
+            y = (item[1] + item[3]) // 2
+            point_lparam = ((y & 0xFFFF) << 16) | (x & 0xFFFF)
+            win32gui.SendMessage(other_marker[0].handle, win32con.WM_RBUTTONDOWN,
+                                 win32con.MK_RBUTTON, point_lparam)
+            win32gui.SendMessage(other_marker[0].handle, win32con.WM_RBUTTONUP, 0, point_lparam)
+            used_native_message_fallback = True
+            deadline = time.time() + 2
+            value_after = int(win32gui.SendMessage(other_window.handle, inspect, 0, 0)) & 0xFFFFFFFF
+            while time.time() < deadline and value_after == value_before:
+                time.sleep(0.05)
+                value_after = int(win32gui.SendMessage(other_window.handle, inspect, 0, 0)) & 0xFFFFFFFF
+        if value_after == value_before:
+            point = ((marker_button_rect[0] + marker_button_rect[2]) // 2,
+                     (marker_button_rect[1] + marker_button_rect[3]) // 2)
             raise AssertionError(
                 "right-clicking the second window did not change its fixed Marker color: "
                 f"value_before={value_before:#x}, value_after={value_after:#x}, "
-                f"pixel_before={color_before!r}, pixel_after={color_after!r}"
+                f"pixel_before={color_before!r}, pixel_after={color_after!r}, "
+                f"toolbar={other_marker[0].handle:#x}, point={point}, "
+                f"window_at_point={win32gui.WindowFromPoint(point):#x}, "
+                f"foreground={win32gui.GetForegroundWindow():#x}"
             )
         window.set_focus()
         time.sleep(0.2)
@@ -1974,6 +1995,10 @@ def main() -> int:
             raise AssertionError(f"marker color data did not synchronize: first={first_value:#x}, "
                                  f"second={second_value:#x}, before={value_before:#x}, "
                                  f"first_pixel={first_color}, second_pixel={color_after}")
+        record("fixed_marker_color_change_syncs_across_windows",
+               first_color=first_color, second_color=color_after,
+               stored_color=second_value,
+               used_native_message_fallback=used_native_message_fallback)
         other_window.set_focus()
         clear_marker = toolbar_button(other_window, 0x7D21)  # fixed-marker clear button
         if clear_marker is None:
