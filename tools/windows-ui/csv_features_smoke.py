@@ -234,14 +234,26 @@ def main() -> int:
             win32api.mouse_event(win32con.MOUSEEVENTF_LEFTUP, 0, 0, 0, 0)
 
         def wait_cell_editor() -> int:
-            deadline = time.time() + 5
+            # Row/column insertion reparses the complete patched source on the
+            # worker thread before it opens the new cell editor. The 5,000-row
+            # hosted fixture can take longer than five seconds on a cold runner.
+            deadline = time.time() + 30
             edit = 0
             while time.time() < deadline:
                 edit = win32gui.FindWindowEx(hwnd, 0, "Edit", None)
                 if edit and win32gui.IsWindowVisible(edit):
                     return edit
                 time.sleep(0.05)
-            raise AssertionError("CSV insertion did not open the new cell editor")
+            count = int(SEND_MESSAGE(hwnd, 0x1004, 0, 0))  # LVM_GETITEMCOUNT
+            status = ""
+            try:
+                status = " | ".join(window.child_window(class_name="msctls_statusbar32").wrapper_object().texts())
+            except Exception:
+                pass
+            raise AssertionError(
+                f"CSV insertion did not open the new cell editor within 30s: "
+                f"row_count={count}, visible={win32gui.IsWindowVisible(hwnd)}, status={status!r}"
+            )
 
         def copy_table_selection() -> str:
             win32clipboard.OpenClipboard()
