@@ -21,7 +21,7 @@ marker_strategy = coloring.split("bool CColor_WordMarker::BeginColor", 1)[1].spl
 assert "m_directBackColor = colors[preferred].m_sColorAttr.m_cBACK;" in marker_strategy
 assert "m_directBackColor = colors[index].m_sColorAttr.m_cBACK;" in marker_strategy
 assert "m_hasDirectBackColor = true;" in marker_strategy
-assert "!m_pStrategySelect || (m_pcView && m_pcView->m_bCurSrchKeyMark)" in strategy
+assert "m_pStrategyMarker && m_pStrategyMarker->HasDirectBackColor()" in strategy
 with tempfile.TemporaryDirectory(prefix="sakura-word-marker-") as directory:
     root = Path(directory)
     (root / "charset").mkdir()

@@ -209,12 +209,10 @@ void SColorStrategyInfo::DoChangeColor(CColor3Setting *pcColor)
 		pcColor->hasDirectTextForeColor = true;
 		pcColor->directTextForeColor = m_pcView->GetDocument()->m_cDocType.GetDocumentAttribute().m_ColorInfoArr[index].m_sColorAttr.m_cTEXT;
 	}
-	// Search results are selections too. Preserve a marker's own fill below
-	// the temporary search selection, even when a shorter query overlaps the
-	// marked word; ordinary user selections keep their standard colors.
-	pcColor->hasDirectMarkerBackColor = m_pStrategyMarker &&
-		(!m_pStrategySelect || (m_pcView && m_pcView->m_bCurSrchKeyMark)) &&
-		m_pStrategyMarker->HasDirectBackColor();
+	// Marker is an independent annotation layer. Keep its own fill when a
+	// search result selects all or part of the marked word; the selection's
+	// foreground still communicates the active search result.
+	pcColor->hasDirectMarkerBackColor = m_pStrategyMarker && m_pStrategyMarker->HasDirectBackColor();
 	if (pcColor->hasDirectMarkerBackColor) {
 		pcColor->directMarkerBackColor = m_pStrategyMarker->GetDirectBackColor();
 	}
