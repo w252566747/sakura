@@ -1468,6 +1468,14 @@ void CEditView::DispTextSelected(
 			// selected query, so leave those rendered colors intact.
 			if (!bOMatch && m_bCurSrchKeyMark) return;
 
+			HBRUSH hBrush = ::CreateSolidBrush(SELECTEDAREA_RGB);
+			const int nROP_Old = ::SetROP2(hdc, SELECTEDAREA_ROP2);
+			HBRUSH hBrushOld = (HBRUSH)::SelectObject(hdc, hBrush);
+			hrgnDraw = ::CreateRectRgn(rcClip.left, rcClip.top, rcClip.right, rcClip.bottom);
+			if (hrgnDraw) {
+				::PaintRgn(hdc, hrgnDraw);
+				::DeleteObject(hrgnDraw);
+			}
 			SetROP2( hdc, nROP_Old );
 			SelectObject( hdc, hBrushOld );
 			DeleteObject( hBrush );
