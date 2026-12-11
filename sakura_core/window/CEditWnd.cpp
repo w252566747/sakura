@@ -5127,6 +5127,31 @@ void CEditWnd::MessageLoop( void )
 				const BOOL previousSearchAll = GetDllShareData().m_Common.m_sSearch.m_bSearchAll;
 				GetDllShareData().m_Common.m_sSearch.m_bSearchAll = TRUE;
 				view.GetCommander().HandleCommand(F_SEARCH_NEXT, true, 0, 0, 0, 0);
+				wchar_t tracePath[32768]{};
+				const DWORD tracePathLength = ::GetEnvironmentVariableW(L"SAKURA_SEARCH_ENTER_TRACE", tracePath,
+					static_cast<DWORD>(std::size(tracePath)));
+				if (tracePathLength > 0 && tracePathLength < std::size(tracePath)) {
+					CNativeW resultSelection;
+					const bool hasResultSelection = view.GetSelectionInfo().IsTextSelected() &&
+						!view.GetSelectionInfo().IsBoxSelecting() && view.GetSelectedDataSimple(resultSelection);
+					const int resultLength = hasResultSelection ? resultSelection.GetStringLength() : 0;
+					const int keyLength = static_cast<int>(std::min<std::size_t>(view.m_strCurSearchKey.size(), 80));
+					HANDLE traceFile = ::CreateFileW(tracePath, FILE_APPEND_DATA, FILE_SHARE_READ | FILE_SHARE_WRITE,
+						nullptr, OPEN_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
+					if (traceFile != INVALID_HANDLE_VALUE) {
+						wchar_t traceLine[512]{};
+						const int traceLength = _snwprintf_s(traceLine, std::size(traceLine), _TRUNCATE,
+							L"after selected=%d chars=%d result='%.*ls' key='%.*ls'\\r\\n",
+							hasResultSelection ? 1 : 0, resultLength, resultLength,
+							hasResultSelection ? resultSelection.GetStringPtr() : L"", keyLength,
+							view.m_strCurSearchKey.c_str());
+						if (traceLength > 0) {
+							DWORD written = 0;
+							::WriteFile(traceFile, traceLine, static_cast<DWORD>(traceLength * sizeof(wchar_t)), &written, nullptr);
+						}
+						::CloseHandle(traceFile);
+					}
+				}
 				GetDllShareData().m_Common.m_sSearch.m_bSearchAll = previousSearchAll;
 				continue;
 			}
