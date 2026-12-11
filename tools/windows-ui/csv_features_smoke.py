@@ -20,7 +20,7 @@ import win32con
 import win32gui
 import win32process
 from PIL import ImageGrab
-from pywinauto import Application
+from pywinauto import Application, mouse
 
 
 USER32 = ctypes.WinDLL("user32", use_last_error=True)
@@ -236,9 +236,13 @@ def main() -> int:
             if not menu_handle or not GET_MENU_ITEM_RECT(window.handle, menu_handle, menu_index,
                                                           ctypes.byref(rect)):
                 raise AssertionError(f"could not locate CSV menu item {menu_index}")
-            win32api.SetCursorPos(((rect.left + rect.right) // 2, (rect.top + rect.bottom) // 2))
-            win32api.mouse_event(win32con.MOUSEEVENTF_LEFTDOWN, 0, 0, 0, 0)
-            win32api.mouse_event(win32con.MOUSEEVENTF_LEFTUP, 0, 0, 0, 0)
+            mouse.click(button="left", coords=((rect.left + rect.right) // 2,
+                                                  (rect.top + rect.bottom) // 2))
+            deadline = time.time() + 2
+            while time.time() < deadline and win32gui.IsWindowVisible(menu_window):
+                time.sleep(0.05)
+            if win32gui.IsWindowVisible(menu_window):
+                raise AssertionError(f"CSV context menu item {menu_index} click did not close the menu")
 
         def wait_cell_editor() -> int:
             # Row/column insertion reparses the complete patched source on the
