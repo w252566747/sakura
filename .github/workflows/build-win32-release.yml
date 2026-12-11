@@ -107,6 +107,7 @@ jobs:
         run: '& "$env:VCPKG_ROOT\vcpkg.exe" install --triplet x86-windows-static --clean-after-build'
 
       - name: Build Sakura Editor Win32 Release
+        id: build_win32_release
         run: build-sln.bat Win32 Release
         shell: cmd
 
@@ -175,12 +176,15 @@ jobs:
         run: python tools/windows-ui/csv_features_smoke.py --exe Win32/Release/sakura.exe --output test-output/csv-gui
 
       - name: Launch and exercise the Win32 editor
+        if: ${{ always() && steps.build_win32_release.outcome == 'success' }}
         run: python tools/windows-ui/gui_smoke.py --exe Win32/Release/sakura.exe --output test-output/windows-gui
 
       - name: Verify scrollbar marker rendering and navigation
+        if: ${{ always() && steps.build_win32_release.outcome == 'success' }}
         run: python tools/windows-ui/scrollbar_marker_smoke.py --exe Win32/Release/sakura.exe --output test-output/scrollbar-marker-gui
 
       - name: Verify parallel old and new EXE compatibility
+        if: ${{ always() && steps.build_win32_release.outcome == 'success' }}
         run: python tools/windows-ui/parallel_version_compat_smoke.py --current-exe Win32/Release/sakura.exe --previous-exe test-output/previous-win32/sakura.exe --output test-output/compatibility-gui
 
       - name: Analyze Sakura crash dump

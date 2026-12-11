@@ -245,19 +245,31 @@ def main() -> int:
             if not edit or not button or not win32gui.IsWindowVisible(button):
                 raise AssertionError(f"CSV edit controls are not visible on page 5: {edit_id:#x}, {button_id:#x}")
             win32gui.SetWindowText(edit, value)
+            input_value = control_text(edit)
             button_label = win32gui.GetWindowText(button)
             if not button_label:
                 raise AssertionError(f"CSV edit button {button_id:#x} has no accessible label")
+            if input_value != value:
+                raise AssertionError(
+                    f"CSV edit position was not retained: control={edit_id:#x}, "
+                    f"expected={value!r}, actual={input_value!r}"
+                )
             win32gui.SendMessage(button, win32con.BM_CLICK, 0, 0)
             time.sleep(0.1)
             status_hwnd = win32gui.GetDlgItem(operations, 0x7D4B)  # CSV_OP_EDIT_STATUS.
             operation_status = control_text(status_hwnd) if status_hwnd else "<missing status control>"
+            try:
+                main_status = window.child_window(class_name="msctls_statusbar32").wrapper_object().texts()
+            except Exception as error:
+                main_status = [f"status bar unavailable: {error}"]
             evidence["last_csv_edit_button"] = button_label
+            evidence["last_csv_edit_input"] = input_value
             evidence["last_csv_edit_status"] = operation_status
+            evidence["last_csv_edit_main_status"] = main_status
             if operation_status != "編集を原文へ適用しました。テーブルを更新しています。":
                 raise AssertionError(
                     f"CSV edit button did not apply its command: button={button_label!r}, "
-                    f"status={operation_status!r}"
+                    f"input={input_value!r}, status={operation_status!r}, main_status={main_status!r}"
                 )
             win32gui.SendMessage(operations, win32con.WM_CLOSE, 0, 0)
 
