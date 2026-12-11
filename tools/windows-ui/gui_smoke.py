@@ -2099,9 +2099,8 @@ def main() -> int:
             )
         record("fixed_marker_clear_syncs_across_windows",
                used_command_fallback=used_clear_command_fallback)
-        # Select the word in the second document and invoke Sakura's native
-        # marker command. The menu itself is checked earlier; this isolates
-        # cross-process marker propagation from flaky popup-menu mouse input.
+        # Select the word in the second document and use the real context menu
+        # route, which exercises the same cross-process synchronization as users.
         other_window.double_click_input(coords=(85, 92))
         win32clipboard.OpenClipboard()
         try:
@@ -2112,7 +2111,24 @@ def main() -> int:
         selected_marker_word = wait_clipboard_text("GUI-SMOKE-HYPHEN", timeout=5)
         if selected_marker_word != "GUI-SMOKE-HYPHEN":
             raise AssertionError(f"second document did not select the expected marker word: {selected_marker_word!r}")
-        win32gui.SendMessage(other_window.handle, win32con.WM_COMMAND, 2060, 0)  # IDM_WORDMARKER_TOGGLE
+        other_window.right_click_input(coords=(85, 92))
+        popup_deadline = time.time() + 3
+        popup = 0
+        while time.time() < popup_deadline:
+            popup = win32gui.FindWindow("#32768", None)
+            if popup and win32gui.IsWindowVisible(popup):
+                break
+            time.sleep(0.05)
+        if not popup or not win32gui.IsWindowVisible(popup):
+            raise AssertionError("right-clicking the selected second-window word did not open its context menu")
+        popup_menu = int(win32gui.SendMessage(popup, 0x01E1, 0, 0))  # MN_GETHMENU
+        marker_menu_index = next((
+            index for index in range(win32gui.GetMenuItemCount(popup_menu))
+            if menu_item_text(popup_menu, index) == "選択語を固定マーカーに追加"
+        ), -1) if popup_menu else -1
+        if marker_menu_index < 0:
+            raise AssertionError("second-window context menu did not contain the fixed Marker command")
+        click_menu_position(other_window.handle, popup_menu, marker_menu_index)
         record("fixed_marker_added_from_other_editor_process", selected_word=selected_marker_word)
         deadline = time.time() + 5
         marker_control = toolbar_button(window, 0x7D00)
