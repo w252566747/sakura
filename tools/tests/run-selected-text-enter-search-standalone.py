@@ -11,6 +11,9 @@ assert "!csvEditorHasFocus" in loop
 assert "view.GetSelectionInfo().IsTextSelected()" in loop
 assert "!view.GetSelectionInfo().IsBoxSelecting()" in loop
 assert "view.m_strCurSearchKey.assign(selected.GetStringPtr()" in loop
+assert "view.m_nCurSearchKeySequence = GetDllShareData().m_Common.m_sSearch.m_nSearchKeySequence;" in loop
+assert "view.m_sCurSearchOption.bRegularExp = false;" in loop
+assert "view.m_sCurSearchOption.bWordOnly = false;" in loop
 assert "view.m_bCurSearchUpdate = true;" in loop
 assert "view.GetSelectionInfo().m_sSelect.GetTo()" in loop
 assert "view.GetSelectionInfo().DisableSelectArea(false, false);" in loop
