@@ -1,0 +1,245 @@
+#!/usr/bin/env python3
+"""Exercise scrollbar marker paint, category visibility, tooltip, and navigation."""
+
+from __future__ import annotations
+
+import argparse
+import ctypes
+import json
+import time
+from ctypes import wintypes
+from pathlib import Path
+
+import win32api
+import win32con
+import win32gui
+from PIL import ImageChops, ImageGrab, ImageStat
+from pywinauto import Application, mouse
+
+
+class SCROLLINFO(ctypes.Structure):
+    _fields_ = [
+        ("cbSize", ctypes.c_uint),
+        ("fMask", ctypes.c_uint),
+        ("nMin", ctypes.c_int),
+        ("nMax", ctypes.c_int),
+        ("nPage", ctypes.c_uint),
+        ("nPos", ctypes.c_int),
+        ("nTrackPos", ctypes.c_int),
+    ]
+
+
+USER32 = ctypes.WinDLL("user32", use_last_error=True)
+_GET_SCROLL_INFO = USER32.GetScrollInfo
+_GET_SCROLL_INFO.argtypes = [ctypes.c_void_p, ctypes.c_int, ctypes.POINTER(SCROLLINFO)]
+_GET_SCROLL_INFO.restype = ctypes.c_bool
+_GET_MENU_ITEM_RECT = USER32.GetMenuItemRect
+_GET_MENU_ITEM_RECT.argtypes = [ctypes.c_void_p, ctypes.c_void_p, ctypes.c_uint,
+                                ctypes.POINTER(wintypes.RECT)]
+_GET_MENU_ITEM_RECT.restype = ctypes.c_bool
+_GET_MENU_STRING = USER32.GetMenuStringW
+_GET_MENU_STRING.argtypes = [ctypes.c_void_p, ctypes.c_uint, wintypes.LPWSTR,
+                             ctypes.c_int, ctypes.c_uint]
+_GET_MENU_STRING.restype = ctypes.c_int
+
+
+def scroll_position(hwnd: int) -> int:
+    info = SCROLLINFO()
+    info.cbSize = ctypes.sizeof(info)
+    info.fMask = 0x0017  # SIF_RANGE | SIF_PAGE | SIF_POS | SIF_TRACKPOS
+    if not _GET_SCROLL_INFO(hwnd, win32con.SB_CTL, ctypes.byref(info)):
+        raise ctypes.WinError(ctypes.get_last_error())
+    return int(info.nPos)
+
+
+def menu_text(menu: int, index: int) -> str:
+    buffer = ctypes.create_unicode_buffer(256)
+    _GET_MENU_STRING(menu, index, buffer, len(buffer), win32con.MF_BYPOSITION)
+    return buffer.value
+
+
+def choose_menu_item(owner: int, menu: int, index: int) -> None:
+    rect = wintypes.RECT()
+    if not _GET_MENU_ITEM_RECT(owner, menu, index, ctypes.byref(rect)):
+        raise ctypes.WinError(ctypes.get_last_error())
+    mouse.click(button="left", coords=((rect.left + rect.right) // 2,
+                                        (rect.top + rect.bottom) // 2))
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--exe", required=True, type=Path)
+    parser.add_argument("--output", required=True, type=Path)
+    args = parser.parse_args()
+    exe = args.exe.resolve()
+    output = args.output.resolve()
+    output.mkdir(parents=True, exist_ok=True)
+    sample = output / "scrollbar-marker-smoke.txt"
+    sample.write_text("\r\n".join(
+        f"SCROLLBAR_MARKER_TARGET line {line:03d}" for line in range(1, 501)
+    ), encoding="ascii", newline="")
+
+    app = Application(backend="win32").start(f'"{exe}" "{sample}"', timeout=30)
+    window = app.top_window()
+    window.wait("visible enabled", timeout=45)
+    deadline = time.time() + 10
+    while sample.name.casefold() not in window.window_text().casefold() and time.time() < deadline:
+        time.sleep(0.1)
+        window = app.top_window()
+    if sample.name.casefold() not in window.window_text().casefold():
+        raise AssertionError(f"scrollbar marker fixture did not open: {window.window_text()!r}")
+    window.maximize()
+    window.set_focus()
+
+    views: list[int] = []
+    scrollbars: list[int] = []
+
+    def collect(hwnd: int, _context: object) -> bool:
+        if not win32gui.IsWindowVisible(hwnd):
+            return True
+        name = win32gui.GetClassName(hwnd)
+        if name.startswith("SakuraView"):
+            views.append(hwnd)
+        elif name.casefold() == "scrollbar":
+            rect = win32gui.GetWindowRect(hwnd)
+            if rect[3] - rect[1] > 300 and rect[2] - rect[0] < 80:
+                scrollbars.append(hwnd)
+        return True
+
+    win32gui.EnumChildWindows(window.handle, collect, None)
+    if not views or not scrollbars:
+        raise AssertionError(f"editor view/vertical scrollbar missing: views={views!r}, bars={scrollbars!r}")
+    view = max(views, key=lambda h: (win32gui.GetWindowRect(h)[2] - win32gui.GetWindowRect(h)[0])
+               * (win32gui.GetWindowRect(h)[3] - win32gui.GetWindowRect(h)[1]))
+    scrollbar = max(scrollbars, key=lambda h: win32gui.GetWindowRect(h)[3] - win32gui.GetWindowRect(h)[1])
+    scroll_rect = win32gui.GetWindowRect(scrollbar)
+    baseline = ImageGrab.grab().crop(scroll_rect).convert("RGB")
+
+    editor = app.window(handle=view)
+    editor.set_focus()
+    editor.type_keys("^{HOME}")
+    win32gui.SendMessage(window.handle, win32con.WM_COMMAND, 30970, 0)  # F_BOOKMARK_SET
+    editor.type_keys("{DOWN 249}")
+    win32gui.SendMessage(window.handle, win32con.WM_COMMAND, 30970, 0)
+    editor.type_keys("^{END}")
+    win32gui.SendMessage(window.handle, win32con.WM_COMMAND, 30970, 0)
+    editor.type_keys("^{HOME}")
+
+    marked = baseline
+    deadline = time.time() + 8
+    while time.time() < deadline:
+        time.sleep(0.2)
+        marked = ImageGrab.grab().crop(win32gui.GetWindowRect(scrollbar)).convert("RGB")
+        if sum(ImageStat.Stat(ImageChops.difference(baseline, marked)).sum) > 40:
+            break
+    marker_paint_delta = sum(ImageStat.Stat(ImageChops.difference(baseline, marked)).sum)
+    marked.save(output / "scrollbar-markers-visible.png")
+    if marker_paint_delta <= 40:
+        raise AssertionError("bookmark markers were not painted in the real scrollbar")
+
+    # Open the actual scrollbar menu and hide only the bookmark lane.
+    rect = win32gui.GetWindowRect(scrollbar)
+    menu_point = (rect[2] - 5, rect[1] + (rect[3] - rect[1]) // 2)
+    mouse.right_click(coords=menu_point)
+    deadline = time.time() + 5
+    popup = 0
+    while time.time() < deadline:
+        popup = win32gui.FindWindow("#32768", None)
+        if popup and win32gui.IsWindowVisible(popup):
+            break
+        time.sleep(0.05)
+    if not popup:
+        raise AssertionError("right-clicking the scrollbar did not open marker settings")
+    menu = int(win32gui.SendMessage(popup, 0x01E1, 0, 0))
+    bookmark_index = next((i for i in range(win32gui.GetMenuItemCount(menu))
+                           if menu_text(menu, i) == "ブックマーク"), -1)
+    if bookmark_index < 0:
+        raise AssertionError("scrollbar marker menu is missing the bookmark category")
+    choose_menu_item(view, menu, bookmark_index)
+    time.sleep(0.4)
+    hidden = ImageGrab.grab().crop(win32gui.GetWindowRect(scrollbar)).convert("RGB")
+    hidden_delta = sum(ImageStat.Stat(ImageChops.difference(marked, hidden)).sum)
+    hidden.save(output / "scrollbar-bookmark-markers-hidden.png")
+    if hidden_delta <= 40:
+        raise AssertionError("hiding the bookmark category did not change scrollbar pixels")
+
+    # Re-enable the lane through the same real menu, then test hover feedback and navigation.
+    rect = win32gui.GetWindowRect(scrollbar)
+    mouse.right_click(coords=(rect[2] - 5, rect[1] + (rect[3] - rect[1]) // 2))
+    deadline = time.time() + 5
+    popup = 0
+    while time.time() < deadline:
+        popup = win32gui.FindWindow("#32768", None)
+        if popup and win32gui.IsWindowVisible(popup):
+            break
+        time.sleep(0.05)
+    if not popup:
+        raise AssertionError("scrollbar settings did not reopen after hiding a category")
+    menu = int(win32gui.SendMessage(popup, 0x01E1, 0, 0))
+    bookmark_index = next((i for i in range(win32gui.GetMenuItemCount(menu))
+                           if menu_text(menu, i) == "ブックマーク"), -1)
+    if bookmark_index < 0:
+        raise AssertionError("bookmark category disappeared from scrollbar settings")
+    choose_menu_item(view, menu, bookmark_index)
+    time.sleep(0.4)
+
+    bar_rect = win32gui.GetWindowRect(scrollbar)
+    client = win32gui.GetClientRect(scrollbar)
+    client_width = client[2] - client[0]
+    client_height = client[3] - client[1]
+    track_top = win32api.GetSystemMetrics(win32con.SM_CYVSCROLL)
+    track_height = max(0, client_height - track_top * 2)
+    target_local = (track_top + (track_height - 1) // 2)
+    target_screen = (bar_rect[0] + client_width - 5, bar_rect[1] + target_local)
+    before_hover = ImageGrab.grab().convert("RGB")
+    win32api.SetCursorPos(target_screen)
+    time.sleep(0.8)
+    hovered = ImageGrab.grab().convert("RGB")
+    hovered.save(output / "scrollbar-marker-tooltip.png")
+    tooltip_delta = sum(ImageStat.Stat(ImageChops.difference(before_hover, hovered)).sum)
+    tooltips: list[int] = []
+    win32gui.EnumWindows(lambda hwnd, _ctx: tooltips.append(hwnd)
+                         if win32gui.GetClassName(hwnd) == "tooltips_class32"
+                         and win32gui.IsWindowVisible(hwnd) else True, None)
+    if not tooltips:
+        raise AssertionError("hovering the bookmark overview tick did not display tooltip pixels")
+    tooltip_rect = win32gui.GetWindowRect(tooltips[0])
+    if tooltip_rect[2] <= tooltip_rect[0] or tooltip_rect[3] <= tooltip_rect[1]:
+        raise AssertionError(f"scrollbar marker tooltip has no visible rectangle: {tooltip_rect!r}")
+    before_position = scroll_position(scrollbar)
+    mouse.click(button="left", coords=target_screen)
+    deadline = time.time() + 5
+    after_position = scroll_position(scrollbar)
+    while time.time() < deadline and after_position == before_position:
+        time.sleep(0.1)
+        after_position = scroll_position(scrollbar)
+    if after_position == before_position:
+        raise AssertionError(f"clicking the bookmark overview tick did not scroll: {before_position=}")
+
+    # Restore the caret to the selected overview location before closing.
+    scrolled = ImageGrab.grab().crop(win32gui.GetWindowRect(scrollbar)).convert("RGB")
+    scrolled.save(output / "scrollbar-marker-after-navigation.png")
+    result = {
+        "status": "passed",
+        "fixture_lines": 500,
+        "marker_paint_pixel_delta": marker_paint_delta,
+        "hidden_category_pixel_delta": hidden_delta,
+        "hover_tooltip_screen_pixel_delta": tooltip_delta,
+        "navigation_scroll_position_before": before_position,
+        "navigation_scroll_position_after": after_position,
+        "category": "ブックマーク",
+    }
+    (output / "scrollbar-marker-smoke.json").write_text(
+        json.dumps(result, ensure_ascii=False, indent=2) + "\n", encoding="utf-8"
+    )
+    window.close()
+    try:
+        app.wait_for_process_exit(timeout=20)
+    except Exception:
+        app.kill()
+    print(json.dumps(result, ensure_ascii=False))
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

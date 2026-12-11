@@ -163,6 +163,9 @@ jobs:
       - name: Launch and exercise the Win32 editor
         run: python tools/windows-ui/gui_smoke.py --exe Win32/Release/sakura.exe --output test-output/windows-gui
 
+      - name: Verify scrollbar marker rendering and navigation
+        run: python tools/windows-ui/scrollbar_marker_smoke.py --exe Win32/Release/sakura.exe --output test-output/scrollbar-marker-gui
+
       - name: Analyze Sakura crash dump
         if: always()
         run: |
