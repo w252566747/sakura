@@ -22,8 +22,7 @@ assert "m_directBackColor = colors[preferred].m_sColorAttr.m_cBACK;" in marker_s
 assert "m_directBackColor = colors[index].m_sColorAttr.m_cBACK;" in marker_strategy
 assert "m_hasDirectBackColor = true;" in marker_strategy
 assert "m_pStrategyMarker && m_pStrategyMarker->HasDirectBackColor()" in strategy
-assert "markerColumns" in paint and "markers.Match(GetDocument(), lineText.GetPtr()" in paint
-assert "invertColumns(selectionCursor, markerRange.first)" in paint
+assert "if (!bOMatch && m_bCurSrchKeyMark) return;" in paint
 with tempfile.TemporaryDirectory(prefix="sakura-word-marker-") as directory:
     root = Path(directory)
     (root / "charset").mkdir()
