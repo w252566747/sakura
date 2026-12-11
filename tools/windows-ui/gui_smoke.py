@@ -2320,6 +2320,31 @@ def main() -> int:
                 )
         record("folded_selection_html_copy_includes_hidden_source", payload_bytes=len(html_clipboard_text),
                checked_lines=["int main()", "value = 2;", "return value;"])
+        # Add Start 2026-12-11 Codex: Compare syntax colors with the expanded document.
+        def html_fragment(payload: str) -> str:
+            start, end = "<!--StartFragment-->", "<!--EndFragment-->"
+            if start not in payload or end not in payload:
+                raise AssertionError("CF_HTML fragment boundaries are missing")
+            return payload.split(start, 1)[1].split(end, 1)[0]
+        folded_fragment = html_fragment(html_clipboard_text)
+        folded_colors = set(re.findall(r"(?<!-)color:#([0-9a-fA-F]{6})", folded_fragment))
+        if len(folded_colors) < 2:
+            raise AssertionError(f"folded HTML copy did not retain multiple syntax colors: {folded_colors!r}")
+        window.click_input(coords=(15, 92))  # expand before generating the reference HTML
+        win32gui.SendMessage(window.handle, win32con.WM_COMMAND, 30401, 0)  # F_SELECTALL
+        win32gui.SendMessage(window.handle, win32con.WM_COMMAND, 30613, 0)  # F_COPY_COLOR_HTML
+        win32clipboard.OpenClipboard()
+        try:
+            expanded_payload = win32clipboard.GetClipboardData(html_format)
+        finally:
+            win32clipboard.CloseClipboard()
+        if isinstance(expanded_payload, bytes):
+            expanded_payload = expanded_payload.decode("utf-8", errors="replace")
+        if html_fragment(str(expanded_payload)) != folded_fragment:
+            raise AssertionError("folded and expanded HTML copy differ in source or syntax formatting")
+        record("folded_html_syntax_colors_match_expanded", distinct_colors=len(folded_colors))
+        window.click_input(coords=(15, 92))  # restore collapsed state for the following checks
+        # Add End 2026-12-11 Codex
         rainbow_control = toolbar_button(window, 0x7CFD)
         if rainbow_control is None:
             raise AssertionError("rainbow bracket toolbar button was not present beside the fold control")
