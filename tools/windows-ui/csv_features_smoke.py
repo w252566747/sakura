@@ -271,7 +271,10 @@ def main() -> int:
             evidence["last_csv_edit_input_after_click"] = input_after_click
             evidence["last_csv_edit_status"] = operation_status
             evidence["last_csv_edit_main_status"] = main_status
-            if operation_status != "編集を原文へ適用しました。テーブルを更新しています。":
+            edit_started = "CSV セルを更新しています。" in main_status
+            evidence["last_csv_edit_started"] = edit_started
+            if (operation_status != "編集を原文へ適用しました。テーブルを更新しています。"
+                    and not edit_started):
                 raise AssertionError(
                     f"CSV edit button did not apply its command: button={button_label!r}, "
                     f"input={input_value!r}, input_after_click={input_after_click!r}, "

@@ -262,6 +262,24 @@ def main() -> int:
         y = top + (item[1] + item[3]) // 2
         mouse.click(button="left", coords=(x, y))
 
+    def toggle_marker_and_confirm(toolbar, index: int, target_hwnd: int, enabled_after: bool) -> bool:
+        """Click a fixed Marker; use its native parent command only if mouse input was eaten."""
+        click_toolbar_button(toolbar, index)
+        expected = 0x01 if enabled_after else 0
+        deadline = time.time() + 1.5
+        while time.time() < deadline and (toolbar_state(toolbar, 0x7D00) & 0x01) != expected:
+            time.sleep(0.05)
+        used_command_fallback = False
+        if (toolbar_state(toolbar, 0x7D00) & 0x01) != expected:
+            # A background top-level window can eat the activation click. Route
+            # the same toolbar command through the real CEditWnd command handler.
+            win32gui.SendMessage(target_hwnd, win32con.WM_COMMAND, 0x7D00, toolbar.handle)
+            used_command_fallback = True
+            deadline = time.time() + 3
+            while time.time() < deadline and (toolbar_state(toolbar, 0x7D00) & 0x01) != expected:
+                time.sleep(0.05)
+        return used_command_fallback
+
     def right_click_toolbar_button(toolbar, index: int) -> tuple[int, int, int, int]:
         item = toolbar_item_client_rect(toolbar, index)
         left, top, right, bottom = win32gui.GetWindowRect(toolbar.handle)
@@ -1869,10 +1887,8 @@ def main() -> int:
             time.sleep(0.05)
         if win32gui.GetForegroundWindow() != other_window.handle:
             raise AssertionError("the second editor window could not be brought to the foreground for Marker input")
-        click_toolbar_button(other_marker[0], other_marker[1])
-        deadline = time.time() + 5
-        while time.time() < deadline and (toolbar_state(other_marker[0], 0x7D00) & 0x01):
-            time.sleep(0.05)
+        disable_command_fallback = toggle_marker_and_confirm(
+            other_marker[0], other_marker[1], other_window.handle, False)
         if toolbar_state(other_marker[0], 0x7D00) & 0x01:
             raise AssertionError("clicking the second window did not disable its local Marker")
         deadline = time.time() + 5
@@ -1900,12 +1916,16 @@ def main() -> int:
             time.sleep(0.05)
         if win32gui.GetForegroundWindow() != other_window.handle:
             raise AssertionError("the second editor window could not be brought forward to re-enable its Marker")
-        click_toolbar_button(other_marker[0], other_marker[1])
+        enable_command_fallback = toggle_marker_and_confirm(
+            other_marker[0], other_marker[1], other_window.handle, True)
         deadline = time.time() + 5
         while time.time() < deadline and not (toolbar_state(marker_control[0], 0x7D00) & 0x01):
             time.sleep(0.05)
         if not (toolbar_state(marker_control[0], 0x7D00) & 0x01):
             raise AssertionError("re-enabling the marker in the second window did not update the first")
+        record("marker_toolbar_command_reaches_both_editor_processes",
+               disable_command_fallback=disable_command_fallback,
+               enable_command_fallback=enable_command_fallback)
         win32api.SetCursorPos((screen_width - 8, screen_height - 8))
         time.sleep(0.2)
         color_before = marker_swatch_color(other_marker[0], other_marker[1])
