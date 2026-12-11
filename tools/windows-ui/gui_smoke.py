@@ -1911,7 +1911,10 @@ def main() -> int:
             raise AssertionError(
                 f"selection was not a distinct substring of the fixed Marker word: {partial_search!r}"
             )
-        other_window.type_keys("{ENTER}")
+        win32gui.SetForegroundWindow(other_window.handle)
+        time.sleep(0.15)
+        win32api.keybd_event(win32con.VK_RETURN, 0, 0, 0)
+        win32api.keybd_event(win32con.VK_RETURN, 0, win32con.KEYEVENTF_KEYUP, 0)
         time.sleep(0.5)
         after_partial_search = other_window.capture_as_image().convert("RGB")
         marker_region_after_partial = after_partial_search.crop((28, 88, 165, 108))
