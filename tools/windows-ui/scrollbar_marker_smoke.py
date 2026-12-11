@@ -201,15 +201,28 @@ def main() -> int:
 
     def collect_marker_tooltip(hwnd: int, _context: object) -> bool:
         if (win32gui.GetClassName(hwnd) == "tooltips_class32"
-                and win32gui.IsWindowVisible(hwnd)
-                and win32gui.GetWindow(hwnd, win32con.GW_OWNER) == view):
+                and win32gui.IsWindowVisible(hwnd)):
             tooltips.append((hwnd, win32gui.GetWindowRect(hwnd)))
         return True
 
     win32gui.EnumWindows(collect_marker_tooltip, None)
     if not tooltips:
-        raise AssertionError("hovering a bookmark tick did not activate this editor's scrollbar tooltip")
-    tooltip_hwnd, tooltip_rect = tooltips[0]
+        raise AssertionError("hovering a bookmark tick did not activate a visible scrollbar tooltip")
+    # Tracking tooltips can be owned by the scrollbar child window instead of
+    # the editor view. Identify this tooltip by its on-screen position beside
+    # the hovered tick; unrelated tooltips elsewhere on the desktop do not pass.
+    def tooltip_distance(item: tuple[int, tuple[int, int, int, int]]) -> int:
+        _, candidate = item
+        dx = max(candidate[0] - target_screen[0], 0, target_screen[0] - candidate[2])
+        dy = max(candidate[1] - target_screen[1], 0, target_screen[1] - candidate[3])
+        return max(dx, dy)
+
+    tooltip_hwnd, tooltip_rect = min(tooltips, key=tooltip_distance)
+    if tooltip_distance((tooltip_hwnd, tooltip_rect)) > 60:
+        raise AssertionError(
+            "no visible scrollbar tooltip appeared beside the hovered marker: "
+            f"{target_screen=}, tooltip_rects={[rect for _, rect in tooltips]!r}"
+        )
     if (tooltip_rect[2] <= tooltip_rect[0] or tooltip_rect[3] <= tooltip_rect[1]
             or tooltip_rect[0] < 0 or tooltip_rect[1] < 0
             or tooltip_rect[2] > hovered.width or tooltip_rect[3] > hovered.height):
@@ -247,7 +260,11 @@ def main() -> int:
         "hover_tooltip_screen_pixel_delta": tooltip_delta,
         "hover_tooltip_rect": tooltip_rect,
         "hover_tooltip_text_pixels": tooltip_text_pixels,
-        "hover_tooltip_owner_is_editor_view": win32gui.GetWindow(tooltip_hwnd, win32con.GW_OWNER) == view,
+        "hover_tooltip_owner_class": win32gui.GetClassName(win32gui.GetWindow(tooltip_hwnd, win32con.GW_OWNER)),
+        "hover_tooltip_owner_is_editor_or_child": (
+            win32gui.GetWindow(tooltip_hwnd, win32con.GW_OWNER) == view
+            or win32gui.IsChild(window.handle, win32gui.GetWindow(tooltip_hwnd, win32con.GW_OWNER))
+        ),
         "navigation_scroll_position_before": before_position,
         "navigation_scroll_position_after": after_position,
         "category": "ブックマーク",
