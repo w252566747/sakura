@@ -2464,7 +2464,14 @@ def main() -> int:
             time.sleep(0.05)
         if not cell_edit_hwnd:
             raise AssertionError("Double-clicking a CSV value did not open the cell editor")
-        win32gui.SetWindowText(cell_edit_hwnd, "alpha-edited")
+        # Mod Start 2026-12-11 Codex: Exercise and verify real input in the cross-process EDIT.
+        # win32gui.SetWindowText(cell_edit_hwnd, "alpha-edited") cannot reliably set another process's control.
+        csv_edit_control = app.window(handle=cell_edit_hwnd)
+        csv_edit_control.type_keys("alpha-edited", pause=0.02)
+        entered_text = control_text(cell_edit_hwnd)
+        if entered_text != "alpha-edited":
+            raise AssertionError(f"CSV cell editor did not receive the input: {entered_text!r}")
+        # Mod End 2026-12-11 Codex
         screen_left = win32gui.ClientToScreen(csv_table_hwnd, (edit_rect.left, edit_rect.top))
         screen_right = win32gui.ClientToScreen(csv_table_hwnd, (edit_rect.right, edit_rect.bottom))
         cell_screen_rect = (screen_left[0], screen_left[1], screen_right[0], screen_right[1])
@@ -2648,8 +2655,10 @@ def main() -> int:
         if win32gui.IsWindowVisible(csv_table_hwnd):
             raise AssertionError("CSV button did not restore the text editor after the dialog test")
         window.set_focus()
-        window.type_keys("^s")
+        # Mod Start 2026-12-11 Codex: Check the source before issuing the save command.
+        # window.type_keys("^s")  # Previously saved before checking for premature writes.
         csv_edited = b"Name,Value\r\nalpha-edited,1\r\nbeta,2\r\n"
+        # Mod End 2026-12-11 Codex
         if csv_sample.read_bytes() != csv_original:
             raise AssertionError("CSV edit unexpectedly wrote the file before Ctrl+S")
         window.type_keys("^s")
