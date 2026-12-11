@@ -355,7 +355,9 @@ def main() -> int:
 
         # Insert relative to the selected row and column, then type into the new cells.
         row_bounds = cell_rect(1, 1)
-        insert_row_point = (row_number_width + 20, (row_bounds.top + row_bounds.bottom) // 2)
+        insert_row_point = (row_number_width // 2, (row_bounds.top + row_bounds.bottom) // 2)
+        # The row-number gutter is the same native hit target already verified
+        # above for full-row selection and copy.
         table.click_input(coords=insert_row_point)
         row_state = int(SEND_MESSAGE(hwnd, 0x102C, 1, 0))  # LVM_GETITEMSTATE / LVIS_SELECTED
         if not row_state & 0x0002:
