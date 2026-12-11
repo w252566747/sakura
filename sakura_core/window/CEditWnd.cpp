@@ -5086,6 +5086,9 @@ void CEditWnd::MessageLoop( void )
 				// This Enter shortcut searches the selected literal. Clear the selection
 				// lock first so SEARCH_NEXT starts after the current selection instead
 				// of extending its anchor through the next match.
+				const CLayoutPoint searchFrom = view.GetSelectionInfo().m_sSelect.GetTo();
+				view.GetCaret().SetCaretLayoutPos(searchFrom);
+				view.GetSelectionInfo().DisableSelectArea(false, false);
 				view.GetSelectionInfo().m_bSelectingLock = false;
 				const BOOL previousSearchAll = GetDllShareData().m_Common.m_sSearch.m_bSearchAll;
 				GetDllShareData().m_Common.m_sSearch.m_bSearchAll = TRUE;
