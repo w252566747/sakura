@@ -17,6 +17,7 @@
 #include "view/CRuler.h"
 #include "view/colors/CColorStrategy.h"
 #include "view/colors/CColor_Found.h"
+#include "view/colors/CWordMarker.h"
 #include "view/figures/CFigureManager.h"
 #include "types/CTypeSupport.h"
 #include "doc/CEditDoc.h"
@@ -1463,13 +1464,57 @@ void CEditView::DispTextSelected(
 				return;
 			}
 
+			// The XOR selection overlay is drawn after text colors. Keep it out of
+			// marker spans so searching/selecting part of a marked word cannot erase
+			// the marker background that was just painted into the backing bitmap.
+			std::vector<std::pair<CLayoutInt, CLayoutInt>> markerColumns;
+			if (pcLayout && !bOMatch) {
+				const CDocLine* docLine = pcLayout->GetDocLineRef();
+				const CStringRef lineText = CDocLine::GetStringRefWithEOL_Safe(docLine);
+				const CLogicInt logicOffset = pcLayout->GetLogicOffset();
+				const CLogicInt selectionFrom = LineColumnToIndex(pcLayout, nSelectFrom) + logicOffset;
+				const CLogicInt selectionTo = LineColumnToIndex(pcLayout, nSelectTo) + logicOffset;
+				const auto& markers = CWordMarker::Instance();
+				for (int position = 0; position < lineText.GetLength();) {
+					int matchEnd = position;
+					const int match = markers.Match(GetDocument(), lineText.GetPtr(), lineText.GetLength(), position, &matchEnd);
+					if (match > 0 && matchEnd > position) {
+						const int clippedFrom = std::max(position, static_cast<int>(logicOffset));
+						const int clippedTo = std::min(matchEnd, static_cast<int>(logicOffset + pcLayout->GetLengthWithEOL()));
+						if (clippedTo > clippedFrom && clippedFrom < selectionTo && clippedTo > selectionFrom) {
+							const CLayoutInt markerFrom = LineIndexToColumn(pcLayout, CLogicInt(clippedFrom - logicOffset));
+						const CLayoutInt markerTo = LineIndexToColumn(pcLayout, CLogicInt(clippedTo - logicOffset));
+							markerColumns.emplace_back(std::max(markerFrom, nSelectFrom), std::min(markerTo, nSelectTo));
+						}
+						position = matchEnd;
+					} else {
+						++position;
+					}
+				}
+			}
+
 			HBRUSH hBrush    = ::CreateSolidBrush( SELECTEDAREA_RGB );
 
 			int    nROP_Old  = ::SetROP2( hdc, SELECTEDAREA_ROP2 );
 			HBRUSH hBrushOld = (HBRUSH)::SelectObject( hdc, hBrush );
-			hrgnDraw = ::CreateRectRgn( rcClip.left, rcClip.top, rcClip.right, rcClip.bottom );
-			::PaintRgn( hdc, hrgnDraw );
-			::DeleteObject( hrgnDraw );
+			auto invertColumns = [&](CLayoutInt from, CLayoutInt to) {
+				if (to <= from) return;
+				RECT rect{ptXY.x + static_cast<Int>(from) * nCharWidth, rcClip.top,
+					ptXY.x + static_cast<Int>(to) * nCharWidth, rcClip.bottom};
+				if (rect.right > GetTextArea().GetAreaRight()) rect.right = GetTextArea().GetAreaRight();
+				if (rect.right <= rect.left) return;
+				hrgnDraw = ::CreateRectRgn(rect.left, rect.top, rect.right, rect.bottom);
+				if (hrgnDraw) {
+					::PaintRgn(hdc, hrgnDraw);
+					::DeleteObject(hrgnDraw);
+				}
+			};
+			CLayoutInt selectionCursor = nSelectFrom;
+			for (const auto& markerRange : markerColumns) {
+				if (markerRange.first > selectionCursor) invertColumns(selectionCursor, markerRange.first);
+				selectionCursor = std::max(selectionCursor, markerRange.second);
+			}
+			invertColumns(selectionCursor, nSelectTo);
 
 			SetROP2( hdc, nROP_Old );
 			SelectObject( hdc, hBrushOld );
