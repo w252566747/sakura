@@ -1864,10 +1864,23 @@ def main() -> int:
                marker_pixels_after=marker_pixels_after_search)
         click_toolbar_button(other_marker[0], other_marker[1])
         deadline = time.time() + 5
+        while time.time() < deadline and (toolbar_state(other_marker[0], 0x7D00) & 0x01):
+            time.sleep(0.05)
+        if toolbar_state(other_marker[0], 0x7D00) & 0x01:
+            raise AssertionError("clicking the second window did not disable its local Marker")
+        deadline = time.time() + 5
         while time.time() < deadline and (toolbar_state(marker_control[0], 0x7D00) & 0x01):
             time.sleep(0.05)
         if toolbar_state(marker_control[0], 0x7D00) & 0x01:
-            raise AssertionError("disabling the marker in the second window did not update the first")
+            try:
+                sync_status = window.child_window(class_name="msctls_statusbar32").wrapper_object().texts()
+            except Exception as error:
+                sync_status = [f"status bar unavailable: {error}"]
+            raise AssertionError(
+                "disabling the marker in the second window did not update the first: "
+                f"second_state={toolbar_state(other_marker[0], 0x7D00)}, "
+                f"first_state={toolbar_state(marker_control[0], 0x7D00)}, status={sync_status!r}"
+            )
         other_unmarked = other_window.capture_as_image().convert("RGB")
         highlight_delta = sum(ImageStat.Stat(ImageChops.difference(
             other_marked.crop((28, 88, 200, 108)), other_unmarked.crop((28, 88, 200, 108)))).sum)

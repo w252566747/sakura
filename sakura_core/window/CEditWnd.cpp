@@ -152,8 +152,11 @@ void CEditWnd::SendFixedMarkers(HWND target)
 		}
 		COPYDATASTRUCT data{ WORD_MARKER_COPYDATA, static_cast<DWORD>(bytes.size()), bytes.data() };
 		DWORD_PTR ignored = 0;
-		::SendMessageTimeoutW(target, WM_COPYDATA, reinterpret_cast<WPARAM>(GetHwnd()),
-			reinterpret_cast<LPARAM>(&data), SMTO_ABORTIFHUNG, 500, &ignored);
+		const LRESULT delivered = ::SendMessageTimeoutW(target, WM_COPYDATA, reinterpret_cast<WPARAM>(GetHwnd()),
+			reinterpret_cast<LPARAM>(&data), SMTO_ABORTIFHUNG, 2000, &ignored);
+		if (!delivered || ignored != TRUE) {
+			SendStatusMessage(L"別ウィンドウへの Marker 同期を確認できませんでした。");
+		}
 	} catch (...) {
 		SendStatusMessage(L"Marker の同期に失敗しました。");
 	}
