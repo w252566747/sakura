@@ -3054,13 +3054,42 @@ def main() -> int:
             if cancel_sample.name.casefold() not in window.window_text().casefold():
                 raise AssertionError("large filter-cancel fixture did not open")
             window.maximize()
+            # Mod Start 2026-12-11 Codex: A title can appear before asynchronous file loading finishes.
+            # Wait for the native load progress bar to disappear before using filter controls.
+            load_deadline = time.monotonic() + 180
+            progress_hidden_since = None
+            while time.monotonic() < load_deadline:
+                progress_windows = []
+                def find_load_progress(hwnd, _context):
+                    if win32gui.GetClassName(hwnd).lower() == "msctls_progress32" and win32gui.IsWindowVisible(hwnd):
+                        progress_windows.append(hwnd)
+                    return True
+                win32gui.EnumChildWindows(window.handle, find_load_progress, None)
+                if progress_windows:
+                    progress_hidden_since = None
+                elif progress_hidden_since is None:
+                    progress_hidden_since = time.monotonic()
+                elif time.monotonic() - progress_hidden_since >= 1.0:
+                    break
+                time.sleep(0.1)
+            else:
+                raise AssertionError(f"{cancel_rows}-line fixture did not finish loading")
+            # Mod End 2026-12-11 Codex
             cancel_filter_control = toolbar_button(window, 0x7CF6)
             if cancel_filter_control is None:
                 raise AssertionError("filter button missing in cancellation fixture")
             click_toolbar_button(*cancel_filter_control)
-            filter_hwnd = win32gui.FindWindow("#32770", "フィルター")
-            if not filter_hwnd:
+            # Mod Start 2026-12-11 Codex: Allow the real dialog to initialize on a large document.
+            deadline = time.time() + 15
+            filter_hwnd = 0
+            while time.time() < deadline:
+                filter_hwnd = win32gui.FindWindow("#32770", "フィルター")
+                if filter_hwnd and win32gui.IsWindowVisible(filter_hwnd):
+                    break
+                time.sleep(0.1)
+            if not filter_hwnd or not win32gui.IsWindowVisible(filter_hwnd):
                 raise AssertionError("filter dialog did not open in cancellation fixture")
+            # Mod End 2026-12-11 Codex
             filter_dialog = app.window(handle=filter_hwnd)
             include_hwnd = win32gui.GetDlgItem(filter_hwnd, 0x7CE2)
             run_hwnd = win32gui.GetDlgItem(filter_hwnd, 0x7CF1)
