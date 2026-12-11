@@ -1840,8 +1840,48 @@ def main() -> int:
             time.sleep(0.05)
         if not (toolbar_state(marker_control[0], 0x7D00) & 0x01):
             raise AssertionError("re-enabling the marker in the second window did not update the first")
+        color_before = marker_swatch_color(other_marker[0], other_marker[1])
+        right_click_toolbar_button(other_marker[0], other_marker[1])
+        deadline = time.time() + 5
+        color_after = marker_swatch_color(other_marker[0], other_marker[1])
+        while time.time() < deadline and color_after == color_before:
+            time.sleep(0.05)
+            color_after = marker_swatch_color(other_marker[0], other_marker[1])
+        if color_after == color_before:
+            raise AssertionError("changing marker color in the second window had no effect")
+        window.set_focus()
+        deadline = time.time() + 5
+        first_color = marker_swatch_color(marker_control[0], marker_control[1])
+        while time.time() < deadline and first_color != color_after:
+            time.sleep(0.05)
+            first_color = marker_swatch_color(marker_control[0], marker_control[1])
+        if first_color != color_after:
+            raise AssertionError(f"marker color did not synchronize: first={first_color}, second={color_after}")
+        other_window.set_focus()
+        clear_marker = toolbar_button(other_window, 0x7D21)  # fixed-marker clear button
+        if clear_marker is None:
+            raise AssertionError("fixed-marker clear button was not found in the second window")
+        click_toolbar_button(clear_marker[0], clear_marker[1])
+        deadline = time.time() + 5
+        while time.time() < deadline and toolbar_button(window, 0x7D00) is not None:
+            time.sleep(0.05)
+        if toolbar_button(window, 0x7D00) is not None:
+            raise AssertionError("clearing a fixed marker did not remove it in the first window")
+        win32api.keybd_event(win32con.VK_CONTROL, 0, 0, 0)
+        try:
+            other_window.double_click_input(coords=(85, 92))
+        finally:
+            win32api.keybd_event(win32con.VK_CONTROL, 0, win32con.KEYEVENTF_KEYUP, 0)
+        deadline = time.time() + 5
+        marker_control = toolbar_button(window, 0x7D00)
+        while time.time() < deadline and marker_control is None:
+            time.sleep(0.05)
+            marker_control = toolbar_button(window, 0x7D00)
+        if marker_control is None:
+            raise AssertionError("newly added marker did not appear in the existing first window")
         record("fixed_marker_sync_across_editor_processes", new_window=True,
-               toggle_synchronized=True, highlight_pixel_delta=highlight_delta)
+               toggle_synchronized=True, color_synchronized=True, clear_synchronized=True,
+               added_to_existing_window=True, highlight_pixel_delta=highlight_delta)
         other_window.close()
         other_app.wait_for_process_exit(timeout=20)
         window.set_focus()
