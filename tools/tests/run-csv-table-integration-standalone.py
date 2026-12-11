@@ -6,6 +6,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[2]
 source = (ROOT / "sakura_core/window/CEditWnd.cpp").read_text(encoding="utf-8-sig")
 header = (ROOT / "sakura_core/window/CEditWnd.h").read_text(encoding="utf-8-sig")
+search_agent = (ROOT / "sakura_core/agent/CSearchAgent.cpp").read_text(encoding="utf-8-sig")
 
 
 def require(text: str, fragment: str, description: str) -> None:
@@ -38,6 +39,20 @@ require(source, "ListView_SubItemHitTest(m_hwndCSVTable, &hit)", "edit the subit
 require(source, "PostMessageW(GetHwnd(), WM_APP_CSV_BEGIN_CELL_EDIT", "defer cell editor creation until ListView focus handling completes")
 require(source, "PostMessageW(owner->GetHwnd(), WM_APP_CSV_FINISH_CELL_EDIT", "defer cell edit commit until focus handling completes")
 require(source, "reinterpret_cast<HWND>(wParam) == m_hwndCSVCellEdit", "ignore stale deferred cell edit commits")
+cell_edit_finish = source[source.index("void CEditWnd::FinishCSVCellEdit(bool commit)"):source.index("LRESULT CALLBACK CEditWnd::CSVTableProc")]
+require(cell_edit_finish, "const CLogicRange logicRange(logicFrom, logicTo);", "target the original CSV cell by logic range")
+require(cell_edit_finish, "Command_INSTEXT(false, patch.replacement.c_str()", "edit CSV source without visible editor coordinates")
+require(cell_edit_finish, "true, false, true, &logicRange", "use fast logic-range replacement in CSV view mode")
+require(cell_edit_finish, "view.GetSelectionInfo().CancelMouseSelecting();",
+        "clear stale hidden-view mouse selection before CSV source edits")
+require(search_agent, "if( bChangeOneLine && 0 < nInsLen && i == pArg->sDelRange.GetFrom().y )",
+        "insert replacement text for an empty logical range")
+require(search_agent, "tmp.AppendString(pLine, nWorkPos);\n\t\t\t\ttmp.AppendString(pInsData, nInsLen);\n\t\t\t\ttmp.AppendString(&pLine[nWorkPos], nAfterLen);",
+        "preserve source text around the empty field and its line ending")
+require(search_agent, "pArg->nInsSeq = CModifyVisitor().GetLineModifiedSeq(pCDocLine);",
+        "preserve undo sequence for pure insertion")
+if "GetCaret().MoveCursor(layoutRange.GetFrom(), false)" in cell_edit_finish:
+    raise SystemExit("CSV cell edits must not position the hidden text view caret through layout coordinates")
 require(source, "m_bCSVOperationsColumnsInitialized", "cache CSV column combo population between tab changes")
 refresh_dialog = source[source.index("void CEditWnd::RefreshCSVOperationsDialog()"):source.index("void CEditWnd::HandleCSVOperationsCommand(")]
 require(refresh_dialog, "CSV_OP_FILTER_COLUMN, CB_SETCURSEL", "refresh selected column without rebuilding its list")

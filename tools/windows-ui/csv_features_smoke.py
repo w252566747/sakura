@@ -7,6 +7,7 @@ import argparse
 import ctypes
 from ctypes import wintypes
 import json
+import os
 from pathlib import Path
 import statistics
 import time
@@ -45,6 +46,13 @@ WRITE_PROCESS_MEMORY.argtypes = [wintypes.HANDLE, ctypes.c_void_p, ctypes.c_void
 GET_OBJECT = GDI32.GetObjectW
 GET_OBJECT.argtypes = [wintypes.HANDLE, ctypes.c_int, ctypes.c_void_p]
 GET_OBJECT.restype = ctypes.c_int
+
+
+def control_text(hwnd: int) -> str:
+    """Read an EDIT control's text across processes using WM_GETTEXT."""
+    buffer = ctypes.create_unicode_buffer(4096)
+    SEND_MESSAGE(hwnd, 0x000D, len(buffer), ctypes.cast(buffer, ctypes.c_void_p).value)
+    return buffer.value
 
 
 class LOGFONTW(ctypes.Structure):
@@ -95,16 +103,19 @@ def main() -> int:
     fixture = args.output / "csv-feature-smoke.csv"
     row_count = 5000
     column_count = 10
-    rows = [["Name", "Value", *(f"Extra{column}" for column in range(3, column_count + 1))],
-            ["alpha", "1", *(f"a{column}" for column in range(3, column_count + 1))],
+    rows = [["", "Value", *(f"Extra{column}" for column in range(3, column_count + 1))],
+            ["", "1", *(f"a{column}" for column in range(3, column_count + 1))],
             ["beta", "2", *(f"b{column}" for column in range(3, column_count + 1))]]
     rows.extend([[f"row{index}", str(index),
                   *(f"value{column}_{index}" for column in range(3, column_count + 1))]
                  for index in range(3, row_count)])
-    fixture.write_bytes(("\r\n".join(",".join(row) for row in rows) + "\r\n").encode("utf-8"))
+    fixture_original = ("\r\n".join(",".join(row) for row in rows) + "\r\n").encode("utf-8")
+    fixture.write_bytes(fixture_original)
     app = None
     evidence: dict[str, object] = {"status": "failed"}
     try:
+        trace_path = args.output / "csv-cell-edit-trace.txt"
+        os.environ["SAKURA_CSV_CELL_EDIT_TRACE"] = str(trace_path.resolve())
         app = Application(backend="win32").start(f'"{args.exe.resolve()}" "{fixture}"', timeout=30)
         window = app.top_window()
         window.wait("visible enabled", timeout=45)
@@ -142,6 +153,51 @@ def main() -> int:
             raise AssertionError(f"CSV button did not open the {row_count}-row CSV table")
         hwnd = table.handle
         window.capture_as_image().save(args.output / "csv-feature-smoke-before.png")
+
+        # The first table cell starts empty. Type through the real EDIT control,
+        # commit with Enter, save, and verify the original source file receives it.
+        empty_cell = wintypes.RECT()
+        empty_cell.top = 0  # LVIR_BOUNDS
+        row_bounds = remote_rect(hwnd, 0x100E, 0, empty_cell)
+        first_column_width = int(SEND_MESSAGE(hwnd, 0x101D, 1, 0))
+        row_number_width = int(SEND_MESSAGE(hwnd, 0x101D, 0, 0))
+        cell_point = (row_number_width + first_column_width // 2,
+                      (row_bounds.top + row_bounds.bottom) // 2)
+        table.double_click_input(coords=cell_point)
+        deadline = time.time() + 5
+        edit_hwnd = 0
+        while time.time() < deadline:
+            edit_hwnd = win32gui.FindWindowEx(hwnd, 0, "Edit", None)
+            if edit_hwnd and win32gui.IsWindowVisible(edit_hwnd):
+                break
+            time.sleep(0.05)
+        if not edit_hwnd:
+            raise AssertionError("Double-clicking the empty CSV field did not open its editor")
+        cell_edit = app.window(handle=edit_hwnd)
+        # The double-click should leave the newly created EDIT focused. Do not
+        # steal and restore focus here: WM_KILLFOCUS intentionally commits edits.
+        SEND_MESSAGE(edit_hwnd, 0x00B1, 0, -1)  # EM_SETSEL: select the initially empty field
+        cell_edit.type_keys("empty-cell-edited", pause=0.02)
+        typed_value = control_text(edit_hwnd)
+        if typed_value != "empty-cell-edited":
+            trace = trace_path.read_text(encoding="utf-16-le") if trace_path.exists() else "<no trace>"
+            raise AssertionError(
+                "Keyboard input was not retained in the empty CSV cell editor: "
+                f"text={typed_value!r}, visible={win32gui.IsWindowVisible(edit_hwnd)}, "
+                f"foreground={win32gui.GetForegroundWindow()}, trace={trace!r}"
+            )
+        # Commit with Enter through the CSV editor's real key handler.
+        win32gui.SendMessage(edit_hwnd, 0x0100, 0x0D, 0)  # WM_KEYDOWN / VK_RETURN
+        deadline = time.time() + 3
+        while time.time() < deadline and win32gui.IsWindow(edit_hwnd):
+            time.sleep(0.05)
+        if win32gui.IsWindow(edit_hwnd):
+            raise AssertionError("Leaving the empty CSV cell did not finish its edit session")
+        try:
+            status_texts = window.child_window(class_name="msctls_statusbar32").wrapper_object().texts()
+        except Exception as error:
+            status_texts = [f"status bar unavailable: {error}"]
+        evidence["cell_edit_status_after_enter"] = status_texts
 
         def cell_rect(row: int, subitem: int) -> wintypes.RECT:
             row_query = wintypes.RECT()
@@ -218,8 +274,41 @@ def main() -> int:
             raise AssertionError(f"full visible CSV repaint took too long: {repaint_times_ms}")
 
         window.capture_as_image().save(args.output / "csv-feature-smoke.png")
+        toolbar.button(button_index).click()
+        deadline = time.time() + 5
+        while time.time() < deadline and win32gui.IsWindowVisible(hwnd):
+            time.sleep(0.05)
+        if win32gui.IsWindowVisible(hwnd):
+            raise AssertionError("CSV table did not close before saving the edited empty cell")
+        window.set_focus()
+        window.type_keys("^s")
+        expected_saved_lines = (
+            "empty-cell-edited,Value,Extra3",
+            "empty-cell-edited,1,a3",
+        )
+        deadline = time.time() + 10
+        saved_bytes = fixture.read_bytes()
+        saved_lines = saved_bytes.decode("utf-8-sig").splitlines()
+        while time.time() < deadline and not any(
+            saved_lines[index].startswith(expected_saved_lines[index])
+            for index in range(min(2, len(saved_lines)))
+        ):
+            time.sleep(0.1)
+            saved_bytes = fixture.read_bytes()
+            saved_lines = saved_bytes.decode("utf-8-sig").splitlines()
+        if not any(
+            saved_lines[index].startswith(expected_saved_lines[index])
+            for index in range(min(2, len(saved_lines)))
+        ):
+            trace = trace_path.read_text(encoding="utf-16-le") if trace_path.exists() else "<no trace>"
+            raise AssertionError(
+                "Editing and saving an empty CSV cell did not update the source file: "
+                f"actual_lines={saved_lines[:2]!r}, expected_prefixes={expected_saved_lines!r}, "
+                f"status_after_enter={status_texts!r}, trace={trace!r}"
+            )
         evidence = {
             "status": "passed",
+            "empty_cell_typed_and_saved": True,
             "rows": int(SEND_MESSAGE(hwnd, 0x1004, 0, 0)),
             "columns": column_count,
             "odd_column_rgb": odd_column,

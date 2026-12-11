@@ -153,6 +153,29 @@ static std::size_t GetRealtimeFilterContextRows(HWND combo)
 namespace {
 constexpr wchar_t CSV_OPERATIONS_WINDOW_CLASS[] = L"SakuraCsvOperationsWindow";
 constexpr wchar_t CSV_OPERATIONS_TAB_FONT_PROPERTY[] = L"SakuraCsvOperationsTabFont";
+
+void TraceCSVCellEdit(const wchar_t* stage, int row, int column, std::size_t valueLength,
+	std::uint64_t documentVersion) noexcept
+{
+	wchar_t path[32768]{};
+	const DWORD pathLength = ::GetEnvironmentVariableW(L"SAKURA_CSV_CELL_EDIT_TRACE", path,
+		static_cast<DWORD>(std::size(path)));
+	if (pathLength == 0 || pathLength >= std::size(path)) return;
+	HANDLE file = ::CreateFileW(path, FILE_APPEND_DATA, FILE_SHARE_READ | FILE_SHARE_WRITE,
+		nullptr, OPEN_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
+	if (file == INVALID_HANDLE_VALUE) return;
+	wchar_t line[256]{};
+	const int length = _snwprintf_s(line, std::size(line), _TRUNCATE,
+		L"%ls row=%d column=%d value_chars=%llu version=%llu\r\n", stage, row, column,
+		static_cast<unsigned long long>(valueLength),
+		static_cast<unsigned long long>(documentVersion));
+	if (length > 0) {
+		DWORD written = 0;
+		::WriteFile(file, line, static_cast<DWORD>(length * sizeof(wchar_t)), &written, nullptr);
+	}
+	::CloseHandle(file);
+}
+
 enum CSVOperationsControl : int {
 	CSV_OP_TABS = 0x7D20,
 	CSV_OP_TABLE_TOGGLE, CSV_OP_TABLE_STATUS,
@@ -3088,8 +3111,8 @@ void CEditWnd::BeginCSVCellEdit(int row, int column)
 		::GetClientRect(m_hwndCSVTable, &client);
 		rect.bottom = std::min<LONG>(rect.bottom + DpiScaleY(80), client.bottom);
 	}
-	DWORD editStyle = WS_CHILD | WS_VISIBLE | WS_BORDER | ES_AUTOHSCROLL;
-	if (multiline) editStyle = WS_CHILD | WS_VISIBLE | WS_BORDER | ES_MULTILINE | ES_AUTOVSCROLL | ES_WANTRETURN | WS_VSCROLL;
+	DWORD editStyle = WS_CHILD | WS_VISIBLE | WS_TABSTOP | WS_BORDER | ES_AUTOHSCROLL;
+	if (multiline) editStyle = WS_CHILD | WS_VISIBLE | WS_TABSTOP | WS_BORDER | ES_MULTILINE | ES_AUTOVSCROLL | ES_WANTRETURN | WS_VSCROLL;
 	HWND edit = ::CreateWindowExW(0, L"EDIT", value.c_str(), editStyle,
 		rect.left, rect.top, std::max<LONG>(1, rect.right - rect.left), std::max<LONG>(1, rect.bottom - rect.top),
 		m_hwndCSVTable, nullptr, CEditApp::getInstance()->GetAppInstance(), nullptr);
@@ -3128,6 +3151,8 @@ void CEditWnd::FinishCSVCellEdit(bool commit)
 			SendStatusMessage(L"セル編集結果を確保できませんでした。変更を取り消しました。");
 		}
 	}
+	TraceCSVCellEdit(commit ? L"finish-commit" : L"finish-cancel", row, column, value.size(),
+		GetDocument() ? GetDocument()->m_uCurlSyntaxVersion : 0);
 	::RemoveWindowSubclass(edit, &CEditWnd::CSVCellEditProc, 1);
 	m_hwndCSVCellEdit = nullptr;
 	m_nCSVEditingRow = m_nCSVEditingColumn = -1;
@@ -3141,27 +3166,38 @@ void CEditWnd::FinishCSVCellEdit(bool commit)
 				SendStatusMessage(L"表示中のセル位置が古いため、編集を適用しませんでした。");
 			} else {
 				const std::wstring oldValue = m_csvTableModel->CellSourceText(dataRow, dataColumn);
+				TraceCSVCellEdit(oldValue.empty() ? L"old-empty" : L"old-nonempty", row, column,
+					oldValue.size(), GetDocument()->m_uCurlSyntaxVersion);
 				if (value != oldValue) {
 					const auto patch = m_csvTableModel->PrepareCellSourceEdit(dataRow, dataColumn, value);
 					CLogicPoint logicFrom, logicTo;
+					TraceCSVCellEdit(patch.valid ? L"patch-valid" : L"patch-invalid", row, column,
+						patch.replacement.size(), GetDocument()->m_uCurlSyntaxVersion);
 					if (patch.valid && patch.replacement.size() <= static_cast<std::size_t>(std::numeric_limits<int>::max()) &&
 						CSVOffsetToLogicPoint(patch.begin, &logicFrom) &&
 						CSVOffsetToLogicPoint(patch.begin + patch.deleteLength, &logicTo)) {
-						CLayoutRange layoutRange;
-						GetDocument()->m_cLayoutMgr.LogicToLayout(CLogicRange(logicFrom, logicTo), &layoutRange);
 						CEditView& view = GetActiveView();
-						view.GetCaret().MoveCursor(layoutRange.GetFrom(), false);
-						view.GetSelectionInfo().DisableSelectArea(false);
-						if (logicFrom != logicTo) view.GetSelectionInfo().SetSelectArea(layoutRange);
+						const CLogicRange logicRange(logicFrom, logicTo);
 						const std::uint64_t versionBeforeEdit = GetDocument()->m_uCurlSyntaxVersion;
+						// CSV mode hides the text view; discard any mouse-selection state
+						// left behind there before applying this explicit source range.
+						view.GetSelectionInfo().DisableSelectArea(false);
+						view.GetSelectionInfo().CancelMouseSelecting();
+						TraceCSVCellEdit(L"before-command", row, column, patch.replacement.size(), versionBeforeEdit);
 						m_bCSVFastTableEditInProgress = true;
-						view.GetCommander().HandleCommand(F_INSTEXT_W, true,
-							reinterpret_cast<LPARAM>(patch.replacement.c_str()),
-							static_cast<LPARAM>(patch.replacement.size()), TRUE, 0);
+						// The text view is hidden in CSV mode, so its layout coordinates
+						// can be stale or have zero width. Replace by the source logic range.
+						view.GetCommander().Command_INSTEXT(false, patch.replacement.c_str(),
+							static_cast<ptrdiff_t>(patch.replacement.size()), true, false, true, &logicRange);
 						m_bCSVFastTableEditInProgress = false;
+						TraceCSVCellEdit(GetDocument()->m_uCurlSyntaxVersion != versionBeforeEdit
+							? L"after-command-changed" : L"after-command-unchanged", row, column,
+							patch.replacement.size(), GetDocument()->m_uCurlSyntaxVersion);
 						if (GetDocument()->m_uCurlSyntaxVersion != versionBeforeEdit) {
 							m_nCSVSortPendingSourceRow = static_cast<int>(dataRow);
 							ScheduleCSVTablePatchedSnapshot(patch, dataRow, dataColumn, value);
+						} else {
+							SendStatusMessage(L"CSV セルの変更が文書に反映されませんでした。");
 						}
 					} else {
 						SendStatusMessage(L"セルの原文範囲を特定できないため、編集を適用しませんでした。");
