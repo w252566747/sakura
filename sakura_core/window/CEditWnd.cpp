@@ -5047,7 +5047,8 @@ LRESULT CEditWnd::DispatchEvent(
 	CTypeConfig			cTypeNew;
 
 	// Add Start 2026-12-11 Codex: Expose marker state only to explicitly enabled GUI diagnostics.
-	if (uMsg == ::RegisterWindowMessageW(L"SakuraEditor.FixedWordMarker.TestColor.v1")) {
+	static const UINT markerTestColorMessage = ::RegisterWindowMessageW(L"SakuraEditor.FixedWordMarker.TestColor.v1");
+	if (uMsg == markerTestColorMessage) {
 		wchar_t enabled[2]{};
 		if (::GetEnvironmentVariableW(L"SAKURA_MARKER_TEST_INSPECT", enabled, 2) != 1 || enabled[0] != L'1') return 0;
 		const auto& entries = CWordMarker::Instance().Entries();

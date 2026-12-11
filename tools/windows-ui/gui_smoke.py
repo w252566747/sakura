@@ -1881,11 +1881,25 @@ def main() -> int:
             time.sleep(0.05)
         if toolbar_button(window, 0x7D00) is not None:
             raise AssertionError("clearing a fixed marker did not remove it in the first window")
-        win32api.keybd_event(win32con.VK_CONTROL, 0, 0, 0)
-        try:
-            other_window.double_click_input(coords=(85, 92))
-        finally:
-            win32api.keybd_event(win32con.VK_CONTROL, 0, win32con.KEYEVENTF_KEYUP, 0)
+        # Add via the actual context menu; Ctrl+double-click depends on the
+        # user's mouse bindings and is not a reliable marker-add command.
+        other_window.double_click_input(coords=(85, 92))
+        other_window.right_click_input(coords=(85, 92))
+        deadline = time.time() + 5
+        popup = 0
+        while time.time() < deadline:
+            popup = win32gui.FindWindow("#32768", None)
+            if popup and win32gui.IsWindowVisible(popup):
+                break
+            time.sleep(0.05)
+        if not popup or not win32gui.IsWindowVisible(popup):
+            raise AssertionError("second editor did not open the marker context menu")
+        popup_menu = int(win32gui.SendMessage(popup, 0x01E1, 0, 0))
+        add_marker_index = next((i for i in range(win32gui.GetMenuItemCount(popup_menu))
+                                 if menu_item_text(popup_menu, i) == "選択語を固定マーカーに追加"), -1)
+        if add_marker_index < 0:
+            raise AssertionError("marker-add command missing in second editor")
+        click_menu_position(other_window.handle, popup_menu, add_marker_index)
         deadline = time.time() + 5
         marker_control = toolbar_button(window, 0x7D00)
         while time.time() < deadline and marker_control is None:
