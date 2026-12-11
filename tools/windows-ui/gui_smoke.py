@@ -1923,6 +1923,11 @@ def main() -> int:
             win32clipboard.CloseClipboard()
         win32gui.SendMessage(other_window.handle, win32con.WM_COMMAND, 30602, 0)  # F_COPY current selection.
         selected_after_partial_search = clipboard_text()
+        if selected_after_partial_search != partial_search:
+            raise AssertionError(
+                "Enter search did not select exactly the next matching substring: "
+                f"query={partial_search!r}, selected={selected_after_partial_search!r}"
+            )
         inspect_marker_color = win32gui.RegisterWindowMessage("SakuraEditor.FixedWordMarker.TestColor.v1")
         stored_marker_color_after_search = int(win32gui.SendMessage(other_window.handle, inspect_marker_color, 0, 0)) & 0xFFFFFFFF
         marker_swatch_after_search = marker_swatch_color(other_marker[0], other_marker[1])

@@ -5083,6 +5083,10 @@ void CEditWnd::MessageLoop( void )
 				view.m_strCurSearchKey.assign(selected.GetStringPtr(),
 					static_cast<std::size_t>(selected.GetStringLength()));
 				view.m_bCurSearchUpdate = true;
+				// This Enter shortcut searches the selected literal. Clear the selection
+				// lock first so SEARCH_NEXT starts after the current selection instead
+				// of extending its anchor through the next match.
+				view.GetSelectionInfo().m_bSelectingLock = false;
 				const BOOL previousSearchAll = GetDllShareData().m_Common.m_sSearch.m_bSearchAll;
 				GetDllShareData().m_Common.m_sSearch.m_bSearchAll = TRUE;
 				view.GetCommander().HandleCommand(F_SEARCH_NEXT, true, 0, 0, 0, 0);
