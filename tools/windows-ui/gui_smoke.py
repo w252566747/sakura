@@ -128,6 +128,9 @@ def main() -> int:
     parser.add_argument("--output", required=True, type=Path)
     parser.add_argument("--bracket-only", action="store_true", help="run only the repeated bracket-frame GUI regression")
     args = parser.parse_args()
+    # Add Start 2026-12-11 Codex: Enable process-local marker diagnostics for this isolated GUI test.
+    os.environ["SAKURA_MARKER_TEST_INSPECT"] = "1"
+    # Add End 2026-12-11 Codex
 
     exe = args.exe.resolve()
     output = args.output.resolve()
@@ -1856,7 +1859,12 @@ def main() -> int:
             time.sleep(0.05)
             first_color = marker_swatch_color(marker_control[0], marker_control[1])
         if first_color != color_after:
-            raise AssertionError(f"marker color did not synchronize: first={first_color}, second={color_after}")
+            inspect = win32gui.RegisterWindowMessage("SakuraEditor.FixedWordMarker.TestColor.v1")
+            first_value = int(win32gui.SendMessage(window.handle, inspect, 0, 0)) & 0xFFFFFFFF
+            second_value = int(win32gui.SendMessage(other_window.handle, inspect, 0, 0)) & 0xFFFFFFFF
+            raise AssertionError(f"marker color did not synchronize: first={first_color}, second={color_after}, "
+                                 f"first_value={first_value:#x}, second_value={second_value:#x}, "
+                                 f"foreground={win32gui.GetForegroundWindow():#x}, first_hwnd={window.handle:#x}")
         other_window.set_focus()
         clear_marker = toolbar_button(other_window, 0x7D21)  # fixed-marker clear button
         if clear_marker is None:
