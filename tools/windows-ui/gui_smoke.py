@@ -135,6 +135,7 @@ def main() -> int:
     exe = args.exe.resolve()
     output = args.output.resolve()
     output.mkdir(parents=True, exist_ok=True)
+    os.environ["SAKURA_SEARCH_ENTER_TRACE"] = str(output / "selected-enter-trace.log")
     sample = output / "gui-smoke.txt"
     original_text = "\r\n".join(
         [f"GUI_SMOKE_BASELINE line {line:02d}" for line in range(1, 9)]
