@@ -1871,7 +1871,11 @@ def main() -> int:
         win32gui.SendMessage(other_window.handle, win32con.WM_COMMAND, 30602, 0)  # F_COPY
         searched_text = wait_clipboard_text("unrelated-search-term", timeout=5)
         if searched_text != "unrelated-search-term":
-            raise AssertionError(f"Enter did not search the selected text: {searched_text!r}")
+            trace_path = output / "selected-enter-trace.log"
+            trace = trace_path.read_text(encoding="utf-16le", errors="replace") if trace_path.exists() else "<no Enter message trace>"
+            raise AssertionError(
+                f"Enter did not search the selected text: {searched_text!r}; message trace={trace!r}"
+            )
         other_after_search = other_window.capture_as_image().convert("RGB")
         marker_region_after_search = other_after_search.crop((28, 88, 205, 108))
         marker_pixels_after_search = sum(
