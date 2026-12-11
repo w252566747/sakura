@@ -602,9 +602,27 @@ void CEditView::UpdateScrollBarMarkerTooltip(int x, int y)
 	::SendMessageW(m_hwndScrollBarMarkerTooltip, TTM_UPDATETIPTEXTW, 0, reinterpret_cast<LPARAM>(&tool));
 	POINT screen{ x, y };
 	::ClientToScreen(m_hwndVScrollBar, &screen);
-	::SendMessageW(m_hwndScrollBarMarkerTooltip, TTM_TRACKPOSITION, 0,
-		MAKELONG(screen.x + DpiScaleX(12), screen.y + DpiScaleY(18)));
+	int tipX = screen.x + DpiScaleX(12);
+	int tipY = screen.y + DpiScaleY(18);
+	::SendMessageW(m_hwndScrollBarMarkerTooltip, TTM_TRACKPOSITION, 0, MAKELONG(tipX, tipY));
 	::SendMessageW(m_hwndScrollBarMarkerTooltip, TTM_TRACKACTIVATE, TRUE, reinterpret_cast<LPARAM>(&tool));
+	RECT tipRect{};
+	MONITORINFO monitorInfo{};
+	monitorInfo.cbSize = sizeof(monitorInfo);
+	const HMONITOR monitor = ::MonitorFromPoint(screen, MONITOR_DEFAULTTONEAREST);
+	if (monitor && ::GetMonitorInfoW(monitor, &monitorInfo)
+		&& ::GetWindowRect(m_hwndScrollBarMarkerTooltip, &tipRect)) {
+		const int tipWidth = tipRect.right - tipRect.left;
+		const int tipHeight = tipRect.bottom - tipRect.top;
+		const RECT& workArea = monitorInfo.rcWork;
+		if (tipX + tipWidth > workArea.right) tipX = screen.x - tipWidth - DpiScaleX(12);
+		if (tipX + tipWidth > workArea.right) tipX = workArea.right - tipWidth;
+		if (tipX < workArea.left) tipX = workArea.left;
+		if (tipY + tipHeight > workArea.bottom) tipY = screen.y - tipHeight - DpiScaleY(8);
+		if (tipY + tipHeight > workArea.bottom) tipY = workArea.bottom - tipHeight;
+		if (tipY < workArea.top) tipY = workArea.top;
+		::SendMessageW(m_hwndScrollBarMarkerTooltip, TTM_TRACKPOSITION, 0, MAKELONG(tipX, tipY));
+	}
 }
 
 LRESULT CALLBACK CEditView::ScrollBarMarkerSubclassProc(HWND hwnd, UINT message, WPARAM wParam, LPARAM lParam, UINT_PTR subclassId, DWORD_PTR refData)

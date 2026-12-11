@@ -12,6 +12,14 @@ def check_diagnostic_cache_invalidation() -> None:
     document_header = (ROOT / "sakura_core/doc/CEditDoc.h").read_text(encoding="utf-8-sig")
     edit_window = (ROOT / "sakura_core/window/CEditWnd.cpp").read_text(encoding="utf-8-sig")
     scroll_view = (ROOT / "sakura_core/view/CEditView_Scroll.cpp").read_text(encoding="utf-8-sig")
+    tooltip = scroll_view.split("void CEditView::UpdateScrollBarMarkerTooltip(int x, int y)", 1)[1].split(
+        "LRESULT CALLBACK CEditView::ScrollBarMarkerSubclassProc", 1
+    )[0]
+    assert "MonitorFromPoint(screen, MONITOR_DEFAULTTONEAREST)" in tooltip
+    assert "GetMonitorInfoW(monitor, &monitorInfo)" in tooltip
+    assert "GetWindowRect(m_hwndScrollBarMarkerTooltip, &tipRect)" in tooltip
+    assert "tipX + tipWidth > workArea.right" in tooltip
+    assert "tipY + tipHeight > workArea.bottom" in tooltip
     assert "m_uCurlSyntaxDiagnosticsGeneration" in document_header
     assert edit_window.count("++document->m_uCurlSyntaxDiagnosticsGeneration;") == 3
     assert "mix(m_pcEditDoc->m_uCurlSyntaxDiagnosticsGeneration);" in scroll_view

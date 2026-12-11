@@ -197,15 +197,35 @@ def main() -> int:
     hovered = ImageGrab.grab().convert("RGB")
     hovered.save(output / "scrollbar-marker-tooltip.png")
     tooltip_delta = sum(ImageStat.Stat(ImageChops.difference(before_hover, hovered)).sum)
-    tooltips: list[int] = []
-    win32gui.EnumWindows(lambda hwnd, _ctx: tooltips.append(hwnd)
-                         if win32gui.GetClassName(hwnd) == "tooltips_class32"
-                         and win32gui.IsWindowVisible(hwnd) else True, None)
+    tooltips: list[tuple[int, tuple[int, int, int, int]]] = []
+
+    def collect_marker_tooltip(hwnd: int, _context: object) -> bool:
+        if (win32gui.GetClassName(hwnd) == "tooltips_class32"
+                and win32gui.IsWindowVisible(hwnd)
+                and win32gui.GetWindow(hwnd, win32con.GW_OWNER) == view):
+            tooltips.append((hwnd, win32gui.GetWindowRect(hwnd)))
+        return True
+
+    win32gui.EnumWindows(collect_marker_tooltip, None)
     if not tooltips:
-        raise AssertionError("hovering the bookmark overview tick did not display tooltip pixels")
-    tooltip_rect = win32gui.GetWindowRect(tooltips[0])
-    if tooltip_rect[2] <= tooltip_rect[0] or tooltip_rect[3] <= tooltip_rect[1]:
+        raise AssertionError("hovering a bookmark tick did not activate this editor's scrollbar tooltip")
+    tooltip_hwnd, tooltip_rect = tooltips[0]
+    if (tooltip_rect[2] <= tooltip_rect[0] or tooltip_rect[3] <= tooltip_rect[1]
+            or tooltip_rect[0] < 0 or tooltip_rect[1] < 0
+            or tooltip_rect[2] > hovered.width or tooltip_rect[3] > hovered.height):
         raise AssertionError(f"scrollbar marker tooltip has no visible rectangle: {tooltip_rect!r}")
+    near_horizontal = min(abs(tooltip_rect[0] - target_screen[0]),
+                          abs(tooltip_rect[2] - target_screen[0]))
+    near_vertical = min(abs(tooltip_rect[1] - target_screen[1]),
+                        abs(tooltip_rect[3] - target_screen[1]))
+    tooltip_image = hovered.crop(tooltip_rect)
+    tooltip_text_pixels = sum(1 for red, green, blue in tooltip_image.getdata()
+                              if max(red, green, blue) < 160)
+    if near_horizontal > 60 or near_vertical > 60 or tooltip_text_pixels < 8:
+        raise AssertionError(
+            "scrollbar tooltip is not visibly rendered beside its marker: "
+            f"{tooltip_rect=}, {target_screen=}, {tooltip_text_pixels=}, {tooltip_delta=}"
+        )
     before_position = scroll_position(scrollbar)
     mouse.click(button="left", coords=target_screen)
     deadline = time.time() + 5
@@ -225,6 +245,9 @@ def main() -> int:
         "marker_paint_pixel_delta": marker_paint_delta,
         "hidden_category_pixel_delta": hidden_delta,
         "hover_tooltip_screen_pixel_delta": tooltip_delta,
+        "hover_tooltip_rect": tooltip_rect,
+        "hover_tooltip_text_pixels": tooltip_text_pixels,
+        "hover_tooltip_owner_is_editor_view": win32gui.GetWindow(tooltip_hwnd, win32con.GW_OWNER) == view,
         "navigation_scroll_position_before": before_position,
         "navigation_scroll_position_after": after_position,
         "category": "ブックマーク",

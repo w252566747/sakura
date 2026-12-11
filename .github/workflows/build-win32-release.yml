@@ -20,6 +20,7 @@ concurrency:
   cancel-in-progress: true
 
 permissions:
+  actions: read
   contents: read
   packages: read
 
@@ -109,6 +110,18 @@ jobs:
         run: build-sln.bat Win32 Release
         shell: cmd
 
+      - name: Download previous Win32 EXE for compatibility regression
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          gh run download 48694249368 --repo $env:CI_REPO_NAME `
+              --name SakuraEditor-Win32-Release-EXE `
+              --dir test-output/previous-win32
+          if ($LASTEXITCODE -ne 0) {
+              throw "Failed to download the previous Win32 Release EXE."
+          }
+        shell: pwsh
+
       - name: Set up Python for GUI tests
         uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
@@ -166,6 +179,9 @@ jobs:
       - name: Verify scrollbar marker rendering and navigation
         run: python tools/windows-ui/scrollbar_marker_smoke.py --exe Win32/Release/sakura.exe --output test-output/scrollbar-marker-gui
 
+      - name: Verify parallel old and new EXE compatibility
+        run: python tools/windows-ui/parallel_version_compat_smoke.py --current-exe Win32/Release/sakura.exe --previous-exe test-output/previous-win32/sakura.exe --output test-output/compatibility-gui
+
       - name: Analyze Sakura crash dump
         if: always()
         run: |
@@ -195,6 +211,7 @@ jobs:
             test-output/bracket-gui/
             test-output/csv-gui/
             test-output/scrollbar-marker-gui/
+            test-output/compatibility-gui/
             test-output/crash-dumps/
           if-no-files-found: warn
 
