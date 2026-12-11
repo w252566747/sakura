@@ -359,7 +359,7 @@ def main() -> int:
         # The row-number gutter is the same native hit target already verified
         # above for full-row selection and copy.
         table.click_input(coords=insert_row_point)
-        row_state = int(SEND_MESSAGE(hwnd, 0x102C, 1, 0))  # LVM_GETITEMSTATE / LVIS_SELECTED
+        row_state = int(SEND_MESSAGE(hwnd, 0x102C, 1, 0x0002))  # LVM_GETITEMSTATE / LVIS_SELECTED
         if not row_state & 0x0002:
             raise AssertionError(f"CSV insertion target row was not selected before its context menu: {row_state:#x}")
         table.right_click_input(coords=insert_row_point)
