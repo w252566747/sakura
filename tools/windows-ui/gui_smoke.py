@@ -1905,27 +1905,35 @@ def main() -> int:
         finally:
             win32clipboard.CloseClipboard()
         win32gui.SendMessage(other_window.handle, win32con.WM_COMMAND, 30602, 0)  # F_COPY
-        partial_search = wait_clipboard_text("SMOKE", timeout=5)
-        if partial_search != "SMOKE":
-            raise AssertionError(f"could not select the marker substring for the regression: {partial_search!r}")
+        partial_search = wait_clipboard_text("GUI-SMOKE-HYPHEN", timeout=5)
+        marker_word = "GUI-SMOKE-HYPHEN"
+        if not partial_search or partial_search == marker_word or partial_search not in marker_word:
+            raise AssertionError(
+                f"selection was not a distinct substring of the fixed Marker word: {partial_search!r}"
+            )
         other_window.type_keys("{ENTER}")
         time.sleep(0.5)
         after_partial_search = other_window.capture_as_image().convert("RGB")
         marker_region_after_partial = after_partial_search.crop((28, 88, 165, 108))
+        marker_region_before_partial = other_marked.crop((28, 88, 165, 108))
+        marker_pixels_before_partial = sum(
+            1 for pixel in marker_region_before_partial.getdata()
+            if max(abs(pixel[channel] - marker_color_before_search[channel]) for channel in range(3)) <= 8
+        )
         marker_pixels_after_partial = sum(
             1 for pixel in marker_region_after_partial.getdata()
             if max(abs(pixel[channel] - marker_color_before_search[channel]) for channel in range(3)) <= 8
         )
-        if marker_pixels_after_partial < max(4, marker_pixels_before_search // 3):
+        if marker_pixels_after_partial < max(4, marker_pixels_before_partial * 3 // 4):
             after_partial_search.save(output / "fixed-marker-after-partial-search.png")
             raise AssertionError(
                 "searching a different substring hid the fixed Marker background: "
-                f"query={partial_search!r}, marker_pixels_before={marker_pixels_before_search}, "
+                f"query={partial_search!r}, marker_pixels_before={marker_pixels_before_partial}, "
                 f"marker_pixels_after={marker_pixels_after_partial}"
             )
         record("partial_different_search_preserves_full_marker_color",
-               marker_word="GUI-SMOKE-HYPHEN", selected_search=partial_search,
-               marker_pixels_before=marker_pixels_before_search,
+               marker_word=marker_word, selected_search=partial_search,
+               marker_pixels_before=marker_pixels_before_partial,
                marker_pixels_after=marker_pixels_after_partial)
         other_window.set_focus()
         win32gui.SetForegroundWindow(other_window.handle)
