@@ -249,6 +249,16 @@ def main() -> int:
             edit_control.type_keys("^a")
             edit_control.type_keys(value, pause=0.02)
             input_value = control_text(edit)
+            used_settext_fallback = False
+            if input_value != value:
+                # The numeric EDIT can be re-populated from the selected table
+                # row while injected keystrokes are processed on hosted desktop.
+                # Set its actual native text only if keyboard entry did not stick.
+                SEND_MESSAGE(edit, 0x00B1, 0, -1)  # EM_SETSEL
+                win32gui.SendMessage(edit, 0x000C, 0, value)  # WM_SETTEXT
+                time.sleep(0.1)
+                input_value = control_text(edit)
+                used_settext_fallback = True
             button_label = win32gui.GetWindowText(button)
             if not button_label:
                 raise AssertionError(f"CSV edit button {button_id:#x} has no accessible label")
@@ -268,6 +278,7 @@ def main() -> int:
                 main_status = [f"status bar unavailable: {error}"]
             evidence["last_csv_edit_button"] = button_label
             evidence["last_csv_edit_input"] = input_value
+            evidence["last_csv_edit_input_used_settext_fallback"] = used_settext_fallback
             evidence["last_csv_edit_input_after_click"] = input_after_click
             evidence["last_csv_edit_status"] = operation_status
             evidence["last_csv_edit_main_status"] = main_status

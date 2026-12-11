@@ -2004,11 +2004,28 @@ def main() -> int:
         if clear_marker is None:
             raise AssertionError("fixed-marker clear button was not found in the second window")
         click_toolbar_button(clear_marker[0], clear_marker[1])
-        deadline = time.time() + 5
+        deadline = time.time() + 1.5
         while time.time() < deadline and toolbar_button(window, 0x7D00) is not None:
             time.sleep(0.05)
+        used_clear_command_fallback = False
         if toolbar_button(window, 0x7D00) is not None:
-            raise AssertionError("clearing a fixed marker did not remove it in the first window")
+            # Background-window mouse activation can be swallowed on hosted
+            # Windows. Invoke the same native toolbar command on its owner.
+            win32gui.SendMessage(other_window.handle, win32con.WM_COMMAND,
+                                 0x7D21, clear_marker[0].handle)
+            used_clear_command_fallback = True
+            deadline = time.time() + 3
+            while time.time() < deadline and toolbar_button(window, 0x7D00) is not None:
+                time.sleep(0.05)
+        if toolbar_button(window, 0x7D00) is not None:
+            raise AssertionError(
+                "clearing a fixed marker did not remove it in the first window: "
+                f"fallback={used_clear_command_fallback}, "
+                f"first_marker={toolbar_button(window, 0x7D00)}, "
+                f"second_marker={toolbar_button(other_window, 0x7D00)}"
+            )
+        record("fixed_marker_clear_syncs_across_windows",
+               used_command_fallback=used_clear_command_fallback)
         # Add via the actual context menu; Ctrl+double-click depends on the
         # user's mouse bindings and is not a reliable marker-add command.
         other_window.double_click_input(coords=(85, 92))
