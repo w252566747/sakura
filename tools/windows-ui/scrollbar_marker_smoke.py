@@ -66,6 +66,25 @@ def choose_menu_item(owner: int, menu: int, index: int) -> None:
                                         (rect.top + rect.bottom) // 2))
 
 
+def virtual_desktop_origin() -> tuple[int, int]:
+    return (win32api.GetSystemMetrics(win32con.SM_XVIRTUALSCREEN),
+            win32api.GetSystemMetrics(win32con.SM_YVIRTUALSCREEN))
+
+
+def capture_virtual_desktop():
+    return ImageGrab.grab(all_screens=True)
+
+
+def screen_rect_in_capture(rect: tuple[int, int, int, int]) -> tuple[int, int, int, int]:
+    origin_x, origin_y = virtual_desktop_origin()
+    left, top, right, bottom = rect
+    return (left - origin_x, top - origin_y, right - origin_x, bottom - origin_y)
+
+
+def capture_screen_rect(rect: tuple[int, int, int, int]):
+    return capture_virtual_desktop().crop(screen_rect_in_capture(rect))
+
+
 def main() -> int:
     parser = argparse.ArgumentParser()
     parser.add_argument("--exe", required=True, type=Path)
@@ -113,7 +132,7 @@ def main() -> int:
                * (win32gui.GetWindowRect(h)[3] - win32gui.GetWindowRect(h)[1]))
     scrollbar = max(scrollbars, key=lambda h: win32gui.GetWindowRect(h)[3] - win32gui.GetWindowRect(h)[1])
     scroll_rect = win32gui.GetWindowRect(scrollbar)
-    baseline = ImageGrab.grab().crop(scroll_rect).convert("RGB")
+    baseline = capture_screen_rect(scroll_rect).convert("RGB")
 
     editor = app.window(handle=view)
     editor.set_focus()
@@ -129,7 +148,7 @@ def main() -> int:
     deadline = time.time() + 8
     while time.time() < deadline:
         time.sleep(0.2)
-        marked = ImageGrab.grab().crop(win32gui.GetWindowRect(scrollbar)).convert("RGB")
+        marked = capture_screen_rect(win32gui.GetWindowRect(scrollbar)).convert("RGB")
         if sum(ImageStat.Stat(ImageChops.difference(baseline, marked)).sum) > 40:
             break
     marker_paint_delta = sum(ImageStat.Stat(ImageChops.difference(baseline, marked)).sum)
@@ -157,7 +176,7 @@ def main() -> int:
         raise AssertionError("scrollbar marker menu is missing the bookmark category")
     choose_menu_item(view, menu, bookmark_index)
     time.sleep(0.4)
-    hidden = ImageGrab.grab().crop(win32gui.GetWindowRect(scrollbar)).convert("RGB")
+    hidden = capture_screen_rect(win32gui.GetWindowRect(scrollbar)).convert("RGB")
     hidden_delta = sum(ImageStat.Stat(ImageChops.difference(marked, hidden)).sum)
     hidden.save(output / "scrollbar-bookmark-markers-hidden.png")
     if hidden_delta <= 40:
@@ -191,10 +210,10 @@ def main() -> int:
     track_height = max(0, client_height - track_top * 2)
     target_local = (track_top + (track_height - 1) // 2)
     target_screen = (bar_rect[0] + client_width - 5, bar_rect[1] + target_local)
-    before_hover = ImageGrab.grab().convert("RGB")
+    before_hover = capture_virtual_desktop().convert("RGB")
     win32api.SetCursorPos(target_screen)
     time.sleep(0.8)
-    hovered = ImageGrab.grab().convert("RGB")
+    hovered = capture_virtual_desktop().convert("RGB")
     hovered.save(output / "scrollbar-marker-tooltip.png")
     tooltip_delta = sum(ImageStat.Stat(ImageChops.difference(before_hover, hovered)).sum)
     tooltips: list[tuple[int, tuple[int, int, int, int]]] = []
@@ -223,15 +242,20 @@ def main() -> int:
             "no visible scrollbar tooltip appeared beside the hovered marker: "
             f"{target_screen=}, tooltip_rects={[rect for _, rect in tooltips]!r}"
         )
+    tooltip_capture_rect = screen_rect_in_capture(tooltip_rect)
     if (tooltip_rect[2] <= tooltip_rect[0] or tooltip_rect[3] <= tooltip_rect[1]
-            or tooltip_rect[0] < 0 or tooltip_rect[1] < 0
-            or tooltip_rect[2] > hovered.width or tooltip_rect[3] > hovered.height):
-        raise AssertionError(f"scrollbar marker tooltip has no visible rectangle: {tooltip_rect!r}")
+            or tooltip_capture_rect[0] < 0 or tooltip_capture_rect[1] < 0
+            or tooltip_capture_rect[2] > hovered.width or tooltip_capture_rect[3] > hovered.height):
+        raise AssertionError(
+            "scrollbar marker tooltip is outside the captured virtual desktop: "
+            f"{tooltip_rect=}, {tooltip_capture_rect=}, capture_size={hovered.size}, "
+            f"virtual_origin={virtual_desktop_origin()}"
+        )
     near_horizontal = min(abs(tooltip_rect[0] - target_screen[0]),
                           abs(tooltip_rect[2] - target_screen[0]))
     near_vertical = min(abs(tooltip_rect[1] - target_screen[1]),
                         abs(tooltip_rect[3] - target_screen[1]))
-    tooltip_image = hovered.crop(tooltip_rect)
+    tooltip_image = hovered.crop(tooltip_capture_rect)
     tooltip_text_pixels = sum(1 for red, green, blue in tooltip_image.getdata()
                               if max(red, green, blue) < 160)
     if near_horizontal > 60 or near_vertical > 60 or tooltip_text_pixels < 8:
@@ -250,7 +274,7 @@ def main() -> int:
         raise AssertionError(f"clicking the bookmark overview tick did not scroll: {before_position=}")
 
     # Restore the caret to the selected overview location before closing.
-    scrolled = ImageGrab.grab().crop(win32gui.GetWindowRect(scrollbar)).convert("RGB")
+    scrolled = capture_screen_rect(win32gui.GetWindowRect(scrollbar)).convert("RGB")
     scrolled.save(output / "scrollbar-marker-after-navigation.png")
     result = {
         "status": "passed",
