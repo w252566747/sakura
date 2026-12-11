@@ -265,19 +265,34 @@ def main() -> int:
             return ""
 
         # Autosize must inspect a long cell after row 200 and beyond 512 chars.
+        # Right-clicking CSV opens the operations window (not a popup menu).
         button_rect = toolbar.button(button_index).rectangle()
         win32api.SetCursorPos(((button_rect.left + button_rect.right) // 2,
                                (button_rect.top + button_rect.bottom) // 2))
         win32api.mouse_event(win32con.MOUSEEVENTF_RIGHTDOWN, 0, 0, 0, 0)
         win32api.mouse_event(win32con.MOUSEEVENTF_RIGHTUP, 0, 0, 0, 0)
-        click_menu_item(2)  # Full-data auto-fit.
+        operations = 0
+        deadline = time.time() + 5
+        while time.time() < deadline:
+            operations = win32gui.FindWindow("SakuraCsvOperationsWindow", None)
+            if operations and win32gui.IsWindowVisible(operations):
+                break
+            time.sleep(0.05)
+        if not operations or not win32gui.IsWindowVisible(operations):
+            raise AssertionError("right-clicking CSV did not open its operations window")
+        autosize_button = win32gui.GetDlgItem(operations, 0x7D26)  # Display settings: full-data auto-fit.
+        if not autosize_button or not win32gui.IsWindowVisible(autosize_button):
+            raise AssertionError("full-data auto-fit button is not visible in CSV display settings")
+        win32gui.SendMessage(autosize_button, win32con.BM_CLICK, 0, 0)
         deadline = time.time() + 15
         fitted_width = int(SEND_MESSAGE(hwnd, 0x101D, 3, 0))
         while time.time() < deadline and fitted_width < 3500:
             time.sleep(0.1)
             fitted_width = int(SEND_MESSAGE(hwnd, 0x101D, 3, 0))
         if fitted_width < 3500:
-            raise AssertionError(f"auto-fit ignored the long cell after row 200: width={fitted_width}")
+            raise AssertionError(f"auto-fit ignored the long cell after row 200: "
+                                 f"width={fitted_width}")
+        evidence["full_data_autosize_width"] = fitted_width
 
         # Drag-select a 2x2 cell rectangle and verify tab-separated clipboard data.
         start_cell = cell_rect(1, 1)
