@@ -6,6 +6,8 @@
 */
 #include "StdAfx.h"
 #include <limits.h>
+#include <algorithm>
+#include <string_view>
 #include "CViewSelect.h"
 #include "CEditView.h"
 #include "doc/CEditDoc.h"
@@ -17,9 +19,27 @@
 #include "env/CShareData.h"
 #include "env/DLLSHAREDATA.h"
 #include "types/CTypeSupport.h"
+#include "view/colors/CWordMarker.h"
 #include "agent/CSearchAgent.h"
 #include <string>
 #include <cwchar>
+
+namespace {
+bool IsMarkerSubstringSelection(CEditView& view)
+{
+	const CViewSelect& selection = view.GetSelectionInfo();
+	if (!selection.IsTextSelected() || selection.IsBoxSelecting()) return false;
+	CNativeW selectedText;
+	if (!view.GetSelectedDataSimple(selectedText)) return false;
+	const int length = selectedText.GetStringLength();
+	if (length <= 0 || length > 256) return false;
+	const std::wstring_view query(selectedText.GetStringPtr(), static_cast<size_t>(length));
+	const auto& entries = CWordMarker::Instance().Entries();
+	return std::any_of(entries.begin(), entries.end(), [&](const CWordMarker::Entry& entry) {
+		return entry.enabled && entry.word.find(query) != std::wstring::npos;
+	});
+}
+}
 
 CViewSelect::CViewSelect(CEditView* pcEditView)
 : m_pcEditView(pcEditView)
@@ -169,6 +189,12 @@ void CViewSelect::DrawSelectArea(bool bDrawBracketCursorLine)
 	m_bDrawSelectArea = true;
 	
 	bool bDispText = CTypeSupport(pView,COLORIDX_SELECT).IsDisp();
+	// Search navigation normally uses the legacy XOR overlay. If its selected
+	// query is part of a fixed Marker word, repaint so Marker fills are restored
+	// from the color strategy instead of XORing them away.
+	if (!bDispText && IsMarkerSubstringSelection(*pView)) {
+		bDispText = true;
+	}
 	if( bDispText ){
 		if( m_sSelect != m_sSelectOld ){
 			// 選択色表示の時は、WM_PAINT経由で作画

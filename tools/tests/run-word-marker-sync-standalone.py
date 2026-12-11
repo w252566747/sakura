@@ -10,6 +10,7 @@ mouse = (ROOT / "sakura_core/view/CEditView_Mouse.cpp").read_text(encoding="utf-
 menu = (ROOT / "sakura_core/cmd/CViewCommander_CustMenu.cpp").read_text(encoding="utf-8-sig")
 sync = (ROOT / "sakura_core/window/CEditWnd.cpp").read_text(encoding="utf-8-sig")
 paint = (ROOT / "sakura_core/view/CEditView_Paint.cpp").read_text(encoding="utf-8-sig")
+selection = (ROOT / "sakura_core/view/CViewSelect.cpp").read_text(encoding="utf-8-sig")
 coloring = (ROOT / "sakura_core/view/colors/CColor_Found.cpp").read_text(encoding="utf-8-sig")
 strategy = (ROOT / "sakura_core/view/colors/CColorStrategy.cpp").read_text(encoding="utf-8-sig")
 assert "seenMarkerColors" in mouse and "seenColors" in menu
@@ -24,6 +25,8 @@ assert "m_hasDirectBackColor = true;" in marker_strategy
 assert "m_pStrategyMarker && m_pStrategyMarker->HasDirectBackColor()" in strategy
 assert "entry.word.find(query) != std::wstring::npos" in paint
 assert "m_bCurSrchKeyMark || selectionIsMarkerQuery" in paint
+assert "bool IsMarkerSubstringSelection(CEditView& view)" in selection
+assert "if (!bDispText && IsMarkerSubstringSelection(*pView))" in selection
 with tempfile.TemporaryDirectory(prefix="sakura-word-marker-") as directory:
     root = Path(directory)
     (root / "charset").mkdir()
