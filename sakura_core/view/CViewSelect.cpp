@@ -192,7 +192,7 @@ void CViewSelect::DrawSelectArea(bool bDrawBracketCursorLine)
 	// Search navigation normally uses the legacy XOR overlay. If its selected
 	// query is part of a fixed Marker word, repaint so Marker fills are restored
 	// from the color strategy instead of XORing them away.
-	if (!bDispText && IsMarkerSubstringSelection(*pView)) {
+	if (!bDispText && (pView->m_bCurSrchKeyMark || IsMarkerSubstringSelection(*pView))) {
 		bDispText = true;
 	}
 	if( bDispText ){

@@ -26,7 +26,7 @@ assert "m_pStrategyMarker && m_pStrategyMarker->HasDirectBackColor()" in strateg
 assert "entry.word.find(query) != std::wstring::npos" in paint
 assert "m_bCurSrchKeyMark || selectionIsMarkerQuery" in paint
 assert "bool IsMarkerSubstringSelection(CEditView& view)" in selection
-assert "if (!bDispText && IsMarkerSubstringSelection(*pView))" in selection
+assert "pView->m_bCurSrchKeyMark || IsMarkerSubstringSelection(*pView)" in selection
 with tempfile.TemporaryDirectory(prefix="sakura-word-marker-") as directory:
     root = Path(directory)
     (root / "charset").mkdir()
