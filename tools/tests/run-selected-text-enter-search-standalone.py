@@ -6,7 +6,8 @@ ROOT = Path(__file__).resolve().parents[2]
 source = (ROOT / "sakura_core/window/CEditWnd.cpp").read_text(encoding="utf-8-sig")
 loop = source.split("void CEditWnd::MessageLoop( void )", 1)[1].split("LRESULT CEditWnd::DispatchEvent", 1)[0]
 assert "msg.message == WM_KEYDOWN && msg.wParam == VK_RETURN" in loop
-assert "focusedWindow == GetActiveView().GetHwnd()" in loop
+assert "const bool editorHasFocus = focusedWindow == activeViewWindow" in loop
+assert "!csvEditorHasFocus" in loop
 assert "view.GetSelectionInfo().IsTextSelected()" in loop
 assert "!view.GetSelectionInfo().IsBoxSelecting()" in loop
 assert "view.m_strCurSearchKey.assign(selected.GetStringPtr()" in loop

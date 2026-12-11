@@ -5070,12 +5070,17 @@ void CEditWnd::MessageLoop( void )
 		// A filter edit is not a dialog. Resolve its configured save accelerator
 		// before IsDialogMessage or toolbar preprocessing can consume the key.
 		const HWND focusedWindow = ::GetFocus();
-		if (msg.message == WM_KEYDOWN && msg.wParam == VK_RETURN &&
-			focusedWindow == GetActiveView().GetHwnd() &&
+		CEditView& activeView = GetActiveView();
+		const HWND activeViewWindow = activeView.GetHwnd();
+		const bool editorHasFocus = focusedWindow == activeViewWindow ||
+			(activeViewWindow && ::IsChild(activeViewWindow, focusedWindow));
+		const bool csvEditorHasFocus = m_bCSVTableMode && m_hwndCSVTable &&
+			(focusedWindow == m_hwndCSVTable || ::IsChild(m_hwndCSVTable, focusedWindow));
+		if (msg.message == WM_KEYDOWN && msg.wParam == VK_RETURN && editorHasFocus && !csvEditorHasFocus &&
 			(::GetKeyState(VK_CONTROL) & 0x8000) == 0 &&
 			(::GetKeyState(VK_MENU) & 0x8000) == 0 &&
 			(::GetKeyState(VK_SHIFT) & 0x8000) == 0) {
-			CEditView& view = GetActiveView();
+			CEditView& view = activeView;
 			CNativeW selected;
 			if (view.GetSelectionInfo().IsTextSelected() &&
 				!view.GetSelectionInfo().IsBoxSelecting() &&
