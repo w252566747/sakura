@@ -13,6 +13,9 @@ import statistics
 import time
 
 import win32api
+# Add Start 2026-12-11 Codex: Verify unsaved document text before issuing Save.
+import win32clipboard
+# Add End 2026-12-11 Codex
 import win32con
 import win32gui
 import win32process
@@ -281,24 +284,39 @@ def main() -> int:
         if win32gui.IsWindowVisible(hwnd):
             raise AssertionError("CSV table did not close before saving the edited empty cell")
         window.set_focus()
-        window.type_keys("^s")
-        expected_saved_lines = (
-            "empty-cell-edited,Value,Extra3",
-            "empty-cell-edited,1,a3",
-        )
+        # Mod Start 2026-12-11 Codex: Separate editor writeback from Save; avoid hosted modifier-key races.
+        # Previously: window.type_keys("^s")
+        win32gui.SendMessage(window.handle, win32con.WM_COMMAND, 30401, 0)  # F_SELECTALL
+        win32clipboard.OpenClipboard()
+        try:
+            win32clipboard.EmptyClipboard()
+        finally:
+            win32clipboard.CloseClipboard()
+        win32gui.SendMessage(window.handle, win32con.WM_COMMAND, 30602, 0)  # F_COPY
+        win32clipboard.OpenClipboard()
+        try:
+            document_text = win32clipboard.GetClipboardData(win32con.CF_UNICODETEXT)
+        finally:
+            win32clipboard.CloseClipboard()
+        if not document_text.startswith("empty-cell-edited,Value,Extra3"):
+            trace = trace_path.read_text(encoding="utf-16-le") if trace_path.exists() else "<no trace>"
+            raise AssertionError(f"empty-cell edit did not reach the document: {document_text[:120]!r}; trace={trace!r}")
+        win32gui.SendMessage(window.handle, win32con.WM_COMMAND, 30103, 0)  # F_FILESAVE
+        expected_saved_lines = ("empty-cell-edited,Value,Extra3",)
+        # Mod End 2026-12-11 Codex
         deadline = time.time() + 10
         saved_bytes = fixture.read_bytes()
         saved_lines = saved_bytes.decode("utf-8-sig").splitlines()
         while time.time() < deadline and not any(
             saved_lines[index].startswith(expected_saved_lines[index])
-            for index in range(min(2, len(saved_lines)))
+            for index in range(min(len(expected_saved_lines), len(saved_lines)))
         ):
             time.sleep(0.1)
             saved_bytes = fixture.read_bytes()
             saved_lines = saved_bytes.decode("utf-8-sig").splitlines()
         if not any(
             saved_lines[index].startswith(expected_saved_lines[index])
-            for index in range(min(2, len(saved_lines)))
+            for index in range(min(len(expected_saved_lines), len(saved_lines)))
         ):
             trace = trace_path.read_text(encoding="utf-16-le") if trace_path.exists() else "<no trace>"
             raise AssertionError(
