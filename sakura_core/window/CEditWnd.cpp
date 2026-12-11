@@ -1037,8 +1037,16 @@ void CEditWnd::NotifyRealtimeFilterDocumentLoadFinished(CEditDoc* document)
 		m_bRealtimeFilterAutoScroll = m_bRealtimeFilterReloadAutoScroll;
 		m_bRealtimeFilterRestoreConditionsAfterLoad = false;
 	}
+	// Add Start 2026-12-11 Codex: Resume an existing filter after external reload.
+	// A completed result supplies the prefix cache; changed or truncated content
+	// is detected by ContinueRealtimeFilterScan and safely triggers a full scan.
+	const bool resumeFilterAfterReload = m_bRealtimeFilterMode && m_bRealtimeFilterAppendCachePending;
+	// Add End 2026-12-11 Codex
 	m_bRealtimeFilterDocumentLoading = false;
 	InvalidateRealtimeFilterResults(m_bRealtimeFilterAppendCachePending);
+	// Add Start 2026-12-11 Codex: Do not require another manual search after a reload.
+	if (resumeFilterAfterReload) StartRealtimeFilterScan();
+	// Add End 2026-12-11 Codex
 }
 
 void CEditWnd::CloseRealtimeFilter(bool refreshLayout)

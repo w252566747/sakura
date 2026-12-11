@@ -149,6 +149,12 @@ for fragment in (
     "InvalidateRealtimeFilterResults(m_bRealtimeFilterAppendCachePending)",
 ):
     require(finished_filter_load, fragment, "restore filter criteria without dropping append cache")
+# Add Start 2026-12-11 Codex: Completed filters resume after external reload.
+require(finished_filter_load, "m_bRealtimeFilterMode && m_bRealtimeFilterAppendCachePending", "resume only an active completed filter")
+require(finished_filter_load, "if (resumeFilterAfterReload) StartRealtimeFilterScan();", "rescan reloaded logs")
+if finished_filter_load.index("InvalidateRealtimeFilterResults(m_bRealtimeFilterAppendCachePending)") > finished_filter_load.index("if (resumeFilterAfterReload) StartRealtimeFilterScan();"):
+    raise SystemExit("external reload must invalidate stale results before restarting the scan")
+# Add End 2026-12-11 Codex
 if "EN_CHANGE && !m_bRealtimeFilterDocumentLoading" not in source:
     raise SystemExit("restoring filter text during document loading must not discard the append cache")
 

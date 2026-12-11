@@ -2759,8 +2759,11 @@ def main() -> int:
             raise AssertionError("filter controls are missing in external-reload fixture")
         win32gui.SendMessage(include_hwnd, win32con.WM_SETTEXT, 0, "APPEND_HIT")
 
-        def run_reload_filter_and_wait(expected_count: int) -> list[str]:
-            win32gui.SendMessage(run_hwnd, win32con.BM_CLICK, 0, 0)
+        # Mod Start 2026-12-11 Codex: Reloads must resume the active filter automatically.
+        def run_reload_filter_and_wait(expected_count: int, start: bool = True) -> list[str]:
+            if start:
+                win32gui.SendMessage(run_hwnd, win32con.BM_CLICK, 0, 0)
+        # Mod End 2026-12-11 Codex
             deadline = time.time() + 20
             texts: list[str] = []
             while time.time() < deadline:
@@ -2846,16 +2849,18 @@ def main() -> int:
                     f"dialog={filter_hwnd:#x}, include={include_hwnd!r}"
                 )
 
+        # Mod Start 2026-12-11 Codex: Verify reload results without clicking Search again.
         externally_replace_file(
             b"BASELINE row\r\nAPPEND_HIT old\r\nNO_MATCH row\r\nAPPEND_HIT appended\r\n", 5
         )
-        appended_reload_stats = run_reload_filter_and_wait(2)
+        appended_reload_stats = run_reload_filter_and_wait(2, start=False)
         externally_replace_file(
             b"NO_MATCH changed\r\nNO_MATCH old changed\r\nNO_MATCH row\r\nAPPEND_HIT appended\r\n", 15
         )
-        changed_prefix_stats = run_reload_filter_and_wait(1)
+        changed_prefix_stats = run_reload_filter_and_wait(1, start=False)
         externally_replace_file(b"NO_MATCH truncated\r\n", 25)
-        truncated_reload_stats = run_reload_filter_and_wait(0)
+        truncated_reload_stats = run_reload_filter_and_wait(0, start=False)
+        # Mod End 2026-12-11 Codex
         if reload_sample.read_bytes() != b"NO_MATCH truncated\r\n":
             raise AssertionError("external filter reload changed the file contents")
         record("realtime_filter_external_append_changed_prefix_and_truncation",
