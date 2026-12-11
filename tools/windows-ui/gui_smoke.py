@@ -1846,6 +1846,8 @@ def main() -> int:
         win32api.SetCursorPos((screen_width - 8, screen_height - 8))
         time.sleep(0.2)
         color_before = marker_swatch_color(other_marker[0], other_marker[1])
+        inspect = win32gui.RegisterWindowMessage("SakuraEditor.FixedWordMarker.TestColor.v1")
+        value_before = int(win32gui.SendMessage(other_window.handle, inspect, 0, 0)) & 0xFFFFFFFF
         right_click_toolbar_button(other_marker[0], other_marker[1])
         # The checked toolbar swatch blends with hover/press state; compare both
         # windows only after the pointer has left their controls.
@@ -1859,18 +1861,16 @@ def main() -> int:
         if color_after == color_before:
             raise AssertionError("changing marker color in the second window had no effect")
         window.set_focus()
-        deadline = time.time() + 5
+        time.sleep(0.2)
         first_color = marker_swatch_color(marker_control[0], marker_control[1])
-        while time.time() < deadline and first_color != color_after:
-            time.sleep(0.05)
-            first_color = marker_swatch_color(marker_control[0], marker_control[1])
-        if first_color != color_after:
-            inspect = win32gui.RegisterWindowMessage("SakuraEditor.FixedWordMarker.TestColor.v1")
-            first_value = int(win32gui.SendMessage(window.handle, inspect, 0, 0)) & 0xFFFFFFFF
-            second_value = int(win32gui.SendMessage(other_window.handle, inspect, 0, 0)) & 0xFFFFFFFF
-            raise AssertionError(f"marker color did not synchronize: first={first_color}, second={color_after}, "
-                                 f"first_value={first_value:#x}, second_value={second_value:#x}, "
-                                 f"foreground={win32gui.GetForegroundWindow():#x}, first_hwnd={window.handle:#x}")
+        # Checked toolbar buttons can blend the swatch with the system accent;
+        # compare the underlying marker color as well as recording both pixels.
+        first_value = int(win32gui.SendMessage(window.handle, inspect, 0, 0)) & 0xFFFFFFFF
+        second_value = int(win32gui.SendMessage(other_window.handle, inspect, 0, 0)) & 0xFFFFFFFF
+        if first_value == 0 or first_value != second_value or second_value == value_before:
+            raise AssertionError(f"marker color data did not synchronize: first={first_value:#x}, "
+                                 f"second={second_value:#x}, before={value_before:#x}, "
+                                 f"first_pixel={first_color}, second_pixel={color_after}")
         other_window.set_focus()
         clear_marker = toolbar_button(other_window, 0x7D21)  # fixed-marker clear button
         if clear_marker is None:
@@ -1895,7 +1895,8 @@ def main() -> int:
             raise AssertionError("newly added marker did not appear in the existing first window")
         record("fixed_marker_sync_across_editor_processes", new_window=True,
                toggle_synchronized=True, color_synchronized=True, clear_synchronized=True,
-               added_to_existing_window=True, highlight_pixel_delta=highlight_delta)
+               added_to_existing_window=True, highlight_pixel_delta=highlight_delta,
+               first_swatch_pixel=first_color, second_swatch_pixel=color_after, marker_color=first_value)
         other_window.close()
         other_app.wait_for_process_exit(timeout=20)
         window.set_focus()
