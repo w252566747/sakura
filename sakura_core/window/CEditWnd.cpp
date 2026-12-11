@@ -5076,6 +5076,32 @@ void CEditWnd::MessageLoop( void )
 			(activeViewWindow && ::IsChild(activeViewWindow, focusedWindow));
 		const bool csvEditorHasFocus = m_bCSVTableMode && m_hwndCSVTable &&
 			(focusedWindow == m_hwndCSVTable || ::IsChild(m_hwndCSVTable, focusedWindow));
+		if (msg.message == WM_KEYDOWN && msg.wParam == VK_RETURN) {
+			wchar_t tracePath[32768]{};
+			const DWORD tracePathLength = ::GetEnvironmentVariableW(L"SAKURA_SEARCH_ENTER_TRACE", tracePath,
+				static_cast<DWORD>(std::size(tracePath)));
+			if (tracePathLength > 0 && tracePathLength < std::size(tracePath)) {
+				CNativeW traceSelection;
+				const bool hasSelection = activeView.GetSelectionInfo().IsTextSelected() &&
+					!activeView.GetSelectionInfo().IsBoxSelecting() && activeView.GetSelectedDataSimple(traceSelection);
+				HANDLE traceFile = ::CreateFileW(tracePath, FILE_APPEND_DATA, FILE_SHARE_READ | FILE_SHARE_WRITE,
+					nullptr, OPEN_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
+				if (traceFile != INVALID_HANDLE_VALUE) {
+					wchar_t traceLine[512]{};
+					const int traceLength = _snwprintf_s(traceLine, std::size(traceLine), _TRUNCATE,
+						L"msg=%p focus=%p active=%p root=%p editor=%d csv=%d selected=%d chars=%d\\r\\n",
+						reinterpret_cast<void*>(msg.hwnd), reinterpret_cast<void*>(focusedWindow),
+						reinterpret_cast<void*>(activeViewWindow), reinterpret_cast<void*>(GetHwnd()),
+						editorHasFocus ? 1 : 0, csvEditorHasFocus ? 1 : 0, hasSelection ? 1 : 0,
+						hasSelection ? traceSelection.GetStringLength() : 0);
+					if (traceLength > 0) {
+						DWORD written = 0;
+						::WriteFile(traceFile, traceLine, static_cast<DWORD>(traceLength * sizeof(wchar_t)), &written, nullptr);
+					}
+					::CloseHandle(traceFile);
+				}
+			}
+		}
 		if (msg.message == WM_KEYDOWN && msg.wParam == VK_RETURN && editorHasFocus && !csvEditorHasFocus &&
 			(::GetKeyState(VK_CONTROL) & 0x8000) == 0 &&
 			(::GetKeyState(VK_MENU) & 0x8000) == 0 &&
