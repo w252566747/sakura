@@ -266,9 +266,11 @@ def main() -> int:
 
         # Autosize must inspect a long cell after row 200 and beyond 512 chars.
         # Right-clicking CSV opens the operations window (not a popup menu).
-        button_rect = toolbar.button(button_index).rectangle()
-        win32api.SetCursorPos(((button_rect.left + button_rect.right) // 2,
-                               (button_rect.top + button_rect.bottom) // 2))
+        button_client_rect = remote_rect(toolbar.handle, 0x41D, button_index, wintypes.RECT())  # TB_GETITEMRECT
+        toolbar_window_rect = win32gui.GetWindowRect(toolbar.handle)
+        button_x = toolbar_window_rect[0] + (button_client_rect.left + button_client_rect.right) // 2
+        button_y = toolbar_window_rect[1] + (button_client_rect.top + button_client_rect.bottom) // 2
+        win32api.SetCursorPos((button_x, button_y))
         win32api.mouse_event(win32con.MOUSEEVENTF_RIGHTDOWN, 0, 0, 0, 0)
         win32api.mouse_event(win32con.MOUSEEVENTF_RIGHTUP, 0, 0, 0, 0)
         operations = 0
