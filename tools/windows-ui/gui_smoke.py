@@ -1799,6 +1799,54 @@ def main() -> int:
         record("context_menu_fixed_marker_appears_in_toolbar", marker_command="0x7D00",
                selected_word=selected_for_fixed_marker, visible_dark_pixels=marker_label_pixels)
 
+        # Add Start 2026-12-11 Codex: Fixed markers must synchronize across independent editor processes.
+        other_sample = output / "gui-smoke-marker-other.txt"
+        other_sample.write_bytes(b"GUI-SMOKE-HYPHEN\r\n")
+        other_app = Application(backend="win32").start(f'"{exe}" "{other_sample}"', timeout=30)
+        other_window = other_app.top_window()
+        other_window.wait("visible enabled", timeout=45)
+        deadline = time.time() + 10
+        while other_sample.name.casefold() not in other_window.window_text().casefold() and time.time() < deadline:
+            time.sleep(0.1)
+            other_window = other_app.top_window()
+        if other_sample.name.casefold() not in other_window.window_text().casefold():
+            raise AssertionError("second marker test document did not open")
+        if win32process.GetWindowThreadProcessId(window.handle)[1] == win32process.GetWindowThreadProcessId(other_window.handle)[1]:
+            raise AssertionError("cross-window marker test did not create independent editor processes")
+        other_window.maximize()
+        other_window.set_focus()
+        deadline = time.time() + 10
+        other_marker = toolbar_button(other_window, 0x7D00)
+        while time.time() < deadline and (other_marker is None or not (toolbar_state(other_marker[0], 0x7D00) & 0x01)):
+            time.sleep(0.1)
+            other_marker = toolbar_button(other_window, 0x7D00)
+        if other_marker is None or not (toolbar_state(other_marker[0], 0x7D00) & 0x01):
+            raise AssertionError("existing fixed marker did not appear enabled in the new editor window")
+        other_marked = other_window.capture_as_image().convert("RGB")
+        click_toolbar_button(other_marker[0], other_marker[1])
+        deadline = time.time() + 5
+        while time.time() < deadline and (toolbar_state(marker_control[0], 0x7D00) & 0x01):
+            time.sleep(0.05)
+        if toolbar_state(marker_control[0], 0x7D00) & 0x01:
+            raise AssertionError("disabling the marker in the second window did not update the first")
+        other_unmarked = other_window.capture_as_image().convert("RGB")
+        highlight_delta = sum(ImageStat.Stat(ImageChops.difference(
+            other_marked.crop((28, 88, 200, 108)), other_unmarked.crop((28, 88, 200, 108)))).sum)
+        if highlight_delta < 100:
+            raise AssertionError(f"fixed-marker highlight did not change in the other file: {highlight_delta}")
+        click_toolbar_button(other_marker[0], other_marker[1])
+        deadline = time.time() + 5
+        while time.time() < deadline and not (toolbar_state(marker_control[0], 0x7D00) & 0x01):
+            time.sleep(0.05)
+        if not (toolbar_state(marker_control[0], 0x7D00) & 0x01):
+            raise AssertionError("re-enabling the marker in the second window did not update the first")
+        record("fixed_marker_sync_across_editor_processes", new_window=True,
+               toggle_synchronized=True, highlight_pixel_delta=highlight_delta)
+        other_window.close()
+        other_app.wait_for_process_exit(timeout=20)
+        window.set_focus()
+        # Add End 2026-12-11 Codex
+
         marker_color_before = marker_swatch_color(marker_control[0], marker_control[1])
         marker_rect_before_color_change = right_click_toolbar_button(marker_control[0], marker_control[1])
         marker_color_deadline = time.time() + 3

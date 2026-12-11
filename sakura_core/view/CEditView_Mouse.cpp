@@ -1907,6 +1907,9 @@ void CEditView::OnLBUTTONDBLCLK( WPARAM fwKeys, int _xPos , int _yPos )
 			if (CWordMarker::Instance().Toggle(std::wstring(selected.GetStringPtr(), selected.GetStringLength()), markerColor)) {
 				Redraw();
 				GetEditWnd().UpdateMarkerToolbar();
+				// Add Start 2026-12-11 Codex: Share a Ctrl-double-click marker across windows.
+				GetEditWnd().BroadcastFixedMarkers();
+				// Add End 2026-12-11 Codex
 			}
 		}
 	}

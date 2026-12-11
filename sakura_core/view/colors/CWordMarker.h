@@ -43,6 +43,9 @@ public:
 	int Match(const void* document, const wchar_t* text, int length, int position, int* end) const noexcept;
 	unsigned ColorAt(int index) const noexcept;
 	void Load(const std::vector<Entry>& entries);
+	// Add Start 2026-12-11 Codex: Import fixed markers without clearing this document’s automatic marker.
+	void ReplaceFixed(const std::vector<Entry>& entries);
+	// Add End 2026-12-11 Codex
 private:
 	std::vector<Entry> m_entries;
 	std::unordered_map<wchar_t, std::vector<size_t>> m_singleCharacterIndex;

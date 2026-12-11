@@ -258,3 +258,14 @@ void CWordMarker::Load(const std::vector<Entry>& entries)
 	m_cachedAutomatic = nullptr;
 	++m_generation;
 }
+
+// Add Start 2026-12-11 Codex: Keep document-local automatic selections during cross-window synchronization.
+void CWordMarker::ReplaceFixed(const std::vector<Entry>& entries)
+{
+	CWordMarker replacement;
+	replacement.Load(entries);
+	m_entries.swap(replacement.m_entries);
+	m_singleCharacterIndex.swap(replacement.m_singleCharacterIndex);
+	++m_generation;
+}
+// Add End 2026-12-11 Codex

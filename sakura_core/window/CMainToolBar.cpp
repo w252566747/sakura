@@ -1790,6 +1790,9 @@ void CMainToolBar::HandleMarkerColorChange(UINT controlId)
 	if (nextColor != 0) markers.SetColor(markerIndex, nextColor);
 	m_pOwner->GetActiveView().Redraw();
 	RefreshMarkerControls();
+	// Add Start 2026-12-11 Codex: Propagate fixed-marker color changes.
+	m_pOwner->BroadcastFixedMarkers();
+	// Add End 2026-12-11 Codex
 }
 
 void CMainToolBar::HandleMarkerControl(UINT controlId)
@@ -1843,6 +1846,9 @@ void CMainToolBar::HandleMarkerControl(UINT controlId)
 	}
 	m_pOwner->GetActiveView().Redraw();
 	RefreshMarkerControls();
+	// Add Start 2026-12-11 Codex: Propagate fixed-marker enabled and removal changes.
+	m_pOwner->BroadcastFixedMarkers();
+	// Add End 2026-12-11 Codex
 }
 
 //検索ボックスを更新

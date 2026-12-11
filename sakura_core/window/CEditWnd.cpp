@@ -28,6 +28,9 @@
 #include <algorithm>
 #include <chrono>
 #include <cstdlib>
+// Add Start 2026-12-11 Codex: Decode bounded interprocess marker snapshots.
+#include <cstring>
+// Add End 2026-12-11 Codex
 #include <cwctype>
 #include <limits>
 #include <string_view>
@@ -94,6 +97,91 @@ static constexpr UINT SC_COPY_DOCUMENT_FULL_PATH = 0x1F10;
 // Defer CSV cell editor focus handling until the ListView finishes its own message.
 static constexpr UINT WM_APP_CSV_BEGIN_CELL_EDIT = WM_APP + 1534;
 static constexpr UINT WM_APP_CSV_FINISH_CELL_EDIT = WM_APP + 1535;
+
+// Add Start 2026-12-11 Codex: Versioned fixed-marker transport for separate editor processes.
+namespace {
+constexpr ULONG_PTR WORD_MARKER_COPYDATA = 0x534d4b31u;
+UINT WordMarkerSyncRequest() { static const UINT message = ::RegisterWindowMessageW(L"SakuraEditor.FixedWordMarker.Sync.v1"); return message; }
+bool IsRegisteredMarkerEditor(HWND hwnd)
+{
+	if (!hwnd || !IsSakuraMainWindow(hwnd)) return false;
+	EditNode* nodes = nullptr;
+	const int count = CAppNodeManager::getInstance()->GetOpenedWindowArr(&nodes, FALSE);
+	bool found = false;
+	for (int i = 0; i < count; ++i) if (nodes[i].m_hWnd == hwnd) { found = true; break; }
+	delete [] nodes;
+	return found;
+}
+void AppendMarkerInteger(std::vector<unsigned char>& bytes, std::uint32_t value)
+{
+	const auto* data = reinterpret_cast<const unsigned char*>(&value);
+	bytes.insert(bytes.end(), data, data + sizeof(value));
+}
+bool ReadMarkerInteger(const unsigned char*& cursor, const unsigned char* end, std::uint32_t& value)
+{
+	if (static_cast<std::size_t>(end - cursor) < sizeof(value)) return false;
+	std::memcpy(&value, cursor, sizeof(value));
+	cursor += sizeof(value);
+	return true;
+}
+}
+
+void CEditWnd::SendFixedMarkers(HWND target)
+{
+	if (!IsRegisteredMarkerEditor(target)) return;
+	try {
+		const auto& entries = CWordMarker::Instance().Entries();
+		std::vector<unsigned char> bytes;
+		AppendMarkerInteger(bytes, static_cast<std::uint32_t>(entries.size()));
+		for (const auto& entry : entries) {
+			if (entry.word.size() > (std::numeric_limits<DWORD>::max() - 16u) / sizeof(wchar_t)) return;
+			unsigned sharedColor = entry.color;
+			const auto* type = GetActiveView().m_pTypeData;
+			if (type && !CWordMarker::IsCustomColor(sharedColor) && sharedColor > 0 &&
+				sharedColor <= static_cast<unsigned>(COLORIDX_SEARCHTAIL - COLORIDX_SEARCH)) {
+				const auto& attr = type->m_ColorInfoArr[COLORIDX_SEARCH + sharedColor].m_sColorAttr;
+				if (attr.m_cTEXT != attr.m_cBACK)
+					sharedColor = CWordMarker::EncodeCustomColor(static_cast<unsigned>(attr.m_cBACK));
+			}
+			AppendMarkerInteger(bytes, sharedColor);
+			AppendMarkerInteger(bytes, entry.enabled ? 1u : 0u);
+			AppendMarkerInteger(bytes, static_cast<std::uint32_t>(entry.word.size()));
+			const auto* word = reinterpret_cast<const unsigned char*>(entry.word.data());
+			bytes.insert(bytes.end(), word, word + entry.word.size() * sizeof(wchar_t));
+			if (bytes.size() > std::numeric_limits<DWORD>::max()) return;
+		}
+		COPYDATASTRUCT data{ WORD_MARKER_COPYDATA, static_cast<DWORD>(bytes.size()), bytes.data() };
+		DWORD_PTR ignored = 0;
+		::SendMessageTimeoutW(target, WM_COPYDATA, reinterpret_cast<WPARAM>(GetHwnd()),
+			reinterpret_cast<LPARAM>(&data), SMTO_ABORTIFHUNG, 500, &ignored);
+	} catch (...) {
+		SendStatusMessage(L"Marker の同期に失敗しました。");
+	}
+}
+
+void CEditWnd::BroadcastFixedMarkers()
+{
+	EditNode* nodes = nullptr;
+	const int count = CAppNodeManager::getInstance()->GetOpenedWindowArr(&nodes, FALSE);
+	for (int i = 0; i < count; ++i) {
+		if (nodes[i].m_hWnd != GetHwnd() && IsSakuraMainWindow(nodes[i].m_hWnd)) SendFixedMarkers(nodes[i].m_hWnd);
+	}
+	delete [] nodes;
+}
+
+void CEditWnd::RequestFixedMarkers()
+{
+	EditNode* nodes = nullptr;
+	const int count = CAppNodeManager::getInstance()->GetOpenedWindowArr(&nodes, FALSE);
+	for (int i = 0; i < count; ++i) {
+		if (nodes[i].m_hWnd != GetHwnd() && IsSakuraMainWindow(nodes[i].m_hWnd)) {
+			::PostMessageW(nodes[i].m_hWnd, WordMarkerSyncRequest(), reinterpret_cast<WPARAM>(GetHwnd()), 0);
+			break;
+		}
+	}
+	delete [] nodes;
+}
+// Add End 2026-12-11 Codex
 
 static void EnsureTitleBarCopyMenu(HWND hwnd, bool hasFilePath)
 {
@@ -4391,6 +4479,9 @@ HWND CEditWnd::Create(
 	//イメージ、ヘルパなどの作成
 	m_cMenuDrawer.Create( G_AppInstance(), GetHwnd(), pcIcons );
 	m_cToolbar.Create( pcIcons );
+	// Add Start 2026-12-11 Codex: A newly opened window imports current fixed markers.
+	::PostMessageW(GetHwnd(), WordMarkerSyncRequest(), 0, 0);
+	// Add End 2026-12-11 Codex
 
 	// プラグインコマンドを登録する
 	RegisterPluginCommand();
@@ -4925,6 +5016,42 @@ LRESULT CEditWnd::DispatchEvent(
 	UINT				uItem;
 	LRESULT				lRes;
 	CTypeConfig			cTypeNew;
+
+	// Add Start 2026-12-11 Codex: Apply fixed-marker snapshots without touching automatic markers.
+	if (uMsg == WordMarkerSyncRequest()) {
+		if (wParam == 0) RequestFixedMarkers();
+		else SendFixedMarkers(reinterpret_cast<HWND>(wParam));
+		return 0;
+	}
+	if (uMsg == WM_COPYDATA && lParam) {
+		const auto* data = reinterpret_cast<const COPYDATASTRUCT*>(lParam);
+		if (data->dwData == WORD_MARKER_COPYDATA && data->lpData && data->cbData >= sizeof(std::uint32_t)) {
+			if (!IsRegisteredMarkerEditor(reinterpret_cast<HWND>(wParam))) return FALSE;
+			try {
+				const auto* cursor = static_cast<const unsigned char*>(data->lpData);
+				const auto* end = cursor + data->cbData;
+				std::uint32_t count = 0;
+				if (!ReadMarkerInteger(cursor, end, count) || count > 32) return FALSE;
+				std::vector<CWordMarker::Entry> entries;
+				for (std::uint32_t i = 0; i < count; ++i) {
+					std::uint32_t color = 0, enabled = 0, length = 0;
+					if (!ReadMarkerInteger(cursor, end, color) || !ReadMarkerInteger(cursor, end, enabled) ||
+						!ReadMarkerInteger(cursor, end, length) || enabled > 1 ||
+						length > static_cast<std::size_t>(end - cursor) / sizeof(wchar_t)) return FALSE;
+					std::wstring word(length, L'\0');
+					std::memcpy(word.data(), cursor, length * sizeof(wchar_t));
+					cursor += length * sizeof(wchar_t);
+					entries.push_back({ std::move(word), color, enabled != 0 });
+				}
+				if (cursor != end) return FALSE;
+				CWordMarker::Instance().ReplaceFixed(entries);
+				m_cToolbar.UpdateToolbar();
+				Views_Redraw();
+				return TRUE;
+			} catch (...) { return FALSE; }
+		}
+	}
+	// Add End 2026-12-11 Codex
 
 	switch( uMsg ){
 	case WM_APP_CSV_BEGIN_CELL_EDIT:

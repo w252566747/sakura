@@ -156,6 +156,9 @@ void CViewCommander::Command_MENU_RBUTTON( void )
 		break;
 	}
 	GetEditWindow()->UpdateMarkerToolbar();
+	// Add Start 2026-12-11 Codex: Propagate fixed-marker menu changes to other windows.
+	GetEditWindow()->BroadcastFixedMarkers();
+	// Add End 2026-12-11 Codex
 	return;
 }
 
