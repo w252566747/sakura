@@ -2725,6 +2725,31 @@ def main() -> int:
         record("multi_cursor_next_select_all_clear_and_copy",
                next_occurrences=2, all_occurrences=3, clear_preserved_primary=True,
                source_preserved=True)
+        # Add Start 2026-12-11 Codex: Verify multi-cursor replacement and undo/redo through saved source.
+        run_multicursor_command(31591)  # F_MULTICURSOR_SELECT_ALL
+        multicursor_views = []
+        def collect_multicursor_view(hwnd, _context):
+            if win32gui.GetClassName(hwnd).startswith("SakuraView") and win32gui.IsWindowVisible(hwnd):
+                multicursor_views.append(hwnd)
+            return True
+        win32gui.EnumChildWindows(window.handle, collect_multicursor_view, None)
+        if not multicursor_views:
+            raise AssertionError("multi-cursor editor view was not found")
+        app.window(handle=multicursor_views[0]).type_keys("Z")
+        for command, expected in ((None, b"Z Z Z\r\n"),
+                                  (30210, multicursor_original),
+                                  (30211, b"Z Z Z\r\n")):
+            if command is not None:
+                win32gui.SendMessage(window.handle, win32con.WM_COMMAND, command, 0)
+            win32gui.SendMessage(window.handle, win32con.WM_COMMAND, 30103, 0)  # F_FILESAVE
+            deadline = time.time() + 5
+            while time.time() < deadline and multicursor_sample.read_bytes() != expected:
+                time.sleep(0.05)
+            if multicursor_sample.read_bytes() != expected:
+                raise AssertionError(f"multi-cursor edit/undo/redo source mismatch after {command}: "
+                                     f"{multicursor_sample.read_bytes()!r}, expected {expected!r}")
+        record("multi_cursor_edit_undo_redo_source", replacement="Z Z Z", undo=True, redo=True)
+        # Add End 2026-12-11 Codex
         window.close()
         app.wait_for_process_exit(timeout=20)
 
