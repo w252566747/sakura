@@ -2601,19 +2601,18 @@ bool CEditWnd::ApplyCSVEditBatch(csvtable::TextEditBatch patches, int pendingEdi
 		return false;
 	}
 	try {
-		CLayoutRange layoutRange;
-		document->m_cLayoutMgr.LogicToLayout(CLogicRange(logicFrom, logicTo), &layoutRange);
 		CEditView& view = GetActiveView();
-		view.GetCaret().MoveCursor(layoutRange.GetFrom(), false);
 		view.GetSelectionInfo().DisableSelectArea(false);
-		if (logicFrom != logicTo) view.GetSelectionInfo().SetSelectArea(layoutRange);
+		view.GetSelectionInfo().CancelMouseSelecting();
 		if (pendingEditRow >= 0 && pendingEditColumn > 0) {
 			m_nCSVPendingEditRow = pendingEditRow;
 			m_nCSVPendingEditColumn = pendingEditColumn;
 		}
-		view.GetCommander().HandleCommand(F_INSTEXT_W, true,
-			reinterpret_cast<LPARAM>(patch.replacement.c_str()),
-			static_cast<LPARAM>(patch.replacement.size()), TRUE, 0);
+		m_bCSVFastTableEditInProgress = true;
+		const CLogicRange logicRange(logicFrom, logicTo);
+		view.GetCommander().Command_INSTEXT(false, patch.replacement.c_str(),
+			static_cast<ptrdiff_t>(patch.replacement.size()), true, false, true, &logicRange);
+		m_bCSVFastTableEditInProgress = false;
 		if (document->m_uCurlSyntaxVersion == documentVersionBeforeEdit) {
 			m_nCSVPendingEditRow = m_nCSVPendingEditColumn = -1;
 			SendStatusMessage(L"CSV の編集が文書に反映されませんでした。");
@@ -2626,6 +2625,7 @@ bool CEditWnd::ApplyCSVEditBatch(csvtable::TextEditBatch patches, int pendingEdi
 		}
 		return true;
 	} catch (...) {
+		m_bCSVFastTableEditInProgress = false;
 		m_nCSVPendingEditRow = m_nCSVPendingEditColumn = -1;
 		SendStatusMessage(L"CSV の編集を適用できませんでした。文書内容を確認してください。");
 		return false;

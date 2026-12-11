@@ -1862,6 +1862,13 @@ def main() -> int:
         record("enter_search_for_different_text_preserves_fixed_marker_color",
                selected_search=searched_text, marker_pixels_before=marker_pixels_before_search,
                marker_pixels_after=marker_pixels_after_search)
+        other_window.set_focus()
+        win32gui.SetForegroundWindow(other_window.handle)
+        focus_deadline = time.time() + 3
+        while time.time() < focus_deadline and win32gui.GetForegroundWindow() != other_window.handle:
+            time.sleep(0.05)
+        if win32gui.GetForegroundWindow() != other_window.handle:
+            raise AssertionError("the second editor window could not be brought to the foreground for Marker input")
         click_toolbar_button(other_marker[0], other_marker[1])
         deadline = time.time() + 5
         while time.time() < deadline and (toolbar_state(other_marker[0], 0x7D00) & 0x01):
@@ -1886,6 +1893,13 @@ def main() -> int:
             other_marked.crop((28, 88, 200, 108)), other_unmarked.crop((28, 88, 200, 108)))).sum)
         if highlight_delta < 100:
             raise AssertionError(f"fixed-marker highlight did not change in the other file: {highlight_delta}")
+        other_window.set_focus()
+        win32gui.SetForegroundWindow(other_window.handle)
+        focus_deadline = time.time() + 3
+        while time.time() < focus_deadline and win32gui.GetForegroundWindow() != other_window.handle:
+            time.sleep(0.05)
+        if win32gui.GetForegroundWindow() != other_window.handle:
+            raise AssertionError("the second editor window could not be brought forward to re-enable its Marker")
         click_toolbar_button(other_marker[0], other_marker[1])
         deadline = time.time() + 5
         while time.time() < deadline and not (toolbar_state(marker_control[0], 0x7D00) & 0x01):

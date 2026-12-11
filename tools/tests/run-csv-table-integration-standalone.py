@@ -45,6 +45,17 @@ require(cell_edit_finish, "Command_INSTEXT(false, patch.replacement.c_str()", "e
 require(cell_edit_finish, "true, false, true, &logicRange", "use fast logic-range replacement in CSV view mode")
 require(cell_edit_finish, "view.GetSelectionInfo().CancelMouseSelecting();",
         "clear stale hidden-view mouse selection before CSV source edits")
+batch_edit = source[source.index("bool CEditWnd::ApplyCSVEditBatch("):source.index("void CEditWnd::ShowCSVTableContextMenu(")]
+require(batch_edit, "const CLogicRange logicRange(logicFrom, logicTo);",
+        "target inserted or deleted CSV source ranges by logic coordinates")
+require(batch_edit, "Command_INSTEXT(false, patch.replacement.c_str()",
+        "edit row and column insertions without stale text-view coordinates")
+require(batch_edit, "m_bCSVFastTableEditInProgress = true;",
+        "suppress duplicate full parses while applying a positional batch edit")
+require(batch_edit, "document->m_uCurlSyntaxVersion == documentVersionBeforeEdit",
+        "reject an edit command that did not change the source document")
+require(batch_edit, "ScheduleCSVTablePatchedSnapshot(patch,",
+        "reparse the inserted row or column from the applied source patch")
 require(search_agent, "if( bChangeOneLine && 0 < nInsLen && i == pArg->sDelRange.GetFrom().y )",
         "insert replacement text for an empty logical range")
 require(search_agent, "tmp.AppendString(pLine, nWorkPos);\n\t\t\t\ttmp.AppendString(pInsData, nInsLen);\n\t\t\t\ttmp.AppendString(&pLine[nWorkPos], nAfterLen);",
