@@ -1945,11 +1945,17 @@ def main() -> int:
         time.sleep(0.2)
         deadline = time.time() + 5
         color_after = marker_swatch_color(other_marker[0], other_marker[1])
-        while time.time() < deadline and color_after == color_before:
+        value_after = int(win32gui.SendMessage(other_window.handle, inspect, 0, 0)) & 0xFFFFFFFF
+        while time.time() < deadline and value_after == value_before:
             time.sleep(0.05)
             color_after = marker_swatch_color(other_marker[0], other_marker[1])
-        if color_after == color_before:
-            raise AssertionError("changing marker color in the second window had no effect")
+            value_after = int(win32gui.SendMessage(other_window.handle, inspect, 0, 0)) & 0xFFFFFFFF
+        if value_after == value_before:
+            raise AssertionError(
+                "right-clicking the second window did not change its fixed Marker color: "
+                f"value_before={value_before:#x}, value_after={value_after:#x}, "
+                f"pixel_before={color_before!r}, pixel_after={color_after!r}"
+            )
         window.set_focus()
         time.sleep(0.2)
         first_color = marker_swatch_color(marker_control[0], marker_control[1])

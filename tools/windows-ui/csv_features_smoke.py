@@ -448,11 +448,19 @@ def main() -> int:
         # Clear the full-column selection used by the earlier copy check so it
         # cannot cover the alternating-column background during pixel sampling.
         reset_cell = cell_rect(1, 1)
-        table.click_input(coords=((reset_cell.left + reset_cell.right) // 2,
-                                  (reset_cell.top + reset_cell.bottom) // 2))
+        reset_client_point = ((reset_cell.left + reset_cell.right) // 2,
+                              (reset_cell.top + reset_cell.bottom) // 2)
+        reset_screen_point = win32gui.ClientToScreen(hwnd, reset_client_point)
+        # This ListView subclass clears m_nCSVSelectedColumn only on an actual
+        # body WM_LBUTTONDOWN. Send desktop input at the translated point so
+        # pywinauto's wrapper-relative coordinates cannot hit the header or
+        # another child after the window is maximized.
+        win32api.SetCursorPos(reset_screen_point)
+        win32api.mouse_event(win32con.MOUSEEVENTF_LEFTDOWN, 0, 0, 0, 0)
+        win32api.mouse_event(win32con.MOUSEEVENTF_LEFTUP, 0, 0, 0, 0)
         win32api.SetCursorPos((screen_width - 8, screen_height - 8))
         win32gui.UpdateWindow(hwnd)
-        time.sleep(0.1)
+        time.sleep(0.4)
         odd_column = cell_pixel(1, 1)
         even_column = cell_pixel(1, 2)
         if even_column != (230, 238, 247) or odd_column == even_column:
