@@ -225,6 +225,13 @@ def main() -> int:
             if not menu_window:
                 raise AssertionError("expected native CSV context menu did not open")
             menu_handle = int(SEND_MESSAGE(menu_window, 0x01E1, 0, 0))  # MN_GETHMENU
+            state = int(win32gui.GetMenuState(menu_handle, menu_index, win32con.MF_BYPOSITION))
+            if state == -1 or state & (win32con.MF_DISABLED | win32con.MF_GRAYED):
+                command_id = int(win32gui.GetMenuItemID(menu_handle, menu_index))
+                raise AssertionError(
+                    f"CSV context menu item {menu_index} is disabled: "
+                    f"command={command_id}, state={state:#x}"
+                )
             rect = wintypes.RECT()
             if not menu_handle or not GET_MENU_ITEM_RECT(window.handle, menu_handle, menu_index,
                                                           ctypes.byref(rect)):
@@ -348,8 +355,12 @@ def main() -> int:
 
         # Insert relative to the selected row and column, then type into the new cells.
         row_bounds = cell_rect(1, 1)
-        table.right_click_input(coords=(row_number_width + 20,
-                                        (row_bounds.top + row_bounds.bottom) // 2))
+        insert_row_point = (row_number_width + 20, (row_bounds.top + row_bounds.bottom) // 2)
+        table.click_input(coords=insert_row_point)
+        row_state = int(SEND_MESSAGE(hwnd, 0x102C, 1, 0))  # LVM_GETITEMSTATE / LVIS_SELECTED
+        if not row_state & 0x0002:
+            raise AssertionError(f"CSV insertion target row was not selected before its context menu: {row_state:#x}")
+        table.right_click_input(coords=insert_row_point)
         click_menu_item(0)  # Insert above selected row.
         edit_hwnd = wait_cell_editor()
         app.window(handle=edit_hwnd).type_keys("inserted-row-value", pause=0.01)
@@ -360,8 +371,10 @@ def main() -> int:
         if int(SEND_MESSAGE(hwnd, 0x1004, 0, 0)) != row_count + 1:
             raise AssertionError("inserting above the selected CSV row did not add a record")
         row_bounds = cell_rect(2, 2)
-        table.right_click_input(coords=((row_bounds.left + row_bounds.right) // 2,
-                                        (row_bounds.top + row_bounds.bottom) // 2))
+        insert_column_point = ((row_bounds.left + row_bounds.right) // 2,
+                               (row_bounds.top + row_bounds.bottom) // 2)
+        table.click_input(coords=insert_column_point)
+        table.right_click_input(coords=insert_column_point)
         click_menu_item(5)  # Insert left of selected column.
         edit_hwnd = wait_cell_editor()
         app.window(handle=edit_hwnd).type_keys("inserted-column-value", pause=0.01)
