@@ -2590,6 +2590,7 @@ bool CEditWnd::ApplyCSVEditBatch(csvtable::TextEditBatch patches, int pendingEdi
 		}
 	}
 	const auto& patch = patches.front();
+	const std::uint64_t documentVersionBeforeEdit = document->m_uCurlSyntaxVersion;
 	CLogicPoint logicFrom, logicTo;
 	if (!CSVOffsetToLogicPoint(patch.begin, &logicFrom) ||
 		!CSVOffsetToLogicPoint(patch.begin + patch.deleteLength, &logicTo)) {
@@ -2610,6 +2611,16 @@ bool CEditWnd::ApplyCSVEditBatch(csvtable::TextEditBatch patches, int pendingEdi
 		view.GetCommander().HandleCommand(F_INSTEXT_W, true,
 			reinterpret_cast<LPARAM>(patch.replacement.c_str()),
 			static_cast<LPARAM>(patch.replacement.size()), TRUE, 0);
+		if (document->m_uCurlSyntaxVersion == documentVersionBeforeEdit) {
+			m_nCSVPendingEditRow = m_nCSVPendingEditColumn = -1;
+			SendStatusMessage(L"CSV の編集が文書に反映されませんでした。");
+			return false;
+		}
+		if (pendingEditRow >= 0 && pendingEditColumn > 0) {
+			ScheduleCSVTablePatchedSnapshot(patch,
+				static_cast<std::size_t>(pendingEditRow),
+				static_cast<std::size_t>(pendingEditColumn - 1), std::wstring{});
+		}
 		return true;
 	} catch (...) {
 		m_nCSVPendingEditRow = m_nCSVPendingEditColumn = -1;
