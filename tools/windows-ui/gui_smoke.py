@@ -1890,10 +1890,15 @@ def main() -> int:
 
         # Search a shorter substring of the fixed Marker word. It must retain
         # the complete marker fill while the distinct query is selected.
-        other_window.set_focus()
-        other_window.type_keys("^{HOME}")
-        other_window.type_keys("{RIGHT}" * 4)
-        other_window.type_keys("+{RIGHT}" * 5)
+        win32gui.SetForegroundWindow(other_window.handle)
+        # Route editor movement commands to the target window directly. A
+        # second Sakura top-level may report disabled to pywinauto while its
+        # owner is inactive even though the native command handler is usable.
+        win32gui.SendMessage(other_window.handle, win32con.WM_COMMAND, 30350, 0)  # F_GOFILETOP
+        for _ in range(4):
+            win32gui.SendMessage(other_window.handle, win32con.WM_COMMAND, 30314, 0)  # F_RIGHT
+        for _ in range(5):
+            win32gui.SendMessage(other_window.handle, win32con.WM_COMMAND, 30414, 0)  # F_RIGHT_SEL
         win32clipboard.OpenClipboard()
         try:
             win32clipboard.EmptyClipboard()
