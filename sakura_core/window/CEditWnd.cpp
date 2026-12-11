@@ -3391,6 +3391,25 @@ void CEditWnd::PaintCSVTableBands(HDC hdc, const RECT& invalidRect)
 	const int firstItem = std::max(0, ListView_GetTopIndex(m_hwndCSVTable));
 	const int visibleCount = std::max(1, ListView_GetCountPerPage(m_hwndCSVTable)) + 2;
 	const int lastItem = std::min(itemCount, firstItem + visibleCount);
+	// Add Start 2026-12-11 Codex: Column horizontal bounds are shared by every visible report row.
+	// Cache them once per paint instead of asking the ListView for every cell.
+	std::vector<RECT> columnBounds;
+	std::vector<bool> haveColumnBounds;
+	try {
+		columnBounds.resize(static_cast<std::size_t>(columnCount));
+		haveColumnBounds.resize(static_cast<std::size_t>(columnCount), false);
+		for (int column = 1; column < columnCount; ++column) {
+			RECT bounds{};
+			if (ListView_GetSubItemRect(m_hwndCSVTable, firstItem, column, LVIR_BOUNDS, &bounds)) {
+				columnBounds[static_cast<std::size_t>(column)] = bounds;
+				haveColumnBounds[static_cast<std::size_t>(column)] = true;
+			}
+		}
+	} catch (...) {
+		columnBounds.clear();
+		haveColumnBounds.clear(); // Fall back to the original per-cell query.
+	}
+	// Add End 2026-12-11 Codex
 	const COLORREF textColor = ListView_GetTextColor(m_hwndCSVTable);
 	const int savedDC = ::SaveDC(hdc);
 	::IntersectClipRect(hdc, invalidRect.left, invalidRect.top, invalidRect.right, invalidRect.bottom);
@@ -3415,8 +3434,18 @@ void CEditWnd::PaintCSVTableBands(HDC hdc, const RECT& invalidRect)
 		for (int subItem = 1; subItem < columnCount; ++subItem) {
 			const bool selectedColumn = subItem == m_nCSVSelectedColumn;
 			if (!selectedColumn && ((subItem - 1) % 2) != 1) continue;
+			// Mod Start 2026-12-11 Codex: Reuse the column geometry while retaining a safe fallback.
+			// Previous: if (!ListView_GetSubItemRect(m_hwndCSVTable, item, subItem, LVIR_BOUNDS, &cellRect)) continue;
 			RECT cellRect{};
-			if (!ListView_GetSubItemRect(m_hwndCSVTable, item, subItem, LVIR_BOUNDS, &cellRect)) continue;
+			if (columnBounds.empty()) {
+				if (!ListView_GetSubItemRect(m_hwndCSVTable, item, subItem, LVIR_BOUNDS, &cellRect)) continue;
+			} else {
+				if (!haveColumnBounds[static_cast<std::size_t>(subItem)]) continue;
+				cellRect = columnBounds[static_cast<std::size_t>(subItem)];
+				cellRect.top = rowRect.top;
+				cellRect.bottom = rowRect.bottom;
+			}
+			// Mod End 2026-12-11 Codex
 			RECT visibleCell{};
 			if (!::IntersectRect(&visibleCell, &cellRect, &invalidRect)) continue;
 			RECT fillRect = cellRect;
