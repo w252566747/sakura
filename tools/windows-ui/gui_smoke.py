@@ -3037,73 +3037,74 @@ def main() -> int:
         window.close()
         app.wait_for_process_exit(timeout=20)
         # Add Start 2026-12-11 Codex: Exercise cancellation and stale-result rejection on a real large document.
-        cancel_sample = output / "gui-smoke-filter-cancel.log"
-        cancel_rows = 100000
-        cancel_original = b"".join(
-            (b"OLD_MATCH" if index % 100 == 0 else b"NEW_MATCH") + b" stable log line\r\n"
-            for index in range(cancel_rows)
-        )
-        cancel_sample.write_bytes(cancel_original)
-        app = Application(backend="win32").start(f'"{exe}" "{cancel_sample}"', timeout=30)
-        window = app.top_window()
-        window.wait("visible enabled", timeout=45)
-        deadline = time.time() + 30
-        while cancel_sample.name.casefold() not in window.window_text().casefold() and time.time() < deadline:
-            time.sleep(0.1)
+        for cancel_rows in (100000, 1000000):
+            cancel_sample = output / f"gui-smoke-filter-cancel-{cancel_rows}.log"
+            cancel_original = b"".join(
+                (b"OLD_MATCH" if index % 100 == 0 else b"NEW_MATCH") + b" stable log line\r\n"
+                for index in range(cancel_rows)
+            )
+            cancel_sample.write_bytes(cancel_original)
+            app = Application(backend="win32").start(f'"{exe}" "{cancel_sample}"', timeout=30)
             window = app.top_window()
-        if cancel_sample.name.casefold() not in window.window_text().casefold():
-            raise AssertionError("large filter-cancel fixture did not open")
-        window.maximize()
-        cancel_filter_control = toolbar_button(window, 0x7CF6)
-        if cancel_filter_control is None:
-            raise AssertionError("filter button missing in cancellation fixture")
-        click_toolbar_button(*cancel_filter_control)
-        filter_hwnd = win32gui.FindWindow("#32770", "フィルター")
-        if not filter_hwnd:
-            raise AssertionError("filter dialog did not open in cancellation fixture")
-        filter_dialog = app.window(handle=filter_hwnd)
-        include_hwnd = win32gui.GetDlgItem(filter_hwnd, 0x7CE2)
-        run_hwnd = win32gui.GetDlgItem(filter_hwnd, 0x7CF1)
-        cancel_hwnd = win32gui.GetDlgItem(filter_hwnd, 0x7CF0)
-        if not include_hwnd or not run_hwnd or not cancel_hwnd:
-            raise AssertionError("filter controls missing in cancellation fixture")
-        win32gui.SendMessage(include_hwnd, win32con.WM_SETTEXT, 0, "OLD_MATCH")
-        win32gui.SendMessage(run_hwnd, win32con.BM_CLICK, 0, 0)
-        if not win32gui.IsWindowVisible(cancel_hwnd):
-            raise AssertionError("large filter did not enter cancellable scanning state")
-        win32gui.SendMessage(cancel_hwnd, win32con.BM_CLICK, 0, 0)
-        deadline = time.time() + 5
-        cancel_status = []
-        while time.time() < deadline:
-            cancel_status = visible_child_texts(filter_dialog, "Static")
-            if any("処理を中止しました" in text for text in cancel_status):
-                break
-            time.sleep(0.05)
-        if not any("処理を中止しました" in text for text in cancel_status):
-            raise AssertionError(f"filter cancel did not restore full-document state: {cancel_status!r}")
-        time.sleep(0.4)
-        if not any("処理を中止しました" in text for text in visible_child_texts(filter_dialog, "Static")):
-            raise AssertionError("cancelled filter results were published after cancellation")
-        win32gui.SendMessage(include_hwnd, win32con.WM_SETTEXT, 0, "NEW_MATCH")
-        started = time.monotonic()
-        win32gui.SendMessage(run_hwnd, win32con.BM_CLICK, 0, 0)
-        deadline = time.time() + 90
-        final_status = []
-        while time.time() < deadline:
-            final_status = visible_child_texts(filter_dialog, "Static")
-            if (any("一致 99000 行" in text for text in final_status) and
-                    win32gui.IsWindowVisible(run_hwnd) and not win32gui.IsWindowVisible(cancel_hwnd)):
-                break
-            time.sleep(0.1)
-        if not any("一致 99000 行" in text for text in final_status):
-            raise AssertionError(f"new filter did not replace cancelled results: {final_status!r}")
-        if cancel_sample.read_bytes() != cancel_original:
-            raise AssertionError("filter cancellation or rerun changed the source file")
-        record("realtime_filter_cancel_and_latest_result_100k", lines=cancel_rows,
-               matches=99000, rerun_seconds=round(time.monotonic() - started, 3),
-               cancellation_status=cancel_status, source_preserved=True)
-        window.close()
-        app.wait_for_process_exit(timeout=20)
+            window.wait("visible enabled", timeout=45)
+            deadline = time.time() + 90
+            while cancel_sample.name.casefold() not in window.window_text().casefold() and time.time() < deadline:
+                time.sleep(0.1)
+                window = app.top_window()
+            if cancel_sample.name.casefold() not in window.window_text().casefold():
+                raise AssertionError("large filter-cancel fixture did not open")
+            window.maximize()
+            cancel_filter_control = toolbar_button(window, 0x7CF6)
+            if cancel_filter_control is None:
+                raise AssertionError("filter button missing in cancellation fixture")
+            click_toolbar_button(*cancel_filter_control)
+            filter_hwnd = win32gui.FindWindow("#32770", "フィルター")
+            if not filter_hwnd:
+                raise AssertionError("filter dialog did not open in cancellation fixture")
+            filter_dialog = app.window(handle=filter_hwnd)
+            include_hwnd = win32gui.GetDlgItem(filter_hwnd, 0x7CE2)
+            run_hwnd = win32gui.GetDlgItem(filter_hwnd, 0x7CF1)
+            cancel_hwnd = win32gui.GetDlgItem(filter_hwnd, 0x7CF0)
+            if not include_hwnd or not run_hwnd or not cancel_hwnd:
+                raise AssertionError("filter controls missing in cancellation fixture")
+            win32gui.SendMessage(include_hwnd, win32con.WM_SETTEXT, 0, "OLD_MATCH")
+            win32gui.SendMessage(run_hwnd, win32con.BM_CLICK, 0, 0)
+            if not win32gui.IsWindowVisible(cancel_hwnd):
+                raise AssertionError("large filter did not enter cancellable scanning state")
+            win32gui.SendMessage(cancel_hwnd, win32con.BM_CLICK, 0, 0)
+            deadline = time.time() + 5
+            cancel_status = []
+            while time.time() < deadline:
+                cancel_status = visible_child_texts(filter_dialog, "Static")
+                if any("処理を中止しました" in text for text in cancel_status):
+                    break
+                time.sleep(0.05)
+            if not any("処理を中止しました" in text for text in cancel_status):
+                raise AssertionError(f"filter cancel did not restore full-document state: {cancel_status!r}")
+            time.sleep(0.4)
+            if not any("処理を中止しました" in text for text in visible_child_texts(filter_dialog, "Static")):
+                raise AssertionError("cancelled filter results were published after cancellation")
+            win32gui.SendMessage(include_hwnd, win32con.WM_SETTEXT, 0, "NEW_MATCH")
+            started = time.monotonic()
+            win32gui.SendMessage(run_hwnd, win32con.BM_CLICK, 0, 0)
+            deadline = time.time() + 180
+            final_status = []
+            expected_matches = cancel_rows - (cancel_rows + 99) // 100
+            while time.time() < deadline:
+                final_status = visible_child_texts(filter_dialog, "Static")
+                if (any(f"一致 {expected_matches} 行" in text for text in final_status) and
+                        win32gui.IsWindowVisible(run_hwnd) and not win32gui.IsWindowVisible(cancel_hwnd)):
+                    break
+                time.sleep(0.1)
+            if not any(f"一致 {expected_matches} 行" in text for text in final_status):
+                raise AssertionError(f"new filter did not replace cancelled results: {final_status!r}")
+            if cancel_sample.read_bytes() != cancel_original:
+                raise AssertionError("filter cancellation or rerun changed the source file")
+            record("realtime_filter_cancel_and_latest_result", lines=cancel_rows,
+                   matches=expected_matches, rerun_seconds=round(time.monotonic() - started, 3),
+                   cancellation_status=cancel_status, source_preserved=True)
+            window.close()
+            app.wait_for_process_exit(timeout=20)
         # Add End 2026-12-11 Codex
         if toolbar_label_failures:
             steps.append({"step": "toolbar_labels_centered", "result": "failed",
