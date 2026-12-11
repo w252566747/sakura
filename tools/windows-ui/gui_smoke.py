@@ -1843,8 +1843,14 @@ def main() -> int:
             time.sleep(0.05)
         if not (toolbar_state(marker_control[0], 0x7D00) & 0x01):
             raise AssertionError("re-enabling the marker in the second window did not update the first")
+        win32api.SetCursorPos((screen_width - 8, screen_height - 8))
+        time.sleep(0.2)
         color_before = marker_swatch_color(other_marker[0], other_marker[1])
         right_click_toolbar_button(other_marker[0], other_marker[1])
+        # The checked toolbar swatch blends with hover/press state; compare both
+        # windows only after the pointer has left their controls.
+        win32api.SetCursorPos((screen_width - 8, screen_height - 8))
+        time.sleep(0.2)
         deadline = time.time() + 5
         color_after = marker_swatch_color(other_marker[0], other_marker[1])
         while time.time() < deadline and color_after == color_before:
