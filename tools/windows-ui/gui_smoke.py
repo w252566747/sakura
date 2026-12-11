@@ -1916,6 +1916,16 @@ def main() -> int:
         win32api.keybd_event(win32con.VK_RETURN, 0, 0, 0)
         win32api.keybd_event(win32con.VK_RETURN, 0, win32con.KEYEVENTF_KEYUP, 0)
         time.sleep(0.5)
+        win32clipboard.OpenClipboard()
+        try:
+            win32clipboard.EmptyClipboard()
+        finally:
+            win32clipboard.CloseClipboard()
+        win32gui.SendMessage(other_window.handle, win32con.WM_COMMAND, 30602, 0)  # F_COPY current selection.
+        selected_after_partial_search = clipboard_text()
+        inspect_marker_color = win32gui.RegisterWindowMessage("SakuraEditor.FixedWordMarker.TestColor.v1")
+        stored_marker_color_after_search = int(win32gui.SendMessage(other_window.handle, inspect_marker_color, 0, 0)) & 0xFFFFFFFF
+        marker_swatch_after_search = marker_swatch_color(other_marker[0], other_marker[1])
         after_partial_search = other_window.capture_as_image().convert("RGB")
         marker_region_after_partial = after_partial_search.crop((28, 88, 165, 108))
         marker_region_before_partial = other_marked.crop((28, 88, 165, 108))
@@ -1931,8 +1941,10 @@ def main() -> int:
             after_partial_search.save(output / "fixed-marker-after-partial-search.png")
             raise AssertionError(
                 "searching a different substring hid the fixed Marker background: "
-                f"query={partial_search!r}, marker_pixels_before={marker_pixels_before_partial}, "
-                f"marker_pixels_after={marker_pixels_after_partial}"
+                f"query={partial_search!r}, selected_after_search={selected_after_partial_search!r}, "
+                f"marker_pixels_before={marker_pixels_before_partial}, marker_pixels_after={marker_pixels_after_partial}, "
+                f"marker_color_before={marker_color_before_search!r}, marker_swatch_after={marker_swatch_after_search!r}, "
+                f"stored_marker_color_after={stored_marker_color_after_search:#x}"
             )
         record("partial_different_search_preserves_full_marker_color",
                marker_word=marker_word, selected_search=partial_search,
