@@ -11,6 +11,7 @@ menu = (ROOT / "sakura_core/cmd/CViewCommander_CustMenu.cpp").read_text(encoding
 sync = (ROOT / "sakura_core/window/CEditWnd.cpp").read_text(encoding="utf-8-sig")
 paint = (ROOT / "sakura_core/view/CEditView_Paint.cpp").read_text(encoding="utf-8-sig")
 coloring = (ROOT / "sakura_core/view/colors/CColor_Found.cpp").read_text(encoding="utf-8-sig")
+strategy = (ROOT / "sakura_core/view/colors/CColorStrategy.cpp").read_text(encoding="utf-8-sig")
 assert "seenMarkerColors" in mouse and "seenColors" in menu
 assert "GetDocument()->OnChangeSetting(true, false)" in menu
 assert "GetDocument()->OnChangeSetting(true, false)" in sync
@@ -20,6 +21,7 @@ marker_strategy = coloring.split("bool CColor_WordMarker::BeginColor", 1)[1].spl
 assert "m_directBackColor = colors[preferred].m_sColorAttr.m_cBACK;" in marker_strategy
 assert "m_directBackColor = colors[index].m_sColorAttr.m_cBACK;" in marker_strategy
 assert "m_hasDirectBackColor = true;" in marker_strategy
+assert "!m_pStrategySelect || (m_pcView && m_pcView->m_bCurSrchKeyMark)" in strategy
 with tempfile.TemporaryDirectory(prefix="sakura-word-marker-") as directory:
     root = Path(directory)
     (root / "charset").mkdir()
