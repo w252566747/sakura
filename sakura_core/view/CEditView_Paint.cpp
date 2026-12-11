@@ -10,6 +10,7 @@
 #include <algorithm>
 #include <vector>
 #include <limits.h>
+#include <string_view>
 #pragma comment(lib, "Msimg32.lib")
 #include "view/CEditView_Paint.h"
 #include "view/CEditView.h"
@@ -17,6 +18,7 @@
 #include "view/CRuler.h"
 #include "view/colors/CColorStrategy.h"
 #include "view/colors/CColor_Found.h"
+#include "view/colors/CWordMarker.h"
 #include "view/figures/CFigureManager.h"
 #include "types/CTypeSupport.h"
 #include "doc/CEditDoc.h"
@@ -1465,8 +1467,23 @@ void CEditView::DispTextSelected(
 
 			// Search result selections are already colored by the search and Marker
 			// strategies. A later XOR overlay would erase a marker fill under the
-			// selected query, so leave those rendered colors intact.
-			if (!bOMatch && m_bCurSrchKeyMark) return;
+			// selected query, so leave those rendered colors intact. Enter can select
+			// a query fragment without setting m_bCurSrchKeyMark, so detect when the
+			// selected literal belongs to a fixed Marker word as well.
+			bool selectionIsMarkerQuery = false;
+			if (!bOMatch && !m_bCurSrchKeyMark && GetSelectionInfo().IsTextSelected()) {
+				CNativeW selectedText;
+				if (GetSelectedDataSimple(selectedText) && selectedText.GetStringLength() > 0 &&
+					selectedText.GetStringLength() <= 256) {
+					const std::wstring_view query(selectedText.GetStringPtr(), selectedText.GetStringLength());
+					const auto& markerEntries = CWordMarker::Instance().Entries();
+					selectionIsMarkerQuery = std::any_of(markerEntries.begin(), markerEntries.end(),
+						[&](const CWordMarker::Entry& entry) {
+							return entry.enabled && entry.word.find(query) != std::wstring::npos;
+						});
+				}
+			}
+			if (!bOMatch && (m_bCurSrchKeyMark || selectionIsMarkerQuery)) return;
 
 			HBRUSH hBrush = ::CreateSolidBrush(SELECTEDAREA_RGB);
 			const int nROP_Old = ::SetROP2(hdc, SELECTEDAREA_ROP2);
