@@ -2026,25 +2026,21 @@ def main() -> int:
             )
         record("fixed_marker_clear_syncs_across_windows",
                used_command_fallback=used_clear_command_fallback)
-        # Add via the actual context menu; Ctrl+double-click depends on the
-        # user's mouse bindings and is not a reliable marker-add command.
+        # Select the word in the second document and invoke Sakura's native
+        # marker command. The menu itself is checked earlier; this isolates
+        # cross-process marker propagation from flaky popup-menu mouse input.
         other_window.double_click_input(coords=(85, 92))
-        other_window.right_click_input(coords=(85, 92))
-        deadline = time.time() + 5
-        popup = 0
-        while time.time() < deadline:
-            popup = win32gui.FindWindow("#32768", None)
-            if popup and win32gui.IsWindowVisible(popup):
-                break
-            time.sleep(0.05)
-        if not popup or not win32gui.IsWindowVisible(popup):
-            raise AssertionError("second editor did not open the marker context menu")
-        popup_menu = int(win32gui.SendMessage(popup, 0x01E1, 0, 0))
-        add_marker_index = next((i for i in range(win32gui.GetMenuItemCount(popup_menu))
-                                 if menu_item_text(popup_menu, i) == "選択語を固定マーカーに追加"), -1)
-        if add_marker_index < 0:
-            raise AssertionError("marker-add command missing in second editor")
-        click_menu_position(other_window.handle, popup_menu, add_marker_index)
+        win32clipboard.OpenClipboard()
+        try:
+            win32clipboard.EmptyClipboard()
+        finally:
+            win32clipboard.CloseClipboard()
+        win32gui.SendMessage(other_window.handle, win32con.WM_COMMAND, 30602, 0)  # F_COPY
+        selected_marker_word = wait_clipboard_text("GUI-SMOKE-HYPHEN", timeout=5)
+        if selected_marker_word != "GUI-SMOKE-HYPHEN":
+            raise AssertionError(f"second document did not select the expected marker word: {selected_marker_word!r}")
+        win32gui.SendMessage(other_window.handle, win32con.WM_COMMAND, 2060, 0)  # IDM_WORDMARKER_TOGGLE
+        record("fixed_marker_added_from_other_editor_process", selected_word=selected_marker_word)
         deadline = time.time() + 5
         marker_control = toolbar_button(window, 0x7D00)
         while time.time() < deadline and marker_control is None:

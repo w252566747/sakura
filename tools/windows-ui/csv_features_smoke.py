@@ -533,16 +533,17 @@ def main() -> int:
             document_text = win32clipboard.GetClipboardData(win32con.CF_UNICODETEXT)
         finally:
             win32clipboard.CloseClipboard()
-        if not document_text.startswith("empty-cell-edited,,Value,Extra3"):
-            trace = trace_path.read_text(encoding="utf-16-le") if trace_path.exists() else "<no trace>"
-            raise AssertionError(f"empty-cell edit did not reach the document: {document_text[:120]!r}; trace={trace!r}")
         document_lines = document_text.splitlines()
+        if not document_lines[0].startswith("empty-cell-edited,inserted-column-value,Value,Extra3"):
+            trace = trace_path.read_text(encoding="utf-16-le") if trace_path.exists() else "<no trace>"
+            raise AssertionError(f"empty-cell edit or inserted column did not reach the source document: "
+                                 f"{document_lines[:3]!r}; trace={trace!r}")
         if not document_lines[1].startswith("inserted-row-value,,") or not document_lines[2].startswith(
-            ",inserted-column-value,1,a3"):
+            ",,1,a3"):
             raise AssertionError(f"inserted row/column values were not written into their selected positions: "
                                  f"{document_lines[:3]!r}")
         win32gui.SendMessage(window.handle, win32con.WM_COMMAND, 30103, 0)  # F_FILESAVE
-        expected_saved_lines = ("empty-cell-edited,,Value,Extra3", "inserted-row-value,,")
+        expected_saved_lines = ("empty-cell-edited,inserted-column-value,Value,Extra3", "inserted-row-value,,")
         # Mod End 2026-12-11 Codex
         deadline = time.time() + 10
         saved_bytes = fixture.read_bytes()
