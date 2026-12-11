@@ -1931,6 +1931,13 @@ def main() -> int:
         color_before = marker_swatch_color(other_marker[0], other_marker[1])
         inspect = win32gui.RegisterWindowMessage("SakuraEditor.FixedWordMarker.TestColor.v1")
         value_before = int(win32gui.SendMessage(other_window.handle, inspect, 0, 0)) & 0xFFFFFFFF
+        other_window.set_focus()
+        win32gui.SetForegroundWindow(other_window.handle)
+        focus_deadline = time.time() + 3
+        while time.time() < focus_deadline and win32gui.GetForegroundWindow() != other_window.handle:
+            time.sleep(0.05)
+        if win32gui.GetForegroundWindow() != other_window.handle:
+            raise AssertionError("the second editor window could not be foregrounded for Marker color input")
         right_click_toolbar_button(other_marker[0], other_marker[1])
         # The checked toolbar swatch blends with hover/press state; compare both
         # windows only after the pointer has left their controls.

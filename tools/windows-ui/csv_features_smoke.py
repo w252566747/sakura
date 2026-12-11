@@ -445,6 +445,14 @@ def main() -> int:
         if after == before:
             raise AssertionError(f"Ctrl+wheel did not change CSV font size: {before} -> {after}")
 
+        # Clear the full-column selection used by the earlier copy check so it
+        # cannot cover the alternating-column background during pixel sampling.
+        reset_cell = cell_rect(1, 1)
+        table.click_input(coords=((reset_cell.left + reset_cell.right) // 2,
+                                  (reset_cell.top + reset_cell.bottom) // 2))
+        win32api.SetCursorPos((screen_width - 8, screen_height - 8))
+        win32gui.UpdateWindow(hwnd)
+        time.sleep(0.1)
         odd_column = cell_pixel(1, 1)
         even_column = cell_pixel(1, 2)
         if even_column != (230, 238, 247) or odd_column == even_column:
