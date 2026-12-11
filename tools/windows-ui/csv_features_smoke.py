@@ -232,17 +232,29 @@ def main() -> int:
                     f"CSV context menu item {menu_index} is disabled: "
                     f"command={command_id}, state={state:#x}"
                 )
-            rect = wintypes.RECT()
-            if not menu_handle or not GET_MENU_ITEM_RECT(window.handle, menu_handle, menu_index,
-                                                          ctypes.byref(rect)):
-                raise AssertionError(f"could not locate CSV menu item {menu_index}")
-            mouse.click(button="left", coords=((rect.left + rect.right) // 2,
-                                                  (rect.top + rect.bottom) // 2))
+            enabled_positions = []
+            for index in range(win32gui.GetMenuItemCount(menu_handle)):
+                command_id = int(win32gui.GetMenuItemID(menu_handle, index))
+                item_state = int(win32gui.GetMenuState(menu_handle, index, win32con.MF_BYPOSITION))
+                if command_id != -1 and item_state != -1 and not item_state & (
+                        win32con.MF_DISABLED | win32con.MF_GRAYED):
+                    enabled_positions.append(index)
+            if menu_index not in enabled_positions:
+                raise AssertionError(f"CSV context menu item {menu_index} is not keyboard-selectable")
+            # TrackPopupMenu owns keyboard focus; use menu navigation instead
+            # of screen coordinates, which can be DPI-virtualized by the runner.
+            key_count = enabled_positions.index(menu_index)
+            keys = [win32con.VK_HOME] + [win32con.VK_DOWN] * key_count + [win32con.VK_RETURN]
+            for key in keys:
+                win32api.keybd_event(key, 0, 0, 0)
+                time.sleep(0.05)
+                win32api.keybd_event(key, 0, win32con.KEYEVENTF_KEYUP, 0)
+                time.sleep(0.05)
             deadline = time.time() + 2
             while time.time() < deadline and win32gui.IsWindowVisible(menu_window):
                 time.sleep(0.05)
             if win32gui.IsWindowVisible(menu_window):
-                raise AssertionError(f"CSV context menu item {menu_index} click did not close the menu")
+                raise AssertionError(f"CSV context menu item {menu_index} keyboard activation did not close the menu")
 
         def wait_cell_editor() -> int:
             # Row/column insertion reparses the complete patched source on the
