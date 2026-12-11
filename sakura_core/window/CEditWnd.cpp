@@ -5088,12 +5088,15 @@ void CEditWnd::MessageLoop( void )
 					nullptr, OPEN_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
 				if (traceFile != INVALID_HANDLE_VALUE) {
 					wchar_t traceLine[512]{};
+					const int selectionLength = hasSelection ? traceSelection.GetStringLength() : 0;
+					const int keyLength = static_cast<int>(std::min<std::size_t>(activeView.m_strCurSearchKey.size(), 80));
 					const int traceLength = _snwprintf_s(traceLine, std::size(traceLine), _TRUNCATE,
-						L"msg=%p focus=%p active=%p root=%p editor=%d csv=%d selected=%d chars=%d\\r\\n",
+						L"msg=%p focus=%p active=%p root=%p editor=%d csv=%d selected=%d chars=%d query='%.*ls' key='%.*ls'\\r\\n",
 						reinterpret_cast<void*>(msg.hwnd), reinterpret_cast<void*>(focusedWindow),
 						reinterpret_cast<void*>(activeViewWindow), reinterpret_cast<void*>(GetHwnd()),
 						editorHasFocus ? 1 : 0, csvEditorHasFocus ? 1 : 0, hasSelection ? 1 : 0,
-						hasSelection ? traceSelection.GetStringLength() : 0);
+						selectionLength, selectionLength, hasSelection ? traceSelection.GetStringPtr() : L"",
+						keyLength, activeView.m_strCurSearchKey.c_str());
 					if (traceLength > 0) {
 						DWORD written = 0;
 						::WriteFile(traceFile, traceLine, static_cast<DWORD>(traceLength * sizeof(wchar_t)), &written, nullptr);
