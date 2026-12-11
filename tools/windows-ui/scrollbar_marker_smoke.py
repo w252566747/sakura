@@ -237,7 +237,9 @@ def main() -> int:
         app.wait_for_process_exit(timeout=20)
     except Exception:
         app.kill()
-    print(json.dumps(result, ensure_ascii=False))
+    # GitHub's Windows console can default to cp1252 even though the JSON
+    # evidence is UTF-8. Escaping non-ASCII keeps the status line portable.
+    print(json.dumps(result, ensure_ascii=True))
     return 0
 
 
