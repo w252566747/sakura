@@ -2322,10 +2322,10 @@ def main() -> int:
                checked_lines=["int main()", "value = 2;", "return value;"])
         # Add Start 2026-12-11 Codex: Compare syntax colors with the expanded document.
         def html_fragment(payload: str) -> str:
-            start, end = "<!--StartFragment-->", "<!--EndFragment-->"
-            if start not in payload or end not in payload:
+            match = re.search(r"<!--StartFragment\s*-->(.*?)<!--EndFragment\s*-->", payload, re.DOTALL)
+            if not match:
                 raise AssertionError("CF_HTML fragment boundaries are missing")
-            return payload.split(start, 1)[1].split(end, 1)[0]
+            return match.group(1)
         folded_fragment = html_fragment(html_clipboard_text)
         folded_colors = set(re.findall(r"(?<!-)color:#([0-9a-fA-F]{6})", folded_fragment))
         if len(folded_colors) < 2:
