@@ -5116,6 +5116,13 @@ void CEditWnd::MessageLoop( void )
 				view.GetSelectedDataSimple(selected) && selected.GetStringLength() > 0) {
 				view.m_strCurSearchKey.assign(selected.GetStringPtr(),
 					static_cast<std::size_t>(selected.GetStringLength()));
+				// Prevent ChangeCurRegexp from replacing this explicit selection with
+				// a newer shared search key inherited from another view or process.
+				view.m_nCurSearchKeySequence = GetDllShareData().m_Common.m_sSearch.m_nSearchKeySequence;
+				// Selected text is a literal query, even when the previous Find used
+				// regular-expression or whole-word options. Keep the case preference.
+				view.m_sCurSearchOption.bRegularExp = false;
+				view.m_sCurSearchOption.bWordOnly = false;
 				view.m_bCurSearchUpdate = true;
 				// This Enter shortcut searches the selected literal. Clear the selection
 				// lock first so SEARCH_NEXT starts after the current selection instead
